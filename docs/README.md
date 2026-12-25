@@ -79,7 +79,7 @@ How we write these pages: [STYLE.md](STYLE.md) (Contributor).
 | [LEVELS.md](LEVELS.md) | User | Pivots, support/resistance, confluence, volume profile |
 | [DENOISING.md](DENOISING.md) | User | Smoothing filters |
 | [SIMPLIFICATION.md](SIMPLIFICATION.md) | User | Downsampling (`--simplify`) |
-| [CAUSAL_DISCOVERY.md](CAUSAL_DISCOVERY.md) | User | Lead/lag style checks across symbols |
+| [CAUSAL_DISCOVERY.md](CAUSAL_DISCOVERY.md) | User | Which markets move together, and does one move first? |
 | [ADVANCED_ANALYTICS.md](ADVANCED_ANALYTICS.md) | User | Microstructure, execution quality, portfolio risk |
 | [TEMPORAL.md](TEMPORAL.md) | User | Session, day-of-week, hour, month patterns |
 | [forecast/PATTERN_SEARCH.md](forecast/PATTERN_SEARCH.md) | User | Candlestick / chart patterns and analogs |

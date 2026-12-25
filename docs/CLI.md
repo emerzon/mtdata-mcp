@@ -526,10 +526,10 @@ of trainings is in `~/.mtdata/forecast/jobs.sqlite`.
 | `confluence_levels` | Show where pivots, turning points, and Fibonacci levels lie close together |
 | `pivot_compute_points` | Calculate pivot levels |
 | `support_resistance_levels` | Show the nearest prices at which price turned before |
-| `correlation_matrix` | Pairwise correlation matrix between symbols |
-| `cross_correlation` | Estimate lead/lag correlation between two symbols |
-| `cointegration_test` | Engle-Granger pair tests or Johansen multivariate cointegration |
-| `causal_discover_signals` | Granger predictive-link discovery between symbols |
+| `correlation_matrix` | Show how closely symbols move together |
+| `cross_correlation` | Check whether one of two symbols moves before the other |
+| `cointegration_test` | Find prices that kept returning to each other |
+| `causal_discover_signals` | Find symbols whose past moves help to predict others |
 
 The root `--timeframe` default maps to `--pivot-timeframe` for
 `confluence_levels`; an explicit command-level `--pivot-timeframe` takes
@@ -987,30 +987,28 @@ mtdata-cli regime_detect EURUSD --method hmm
 mtdata-cli regime_detect EURUSD --method bocpd
 ```
 
-### Compare Cross-Symbol Relationships (Exploratory)
+### Compare Several Symbols
 ```bash
-# Rank co-moving symbols with transformed-return correlations
-mtdata-cli correlation_matrix "EURUSD,GBPUSD,USDJPY" --timeframe H1 --window-bars 500 --method pearson --transform log_return --json
+# Which of these move together?
+mtdata-cli correlation_matrix "EURUSD,GBPUSD,USDJPY" --json
 
-# Use an explicit MT5 group path instead of naming symbols one-by-one
-mtdata-cli correlation_matrix --group "Forex\\Majors" --timeframe H1 --window-bars 500 --limit 120 --method pearson --transform log_return --detail full --json
+# All visible symbols of a group, with the period of each pair and a matrix
+mtdata-cli correlation_matrix --group "Forex\\Majors" --limit 120 --detail full --json
 
-# Find candidate mean-reverting pairs inside an MT5 group
-mtdata-cli cointegration_test --group "Forex\\Majors" --timeframe H1 --window-bars 400 --transform log_level --significance 0.05 --json
+# Which pairs of a group kept returning to each other?
+mtdata-cli cointegration_test --group "Forex\\Majors" --json
 
-# Compare a few symbols directly
-mtdata-cli causal_discover_signals "EURUSD,GBPUSD,USDJPY" --timeframe H1 --window-bars 800 --max-lag 5 --transform log_return --significance 0.05
+# Whose past moves help to predict another symbol?
+mtdata-cli causal_discover_signals "EURUSD,GBPUSD,USDJPY" --timeframe M5 --window-bars 5000 --json
 
-# Pass a single symbol to auto-expand its visible MT5 group (e.g., Forex\\Majors)
-mtdata-cli causal_discover_signals EURUSD --timeframe H1 --window-bars 800
+# One symbol alone is compared with the visible symbols of its group
+mtdata-cli causal_discover_signals EURUSD --json
 ```
 
-For `market_scan`, `correlation_matrix`, `cointegration_test`, and
-`causal_discover_signals`, use the canonical `symbols` selector for
-multi-symbol integrations. `group` remains mutually exclusive with explicit
-symbol selectors.
+`market_scan`, `correlation_matrix`, `cointegration_test`, and
+`causal_discover_signals` take either `symbols` or `group`, not both.
 
-See [CAUSAL_DISCOVERY.md](CAUSAL_DISCOVERY.md) for interpretation and caveats.
+[CAUSAL_DISCOVERY.md](CAUSAL_DISCOVERY.md) explains how to read the answers.
 
 ---
 

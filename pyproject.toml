@@ -46,7 +46,8 @@ dependencies = [
     "tsdownsample>=0.1.5.1",
     # ruptures 1.1.x currently excludes real 3.14.x via requires_python / lacks cp314 wheels
     "ruptures>=1.0.6,<1.1.0",
-    # 0.16 will return objects from adfuller and kpss, which core/diagnostics.py reads as tuples.
+    # 0.16 will return objects from adfuller and kpss, which core/diagnostics.py and analytics/cointegration.py read as
+    # tuples.
     "statsmodels>=0.14.6,<0.16",
     # Searches for forecast settings.
     "optuna>=4.9.0",

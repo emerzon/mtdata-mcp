@@ -1,7 +1,6 @@
 """How often the tools find relations that do not exist, and whether they find those that do.
 
-The tools promise at most 5%. With 50 calls and fixed seeds, 7 hits are far more than that allows. The tools before had
-13 to 25.
+The tools promise at most 5%. With 50 calls and fixed seeds, 7 hits are far more than that allows.
 """
 
 import numpy as np

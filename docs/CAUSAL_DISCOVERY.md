@@ -1,207 +1,227 @@
-# Granger predictive-link discovery
+# Which markets move together, and does one move first?
 
 **Audience:** User
 
-Explore **who might lead whom** across symbols with pairwise Granger-style tests on recent MT5 closes. This is **exploratory feature discovery** for watchlists — not a claim of true economic causality.
+If you buy EURUSD and GBPUSD, you have made almost the same bet twice, because both mostly rise and fall together.
+`correlation_matrix` shows such pairs before you open the second trade. Three more tools look for something rarer: a
+market that moves before another, and prices that keep returning to each other.
 
-| If you want… | Prefer | Concept |
-|--------------|--------|---------|
-| Simple co-movement | `correlation_matrix` | [Correlation](GLOSSARY.md#correlation) |
-| Two-symbol lead/lag | `cross_correlation` | [Cross-correlation](GLOSSARY.md#cross-correlation-lead--lag) |
-| Mean-reverting / spread pairs | `cointegration_test` | [Cointegration](GLOSSARY.md#cointegration) |
-| Directed predictive links | `causal_discover_signals` | [Granger causality](GLOSSARY.md#granger-causality) |
+| You want to know… | Tool | The idea |
+|-------------------|------|----------|
+| Which markets move together? | `correlation_matrix` | [Correlation](GLOSSARY.md#correlation) |
+| Does one of two markets move first? | `cross_correlation` | [Cross-correlation](GLOSSARY.md#cross-correlation-lead--lag) |
+| Whose past moves help to predict which other market? | `causal_discover_signals` | [Granger causality](GLOSSARY.md#granger-causality) |
+| Which prices keep returning to each other? | `cointegration_test` | [Cointegration](GLOSSARY.md#cointegration) |
 
-**Related:** [CLI](CLI.md) · [Setup](SETUP.md) · [Glossary](GLOSSARY.md) · [Diagnostics](TIME_SERIES_DIAGNOSTICS.md)
+Start with the first one. The others mostly answer that they found nothing, and that is worth knowing, too.
+
+**Related:** [CLI](CLI.md) · [Glossary](GLOSSARY.md) · [Risk of your positions](TRADING_RISK.md) · [Diagnostics](TIME_SERIES_DIAGNOSTICS.md)
 
 ---
 
-## Quick Start
+## Quick start
 
 ```bash
-# Compare symbols by correlation strength
-mtdata-cli correlation_matrix "EURUSD,GBPUSD,USDJPY" --timeframe H1 --window-bars 500 --method pearson --transform log_return --json
+# Which of these move together?
+mtdata-cli correlation_matrix "EURUSD,GBPUSD,USDJPY" --json
 
-# Use an explicit MT5 group path for easier basket selection
-mtdata-cli correlation_matrix --group "Forex\\Majors" --timeframe H1 --window-bars 500 --limit 120 --method pearson --transform log_return --json
-
-# Test an MT5 group for candidate cointegrated pairs
-mtdata-cli cointegration_test --group "Forex\\Majors" --timeframe H1 --window-bars 400 --transform log_level --significance 0.05 --json
-
-# Estimate whether the first symbol leads the second
-mtdata-cli cross_correlation "EURUSD,GBPUSD" --timeframe H1 --max-lag 20 --transform log_return --json
-
-# Test a multivariate basket with Johansen trace and maximum-eigenvalue tests
-mtdata-cli cointegration_test "EURUSD,GBPUSD,EURGBP" --timeframe H1 --method johansen --k-ar-diff 1 --transform log_level --json
-
-# Provide an explicit list of symbols
-mtdata-cli causal_discover_signals "EURUSD,GBPUSD,USDJPY" --timeframe H1 --window-bars 800 --max-lag 5 --transform log_return --significance 0.05
-
-# Provide a single symbol to auto-expand its visible MT5 group (e.g., Forex\Majors)
-mtdata-cli causal_discover_signals EURUSD --timeframe H1 --window-bars 800
+# Compare EURUSD with all visible symbols of its group
+mtdata-cli correlation_matrix EURUSD --json
 ```
 
----
+The first answer looks like this:
 
-## What It Does
+```json
+{
+  "items": [
+    {"symbol1": "EURUSD", "symbol2": "GBPUSD", "correlation": 0.8014,
+     "ci_familywise_low": 0.7277, "ci_familywise_high": 0.8568, "samples": 500},
+    {"symbol1": "EURUSD", "symbol2": "USDJPY", "correlation": -0.4679,
+     "ci_familywise_low": -0.5748, "ci_familywise_high": -0.3454, "samples": 500},
+    {"symbol1": "GBPUSD", "symbol2": "USDJPY", "correlation": -0.3142,
+     "ci_familywise_low": -0.4724, "ci_familywise_high": -0.1364, "samples": 500}
+  ],
+  "context": {
+    "timeframe": "H1",
+    "period_start": "2026-11-23T06:00Z",
+    "period_end": "2026-12-22T01:00Z",
+    "method": "pearson",
+    "transform": "log_return",
+    "interval": "95% confidence that all 3 intervals hold the true correlation"
+  }
+}
+```
 
-Historical `--end` limits completed inputs by their close time, including broker
-calendar boundaries for daily, weekly, and monthly bars. `--include-incomplete true`
-can include a live forming candle, but cannot reconstruct a historical partial
-candle from its eventual completed prices. Use the default completed-bar policy
-for historical research.
+## How to read it
 
-### `correlation_matrix`
+- **`correlation` says how closely two markets move together.** 1 means always together, 0 not at all, and -1 always
+  against each other. If you buy EURUSD and GBPUSD with the same risk, you risk 1.9 times as much here as with one of
+  them. With two unrelated markets, it would be 1.4 times.
+- **The interval says how sure that is.** The true correlation lies between `ci_familywise_low` and
+  `ci_familywise_high`, with 95% confidence for all rows together. If 0 lies between them, too, the two markets may have
+  nothing in common.
+- **A negative correlation is a relation as well.** Buying EURUSD and selling USDJPY is partly the same bet.
+- **It describes the past.** Correlations change. Compare a short window with a long one before you rely on them.
 
-For each unordered pair of symbols `(A, B)`, the tool:
-1. Fetches recent close-price histories
-2. Applies a transform (by default `log_return`)
-3. Computes pairwise correlations on overlapping transformed samples
-4. Returns canonical ranked pair rows plus optional matrix/highlight views
+```bash
+# The last five trading days
+mtdata-cli correlation_matrix "EURUSD,GBPUSD,USDJPY" --window-bars 120 --json
 
-It accepts either:
+# Daily moves of about two years
+mtdata-cli correlation_matrix "EURUSD,GBPUSD,USDJPY" --timeframe D1 --json
+```
 
-- an explicit `symbols` list (or compatibility alias `symbol`), or
-- a `group` path that matches the MT5 symbol groups exposed by `symbols_list --list-mode groups`
+## Which bars are compared
 
-`items` is the canonical compact payload. Each row includes the correlation,
-sample count, and pairwise period window; `context` records the timeframe,
-`window_bars`, transform, and `min_overlap` used. A requested `limit` records
-the output page size, not the analysis sample size. Use `detail=full` when you also
-need derived convenience views such as `matrix`; compact detail keeps only the
-ranked pair rows plus summary highlights. Pagination applies only to `items`;
-the full-detail `matrix` always represents every pair computed by the analysis.
+By default, the tools read hourly bars, and so many of them that every two symbols share 500 (`--window-bars`). Bitcoin
+has 500 hourly bars in three weeks, a US stock in more than three months. So all pairs begin where the pair with the
+fewest common bars has its 500. The others then have more `samples`, but every row covers the same period.
 
-### `cointegration_test`
+- Two symbols are compared only at times when both have a bar. A warning names symbols that trade while others rest.
+- `--start` and `--end` choose a period. If it has more bars than `--window-bars`, only the last ones are used, and a
+  warning says from when on.
+- If MetaTrader has fewer bars than you asked for, a warning names the pairs.
 
-For each unordered pair of symbols `(A, B)`, the tool:
-1. Fetches recent price histories
-2. Applies a level-style transform (`log_level` by default)
-3. Checks each transformed level and first difference with ADF diagnostics
-4. Runs one Engle-Granger test with the alphabetically first symbol as the
-   dependent series
-5. Reports that orientation's p-value, hedge ratio, spread diagnostics, and
-   `orientation_policy="canonical_symbol_order"`
+**Stocks jump in the morning.** For TSLA and the US500, 71 of 500 hourly moves went over a night or a weekend, and they
+held 81% of the movement of TSLA. In such cases you get two numbers:
 
-Engle-Granger is orientation-sensitive. The tool deliberately avoids selecting
-the lower p-value after testing both directions because that would cherry-pick
-the test result. Canonical symbol ordering makes results independent of request
-order. A pair is classified as cointegrated or not cointegrated only when both
-series are plausibly I(1): non-stationary in levels and stationary after first
-differencing. Rows that fail this prerequisite retain the raw test diagnostics
-but report `cointegrated=null` and `relationship="prerequisite_failed"`.
+- Do you hold positions overnight? Use `correlation`. It was 0.62 here.
+- Do you close them before? Use `correlation_without_gaps`. It was 0.56.
 
-With `method=engle_granger`, it evaluates unordered pairs. With
-`method=johansen`, it evaluates the aligned basket jointly and returns
-trace/max-eigenvalue rank estimates plus cointegrating vectors. Johansen's
-critical-value tables support `significance` values of `0.01`, `0.05`, and
-`0.1` only; other values return an `invalid_input` error. Engle-Granger accepts
-any significance value strictly between zero and one.
+## Does one market move first?
 
-It accepts either:
+```bash
+mtdata-cli cross_correlation "US500,BTCUSD" --json
+```
 
-- an explicit `symbols` list (or compatibility alias `symbol`), or
-- a `group` path that matches the MT5 symbol groups exposed by `symbols_list --list-mode groups`
+Read `verdict` first. Here it was: "No lead found. In 357 samples, only a lagged correlation of about 0.17 or more would
+stand out from chance."
 
-### `cross_correlation`
+That is the usual answer, because leads that everybody can see are traded away. In our stored bars of 13 markets, only
+leads on M1 held up later, with correlations of 0.02 to 0.03. A usual move of the leader then tells about 3% of a usual
+move of the follower, which is mostly far less than the [spread](GLOSSARY.md#spread). To look for such weak leads at
+all, you need many bars:
 
-This tool requires exactly two symbols and evaluates lags from `-max_lag`
-through `+max_lag`. A positive best lag means the first symbol leads the second;
-a negative lag means the second leads the first. The result includes a
-moving-block bootstrap confidence interval for the best-lag correlation.
-Because the best lag is selected by maximum absolute correlation, the interval
-uses a Bonferroni-adjusted per-lag confidence level to provide 95% family-wise
-coverage across all evaluated lags. `best.significant` is true only when that
-adjusted interval excludes zero; the context reports the number of lag tests
-and both confidence levels. The adjusted bounds are exposed as
-`best.ci_familywise_low` and `best.ci_familywise_high`. `correlation_matrix`
-also reports `ci_familywise_low` and `ci_familywise_high`, corrected across all computed
-symbol pairs. Those intervals use a moving-block bootstrap when sample size
-allows; otherwise they are labeled `iid_fisher_z_approximation` because the
-Fisher-z formula assumes independent observations. Use `cross_correlation` for
-lead/lag inference on a specific pair.
+| Bars | 500 | 5,000 | 20,000 |
+|------|-----|-------|--------|
+| Weakest lead that stands out with `--max-lag 20` | 0.14 | 0.05 | 0.02 |
 
-### `causal_discover_signals`
+```bash
+mtdata-cli cross_correlation "US500,BTCUSD" --timeframe M1 --window-bars 20000 --json
+```
 
-For each ordered pair of symbols `(cause → effect)`, the tool:
-1. Aligns each pair on that pair's overlapping close-price history
-2. Applies a transform (by default `log_return`) to improve stationarity
-3. Optionally z-scores the series for numerical conditioning (`normalize=true`);
-   with the fitted intercept, this does not change the exact Granger statistic
-4. Runs Granger causality tests for lags `1..max_lag`
-5. Selects the **best (lowest raw p-value) lag** per pair using `ssr_ftest`
-6. Applies Bonferroni correction first across the tested lags, then across all
-   successfully tested directed pairs
+If `leader` names a market, its lead has passed two tests: chance hardly explains it, and it says more about the
+follower's next move than the follower's own last moves do. Look for the same lead in another period, too, before you
+believe in it.
 
-The primary `p_value` and `significant` fields use this global family-wise
-correction. `p_value_raw` is the selected lag's unadjusted value, and
-`p_value_lag_adjusted` is corrected only for the lag search. The correction
-becomes stricter as the basket grows; use full detail to inspect non-significant
-exploratory candidates rather than interpreting an empty compact result as
-proof that no predictive relationships exist.
+### Many symbols at once
 
----
+`causal_discover_signals` asks this about all pairs of a list or a group: do past moves of one market help to predict
+the next move of another, beyond what that one's own past says?
 
-## Parameters
+```bash
+mtdata-cli causal_discover_signals "EURUSD,GBPUSD,USDJPY" --timeframe M5 --window-bars 5000 --json
+```
 
-| Parameter | Default | Description |
-|----------|---------|-------------|
-| `symbols` / `--group` | one required | Comma-separated MT5 symbols, or an explicit MT5 group path. If you pass **one** symbol, mtdata expands to other visible symbols in the same MT5 group. |
-| `timeframe` | `H1` | Bar timeframe (`M15`, `H1`, etc.). |
-| `window_bars` | `500` | Maximum overlapping transformed samples analyzed per pair. |
-| `limit` | all rows | Optional maximum number of ranked result rows returned. |
-| `offset` | `0` | Number of ranked result rows to skip before applying `limit`. |
-| `max_lag` | `5` | Maximum lag to test (≥ 1). |
-| `significance` | `0.05` | Family-wise alpha threshold after Bonferroni correction across tested lags and directed pairs. |
-| `transform` | `log_return` | One of: `log_return`, `log_level`, `pct`, `diff`, `level`. |
-| `normalize` | `true` | Z-score each series for numerical conditioning; this is affine-invariant with the fitted intercept. |
+`items` lists only links that chance hardly explains, so it is often empty. `message` then says how strong a link would
+have to be. A link does not prove that one market moves the other: both can follow a third one, such as the dollar.
 
----
+## Which prices keep returning to each other?
 
-## Output
+Two prices can wander anywhere, while the distance between them keeps coming back. Such prices are called
+[cointegrated](GLOSSARY.md#cointegration).
 
-Default output is TOON (or `--json`) with ranked directed pairs in `items`.
-Each row includes:
+```bash
+# Test every pair of a group
+mtdata-cli cointegration_test --group "Forex\\Majors" --json
 
-- `effect`, `cause`, `lag` — best-performing lag for the pair
-- `p_value` — globally Bonferroni-adjusted p-value (`significance_basis: p_value_global_bonferroni_adjusted`)
-- `p_value_raw`, `p_value_lag_adjusted` — unadjusted and lag-only adjusted values
-- `significant` — `true` when `p_value < significance` (for `log_return` / `pct` / `diff`)
-- `samples`, `period_start`, `period_end`
+# Look for relations between several prices together
+mtdata-cli cointegration_test "AUDUSD,NZDUSD,USDCAD" --method johansen --json
+```
 
-Compact detail returns significant links only; standard/full also include
-non-significant rows. Top-level `summary.counts` reports `pairs_tested`,
-`directed_tests`, `undirected_pairs`, and `significant_links`.
-`result` is `links_found` or `no_links_found`. A `significant` flag is
-evidence of incremental lagged predictability, not structural or economic
-causality.
+`relationship` says `cointegrated` or `no_cointegration`. `spread_zscore` says how far the last distance is from its
+mean, in standard deviations.
 
-Tip: `--json` returns the same structured payload as default TOON text.
+**This is no signal to trade.** The test says that the distance kept returning *in this window*. In our stored forex
+bars, distances that were large at the end of such a window did not shrink faster afterwards than those of other pairs.
+So test your idea on later bars first.
+
+Some relations are mere arithmetic. EURGBP is EURUSD divided by GBPUSD, so these three are always cointegrated, and
+nobody earns money with that. The same share under two names is called `identical_series`.
 
 ---
 
-## Interpretation and Caveats
+**Deeper detail** starts here.
 
-- `correlation_matrix`, `cointegration_test`, `causal_discover_signals`, and `market_scan` all accept `symbols` for explicit multi-symbol calls.
-- `group` remains mutually exclusive with explicit symbol selectors.
+## Options
 
-- Use **`correlation_matrix`** when you want a fast view of which symbols move together or in opposite directions.
-- Use **`cointegration_test`** when you want candidate pairs or baskets whose price levels may share a stable long-run relationship.
-- Use **`causal_discover_signals`** when you specifically want to test whether lagged values of one symbol add predictive information for another.
-- Granger causality is a **predictive** notion: “past values of A help predict B” under the model assumptions.
-- Results are **pairwise** (not a full causal graph) and can be confounded by common drivers (USD strength, risk-on/off, sessions).
-- Use transforms (returns/diffs) and sufficient history; non-stationary levels can produce misleading links.
-- Validate any signal with out-of-sample testing before using it in a strategy.
+| Option | Default | Meaning |
+|--------|---------|---------|
+| `--symbols` or `--group` | | The symbols to compare. One symbol alone stands for all visible symbols of its group. `cross_correlation` takes exactly two |
+| `--timeframe` | `H1` | Length of the bars |
+| `--window-bars` | `500` | Bars that every two symbols share at least, up to 100,000 |
+| `--start`, `--end` | | The period, in UTC |
+| `--include-incomplete` | `false` | Use the bar that is still forming, too. For a time in the past that is impossible, because MetaTrader keeps only final prices |
+| `--transform` | `log_return`, for `cointegration_test` `log_level` | Compare moves (`log_return`, `pct`, `diff`) or prices (`log_level`, `level`) |
+| `--method` | `pearson`, for `cointegration_test` `engle_granger` | `spearman` compares only the ranks of moves, so that single wild moves count less. `engle_granger` tests pairs, `johansen` all symbols together |
+| `--max-lag` | `20`, for `causal_discover_signals` `5` | The longest lead to look for, in bars |
+| `--min-overlap` | `30`, for `cross_correlation` `50`, for `cointegration_test` `80` | Leave out pairs or lags with fewer samples |
+| `--significance` | `0.05` | Chance that `causal_discover_signals` or `cointegration_test` finds anything where there is nothing |
+| `--trend` | `c` | What the distance between prices may do besides returning to a mean: `c` nothing, `ct` follow a straight trend, `ctt` a curved one. With `n`, the mean is zero |
+| `--k-ar-diff` | `1` | How many past moves `johansen` takes into account |
+| `--limit`, `--offset` | `50`, and `10` in short answers of `cointegration_test` | Rows of a page, and rows to skip |
+| `--allow-partial` | `false` | Go on without symbols that have no usable bars |
+| `--detail` | `compact` | `full` adds the numbers behind each result |
 
----
+Compare prices only with `cointegration_test`. In `correlation_matrix` and `cross_correlation`, those of unrelated
+markets often look related, because both wander. So these tools test nothing then, and say so.
 
-## Dependencies
+## Fields
 
-`causal_discover_signals` and `cointegration_test` require `statsmodels`. If it is not installed, the tools return a readable error message.
+| Field | Meaning |
+|-------|---------|
+| `samples` | How many bars or moves were compared |
+| `gap_moves`, `gap_variance_pct` | How many moves went over a night, a weekend or a missing bar, and which share of the movement they held, in the market where it was larger. Shown above 30% |
+| `best_lag` | At which lag the correlation is strongest. With a positive one, the first symbol moves first |
+| `zero_lag`, `best_nonzero` | The correlation in the same bar, and the clearest one at another lag. It is `significant` if its interval leaves out 0 |
+| `cause`, `effect`, `lag` | The past `lag` moves of the cause help to predict the next one of the effect |
+| `p_value` | How likely chance alone gives such a result. It is corrected for everything that the call has tested |
+| `log_price_beta` | By how many percent the `dependent` price changed when the `hedge` price changed by 1%. With `--transform level`, `hedge_ratio` tells it in units of price. Neither is a ratio of lots: contract sizes and currencies come on top |
+| `cointegration_rank`, `cointegrating_vectors` | How many relations `johansen` found, and the weights of the prices in each. The sum weighted like that kept returning to a mean |
+| `data_quality` | Only if symbols or pairs are missing: how many |
 
----
+With `--detail full`, every row has its own period. In addition, you get the `matrix` of `correlation_matrix`, all lags
+of `cross_correlation`, all directions of `causal_discover_signals`, and all numbers that you need to calculate the
+spread by the `spread_formula` of `cointegration_test`.
 
-## See Also
+## How it is judged
 
-- [FORECAST.md](FORECAST.md) — Forecasting methods overview
-- [TECHNICAL_INDICATORS.md](TECHNICAL_INDICATORS.md) — Indicator reference
-- [GLOSSARY.md](GLOSSARY.md) — Term definitions
+- **Volatility comes in waves that markets share.** Simple tests take them for relations. The errors used here allow for
+  changing volatility. In 200 calls with unrelated markets, 2 to 3% named a leader.
+- **Whoever tests much finds something by luck.** So intervals and p-values are corrected for all pairs and lags of a
+  call. The more you test at once, the stronger a relation has to be.
+- **Some leads are echoes.** Two markets that move together, and give back a part of each move in the next bar, seem to
+  lead each other. So a lead counts only if it says more than the follower's own past.
+- **A lag is a distance in time.** With bars below D1, the last move of a day is not compared with the first one of the
+  next day. Hourly bars of a stock therefore have only a few lags, and a warning names the others. From D1 on, Monday
+  follows Friday.
+- **A price that returns to a mean by itself is cointegrated with nothing.** Each price is checked for that first, with
+  the trend that you chose (ADF test, level 1%), and left out then.
+- **It matters which price is explained by the other.** `engle_granger` tests both ways, takes the better one, and
+  doubles its p-value for that choice. It needs at least 50 bars, because it finds too much with fewer.
+- **`johansen`** takes 12 symbols at most, and a significance of 0.01, 0.05 or 0.1.
+
+## If something is missing
+
+- A symbol without usable bars makes the call fail, so that you do not overlook it. With `--allow-partial true`, the
+  others are compared, and a warning names the missing one with the reason.
+- Pairs that cannot be compared are named in a warning, for example because they share too few bars, or because one
+  price did not move.
+- One call compares up to 2,000 pairs, which 63 symbols have, and loads up to 1,000,000 bars. `cointegration_test` takes
+  longest: about 7 seconds for 28 symbols with 500 bars, but 2 minutes with 5,000.
+
+## See also
+
+- [TEMPORAL.md](TEMPORAL.md): at which times a market moves
+- [TIME_SERIES_DIAGNOSTICS.md](TIME_SERIES_DIAGNOSTICS.md): tests of a single market
+- [TRADING_RISK.md](TRADING_RISK.md): the risk of all your positions together

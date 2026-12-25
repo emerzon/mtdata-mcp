@@ -807,14 +807,18 @@ Decomposes a series into frequency bands (detail vs trend). Used for **denoising
 ## Multi-asset relationships
 
 ### Correlation
-How two series move **together** (usually on returns). High correlation ≠ “A causes B”; it is co-movement over the window.
+How closely two markets move **together**, usually measured on returns: 1 means always, 0 not at all, and -1 always against
+each other. It describes a window of the past, and does not say that one market moves the other.
 
 **In mtdata:** `correlation_matrix`. See [CAUSAL_DISCOVERY.md](CAUSAL_DISCOVERY.md).
 
 ### Cross-correlation (lead / lag)
-Correlation at different time lags: does A tend to move **before** B?
+The correlation of one market with *later* moves of another: does A tend to move **before** B? Most leads that seem to be
+there are luck, because many lags are tried. Others are echoes: both markets move together, and repeat a part of their own
+last move.
 
-**In mtdata:** `cross_correlation`.
+**In mtdata:** `cross_correlation`, which checks both. See
+[CAUSAL_DISCOVERY.md](CAUSAL_DISCOVERY.md#does-one-market-move-first).
 
 ### Granger causality
 A **predictive** test: does past of A improve forecasts of B beyond B’s own past? This is **not** philosophical causality — only lead-lag predictability in-sample.
@@ -822,14 +826,16 @@ A **predictive** test: does past of A improve forecasts of B beyond B’s own pa
 **In mtdata:** `causal_discover_signals`. See [CAUSAL_DISCOVERY.md](CAUSAL_DISCOVERY.md).
 
 ### Cointegration
-Two (or more) series can wander individually yet keep a **stable long-run relationship** (a mean-reverting spread). Classic pairs-trading intuition.
+Two or more prices can wander individually, while the distance between them (the spread) keeps **returning to a mean**. The
+idea behind pairs trading. A test only says that it did so in the past window, and not that it will do so again.
 
 | Flavor | Idea |
 |--------|------|
 | **Engle–Granger** | Pairwise: regress one on the other, test residual stationarity |
 | **Johansen** | Multivariate: how many cointegrating relations in a basket |
 
-**In mtdata:** `cointegration_test` (`engle_granger` pairs or `johansen`). Prefer level/log-level transforms as documented in the tool.
+**In mtdata:** `cointegration_test` (`engle_granger` for pairs, `johansen` for a basket). It compares prices, not returns. See
+[CAUSAL_DISCOVERY.md](CAUSAL_DISCOVERY.md#which-prices-keep-returning-to-each-other).
 
 ---
 
