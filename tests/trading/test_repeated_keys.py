@@ -125,6 +125,17 @@ def test_an_earlier_order_with_the_same_comment_is_not_taken_for_the_lost_one(br
     assert repeated(broker, place, **order)["error_code"] == "order_send_ambiguous"
 
 
+def test_the_next_order_of_a_grid_is_not_taken_for_the_lost_one(broker):
+    """It was named as the first one, with the price of the first one, although that had never been carried out."""
+    grid = {"order_type": "BUY_LIMIT", "require_stop_loss": False, "comment": "grid bot"}
+    broker.replies = [LOST]
+    place(**grid, price=1.09, idempotency_key="1.09")
+    ticket = place(**grid, price=1.08)["ticket"]
+    for happens in (lambda: None, lambda: broker.fill(ticket)):
+        happens()
+        assert repeated(broker, place, **grid, price=1.09, idempotency_key="1.09")["error_code"] == "order_send_ambiguous"
+
+
 def interrupt(broker):
     def interrupted(_request):
         raise KeyboardInterrupt

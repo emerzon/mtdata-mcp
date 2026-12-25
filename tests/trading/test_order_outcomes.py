@@ -38,7 +38,7 @@ def test_a_comment_of_the_user_stays_as_it_is(broker):
     broker.replies = [broker.lose_reply]
     answer = place(**LEVELS, comment="my strategy")
     assert broker.sent[0]["comment"] == "my strategy"
-    assert answer["success"] is True and "comment, volume, stop and target" in messages(answer, "reply_missing")[0]
+    assert answer["success"] is True and "comment, volume and prices" in messages(answer, "reply_missing")[0]
 
 
 def test_the_mark_fits_into_the_longest_comment_of_mtdata(broker):
@@ -143,6 +143,25 @@ def test_the_order_of_another_copy_of_the_same_program_is_not_taken_for_the_own_
     """Symbol, side, magic number and comment were the same. Its other stop was called an adjustment by the broker."""
     broker.replies = [lambda request: broker.execute({**request, **other}) and None]
     assert place(**own, comment="grid bot")["error_code"] == "order_send_ambiguous"
+
+
+def test_another_order_of_a_grid_is_not_taken_for_the_lost_one(broker):
+    """All orders of a grid bot have the same comment, magic number and volume. The answer had the ticket of its neighbour."""
+    broker.replies = [lambda request: broker.execute({**request, "price": 1.08}) and None]
+    assert place(order_type="BUY_LIMIT", price=1.09, require_stop_loss=False, comment="grid bot")["error_code"] == (
+        "order_send_ambiguous"
+    )
+
+
+@pytest.mark.parametrize("comment", [None, "grid bot"])
+@pytest.mark.parametrize("filled", [False, True])
+def test_a_lost_stop_limit_order_is_found_although_its_trigger_was_reached(broker, comment, filled):
+    """It is a limit order at another price then, and the answer was that nobody knows what became of it."""
+    broker.replies = [broker.lose_reply]
+    broker.on_send = lambda _request: (broker.trigger(1001), filled and broker.fill(1001))
+    answer = place(order_type="BUY_STOP_LIMIT", price=1.11, stop_limit_price=1.105, stop_loss=1.1, comment=comment)
+    assert (answer["success"], answer["ticket"]) == (True, 1001), answer
+    assert answer["order_status"] == ("filled" if filled else "working")
 
 
 def test_two_orders_that_look_the_same_leave_the_outcome_open(broker):

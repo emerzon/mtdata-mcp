@@ -39,7 +39,7 @@ def look_up_order(
     """
     how = (
         "its order number" if order else "its mark in the comment" if known is None
-        else "its symbol, side, magic number, comment, volume, stop and target"
+        else "its symbol, side, magic number, comment, volume and prices"
     )
     found = None
     for wait in _WAITS[:1] if once else _WAITS:
@@ -97,8 +97,7 @@ def _find(
         return fitting if len({_order_number(row) for row in fitting}) == 1 else []
 
     if request["action"] == mt5.TRADE_ACTION_PENDING:
-        waiting = [row for row in mt5.orders_get(symbol=request["symbol"]) or () if row.type == request["type"]]
-        for row in from_request(waiting):
+        for row in from_request(mt5.orders_get(symbol=request["symbol"]) or ()):
             return _reply(mt5, request, order=row.ticket, volume=request["volume"])
     deals = from_request(
         row for row in recent_deals(mt5, sent_at) if trade_direction(getattr(row, "type", None)) == side
@@ -122,13 +121,18 @@ def _find(
 
 
 def _is_same_order(mt5: Any, request: Dict[str, Any], row: Any, number: Optional[int], not_before: Optional[float]) -> bool:
-    """Compare volume, stop and target. A deal and a position do not have those of their order, but the history does."""
+    """Compare volume and prices. A deal and a position do not have those of their order, but the history does."""
     order = row if hasattr(row, "volume_initial") else next(iter(mt5.history_orders_get(ticket=number) or ()), None)
     if order is None or not_before and validation._time_sort_key(order, ("time_setup_msc", "time_setup")) < not_before:
         return False
+    asked = {"volume_initial": request["volume"], "sl": request.get("sl"), "tp": request.get("tp")}
+    if request["action"] == mt5.TRADE_ACTION_PENDING:
+        # A program that places several orders gives them different prices. Once the trigger of a stop limit order is
+        # reached, it is a limit order at its second price.
+        entries = {request["type"]: request["price"], request["type"] - 4: request.get("stoplimit")}
+        asked["price_open"] = entries.get(order.type) or math.nan
     return all(
-        math.isclose(validation._safe_float_attr(order, name), request.get(asked) or 0.0, abs_tol=1e-9)
-        for name, asked in (("volume_initial", "volume"), ("sl", "sl"), ("tp", "tp"))
+        math.isclose(validation._safe_float_attr(order, name), value or 0.0, abs_tol=1e-9) for name, value in asked.items()
     )
 
 
