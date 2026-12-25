@@ -7,10 +7,9 @@ nights and weekends, and that of all others covers the same time.
 from __future__ import annotations
 
 import math
-import time
 from collections import Counter
 from functools import partial
-from typing import Any, Callable, Dict, Iterable, List, Mapping, NamedTuple, Optional
+from typing import Any, Dict, Iterable, List, Mapping, NamedTuple, Optional
 
 import numpy as np
 import pandas as pd
@@ -25,7 +24,7 @@ from ..shared.symbols import is_probably_forex_symbol
 from ..utils.coercion import observed_bar_count, round_significant
 from ..utils.freshness import format_age_seconds
 from ..utils.market_metadata import build_tick_freshness_context
-from ..utils.mt5 import MT5ConnectionError, broker_now_epoch, match_symbol_name
+from ..utils.mt5 import broker_now_epoch, match_symbol_name
 from ..utils.quote import (
     compute_spread_metrics,
     enforce_quote_execution_readiness,
@@ -37,8 +36,8 @@ from ..utils.statistics import sample_mean
 from ..utils.time import bar_close_epoch, format_epoch_utc
 from ..utils.time_of_day import broker_clock
 from .engine_common import _mapping
-from .market_scan import _PAUSES_FOR_LATE_BARS
 from .return_scenarios import cover_same_period, loader_warnings, shared_returns
+from .shared_history import load_histories
 
 _DAY = 86_400
 # Newest bars that end within this many seconds, or one bar, are of the same time. Calm symbols lack some minutes.
@@ -126,38 +125,6 @@ def _choose_universe(request: MarketRelativeStrengthRequest, symbols: Iterable[A
             "max_symbols allows more."
         )
     return _Universe(candidates[:request.max_symbols], benchmark, warnings)
-
-
-def _load_histories(
-    symbols: Iterable[str], load: Callable[[str], pd.DataFrame],
-) -> tuple[Dict[str, pd.DataFrame], Dict[str, str]]:
-    """Load the bars of all symbols, and say why some have none.
-
-    Nobody waits for the bars of one symbol while others can be read. If some are missing, MetaTrader is asked again
-    for all of these at the end.
-    """
-    histories: Dict[str, pd.DataFrame] = {}
-    failures: Dict[str, str] = {}
-    late = list(symbols)
-    for pause in (0.0, *_PAUSES_FOR_LATE_BARS):
-        if not late:
-            break
-        time.sleep(pause)
-        asked, late = late, []
-        for symbol in asked:
-            try:
-                bars = load(symbol)
-            except MT5ConnectionError:
-                raise  # Every symbol would fail with it.
-            except (RuntimeError, ValueError, OSError) as exc:
-                failures[symbol] = str(exc)
-                late.append(symbol)
-                continue
-            failures.pop(symbol, None)
-            histories[symbol] = bars
-            if bars.empty or bars.attrs.get("newest_bars_missing"):
-                late.append(symbol)
-    return {symbol: bars for symbol, bars in histories.items() if not bars.empty}, failures
 
 
 def _ending_together(ends: Mapping[str, float], seconds: int, enough: int) -> set[str]:
@@ -299,7 +266,7 @@ def rank_relative_strength(request: MarketRelativeStrengthRequest, gateway: Any)
     def fetch(symbol: str, bars: int) -> pd.DataFrame:
         return fetch_history_frame(symbol, request.timeframe, bars, end=request.as_of, retry=False, gateway=gateway)
 
-    histories, failures = _load_histories(
+    histories, failures = load_histories(
         [*universe.candidates, *([benchmark] if benchmark else [])], partial(fetch, bars=count),
     )
     leave_out(failures, "bars that could not be loaded or used")
