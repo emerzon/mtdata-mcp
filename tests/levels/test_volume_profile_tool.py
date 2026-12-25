@@ -138,8 +138,10 @@ class TestWhatIsLoaded:
 
 
 class TestDefaultWindow:
-    def test_covers_the_last_bars_whenever_they_were(self, market):
+    def test_covers_the_last_bars_whenever_they_were(self, market, monkeypatch):
         """Shares outside their session and weekends used to end in an error."""
+        # While forex is closed, quotes are also looked up in its last 15 minutes. On Saturdays, those can be 20 hours ago.
+        monkeypatch.setattr("mtdata.utils.quote.forex_closure_window", lambda _moment: None)
         market(ended=20 * HOUR)
         result = _profile()
         opened, closed = pd.Timestamp(result["window"]["start"]), pd.Timestamp(result["window"]["end"])
