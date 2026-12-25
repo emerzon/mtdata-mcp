@@ -67,8 +67,8 @@ Use **`confluence_levels`** to see where pivots lie close to past turning points
 
 | Tool | Call | Why we used it |
 |------|------|----------------|
-| **`forecast_generate`** | `symbol=EURUSD`, `timeframe=H1`, `library=native`, `method=theta`, `horizon=12`, `quantity=price` | <ul><li>The **Theta** method is a fast baseline.</li><li>We ask for prices over the next 12 trading bars and compare the terminal forecast with the last observed price.</li></ul> |
-| **Result** | Illustrative forecast: last observed price = 1.1776, terminal step = 1.17543 with a 90% range from 1.1703 to 1.1806. | **Interpretation** <br>- The terminal forecast is **0.1843% below** the observed price: a bearish point estimate.<br>- The last price is inside the range, so the forecast does not settle the direction (`direction_actionable=false`). See [How sure is a forecast?](forecast/UNCERTAINTY.md) |
+| **`forecast_generate`** | `symbol=EURUSD`, `timeframe=H1`, `library=native`, `method=theta`, `horizon=12`, `quantity=price` | <ul><li>The **Theta** method is a fast baseline.</li><li>We ask for prices over the next 12 trading bars and compare the terminal forecast with the present price, where a live forecast starts.</li></ul> |
+| **Result** | Illustrative forecast: `current_price` = 1.1776, terminal step = 1.17543 with a 90% range from 1.1703 to 1.1806. | **Interpretation** <br>- The terminal forecast is **0.1843% below** the present price: a bearish point estimate. `forecast_vs_last_price` has this change as `horizon_delta_pct`.<br>- The present price is inside the range, so the forecast does not settle the direction (`direction_actionable=false`). See [How sure is a forecast?](forecast/UNCERTAINTY.md) |
 
 ---
 
@@ -107,7 +107,7 @@ mtdata-cli forecast_barrier_prob EURUSD --timeframe H1 --horizon 12 --direction 
 1. **Recent prices + a few indicators** (EMAs, RSI, MACD) for short-term trend and momentum.
 2. **Daily high/low/close → pivot levels** so you know nearby support and resistance.
 3. **Volatility** (how far price usually travels over the next half-day).
-4. **A forecast** for the next 12 trading bars, measured from the last observed price (here: a lower terminal estimate without a confirmed directional signal).
+4. **A forecast** for the next 12 trading bars, measured from the present price (here: a lower terminal estimate without a confirmed directional signal).
 5. **Barrier odds** for *one* take-profit / stop-loss pair (hit target, hit stop, or neither).
 6. **Combine** structure, vol, forecast, and those odds into a hypothesis you can stress-test further.
 

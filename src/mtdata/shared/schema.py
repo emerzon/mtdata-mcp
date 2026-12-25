@@ -312,7 +312,9 @@ PARAM_HINTS = {
     ),
     "label_on": "Barrier evaluation basis: close or high_low.",
     "min_ev": "Lowest average result of a TP/SL pair after costs, in the unit of mode.",
-    "min_edge": "Lowest win rate minus break-even rate of a TP/SL pair, among trades that reach a level.",
+    "min_edge": (
+        "Lowest edge_vs_breakeven of a TP/SL pair: its win rate minus the break-even rate, among trades that reach a level."
+    ),
     "min_kelly": "Lowest Kelly leverage of a TP/SL pair: position value per unit of equity, such as 1.",
     "data_scope": "Task data-scope filter.",
     "since_minutes": "Only include task/activity records newer than this many minutes.",

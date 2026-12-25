@@ -631,6 +631,8 @@ def _short_forecast(answer: Dict[str, Any]) -> Dict[str, Any]:
         out["ensemble"] = {key: value for key, value in out["ensemble"].items() if key != "components"}
     if out.get("trust_blockers") == [_SHORT_HISTORY]:
         del out["trust_blockers"]
+    if "current_price" in out:  # The forecast and its change start there, not at the last close.
+        out.pop("last_price", None)
     if answer.get("quantity") == "volatility" and "forecast_summary_mode" in answer:
         out = {key: value for key, value in out.items() if key not in _VOLATILITY_DETAILS}
         if "effective_lookback" in out and out["effective_lookback"] == out.get("requested_lookback"):

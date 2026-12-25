@@ -44,10 +44,22 @@ def _widths(answer):
 
 def test_the_present_price_stands_beside_the_last_close(market):
     prices = market(0.0004)
-    answer = _ask()
+    answer = _ask(detail="full")
     assert (answer["last_price"], answer["current_price"]) == (prices.last_close, prices.present_price)
     assert list(answer).index("current_price") == list(answer).index("last_price") + 1
     assert answer["last_observation_time"] == "2026-12-22T15:00Z"
+
+
+@pytest.mark.parametrize("detail", ["compact", "summary"])
+def test_the_short_answer_shows_only_the_price_that_its_change_starts_from(market, detail):
+    """horizon_delta_pct counted from current_price, but last_price stood beside it, sometimes on the other side."""
+    prices = market(0.0004)
+    answer = _ask(detail=detail)
+    assert answer["current_price"] == prices.present_price and "last_price" not in answer
+    last = answer["forecast"][-1]["value"] if detail == "compact" else answer["forecast_endpoints"]["end_value"]
+    change = (last / answer["current_price"] - 1) * 100
+    assert answer["forecast_vs_last_price"]["horizon_delta_pct"] == pytest.approx(change, abs=1e-3)
+    assert _ask(detail=detail, as_of="2026-12-22T15:10Z")["last_price"] == prices.last_close
 
 
 @pytest.mark.parametrize("now, settings", [

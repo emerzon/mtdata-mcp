@@ -22,7 +22,6 @@ method: ensemble
 horizon: 12
 quantity: price
 last_observation_time: "2026-12-04T18:00Z"
-last_price: 1.08274
 current_price: 1.08268
 forecast[12]{time,bar_state,value,lower_price,upper_price}:
   "2026-12-04T18:00Z",forming,1.08267,1.08181,1.08354
@@ -56,7 +55,8 @@ bar that is still running. The first row is the close of that bar, and its range
 time that is left. The newest price helps more than any choice of a method: at random moments of 15
 markets, the errors were a third smaller at the first bar than those of forecasts from the last
 close, 10 to 17% smaller at the second bar, and 1 to 4% at the twelfth. In a closed market and in
-forecasts of the past there is no `current_price`, and the forecast starts at `last_price`.
+forecasts of the past there is no `current_price`, and the forecast starts at `last_price`. The
+short answer shows only the price from which the forecast starts and `horizon_delta_pct` counts.
 
 The horizon counts bars that will really come, not hours that pass. When they open is
 read off the last four weeks, so nights, weekends, and the daily pause of an index or of
@@ -392,7 +392,7 @@ skill, as for volume and the size of bars. There, `theta` alone is the simpler c
 |-------|-------------|
 | `forecast` | Compact rows with target-bar `time`, `bar_state`, and `value` |
 | `current_price` | Latest price of the running bar, where a live forecast starts |
-| `last_price`, `last_observation_time` | Close of the last completed bar, and when it closed. Other forecasts start there |
+| `last_price`, `last_observation_time` | Close of the last completed bar, and when it closed. Other forecasts start there. Next to `current_price`, only `standard` and `full` show `last_price` |
 | `history_bars_used` | Bars that the forecast learned from |
 | `return`, `lower_return`, `upper_return` | With `quantity=return`: log return of each bar and its range. That of the running bar includes its move so far. `price` and its range show where that leads |
 | `lower_price`, `upper_price` | [Range](UNCERTAINTY.md) of the price at the close of each bar |
