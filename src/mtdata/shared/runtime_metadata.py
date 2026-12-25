@@ -77,7 +77,8 @@ def attach_mt5_source(
         out["source"] = build_mt5_source_provenance(gateway)
     known = out.get("warnings") or []
     known = known if isinstance(known, list) else [known]
-    if new := [warning for warning in terminal_warnings() if warning not in known]:
+    said = [warning.get("message") if isinstance(warning, dict) else warning for warning in known]
+    if new := [warning for warning in terminal_warnings() if warning["message"] not in said]:
         out["warnings"] = [*new, *known]
     return out
 

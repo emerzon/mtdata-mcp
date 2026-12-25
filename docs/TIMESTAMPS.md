@@ -46,8 +46,8 @@ A setting always counts. Without one, mtdata looks at the stored bars: forex
 weeks open on Sunday at 17:00 in New York, so the first bar of a week shows the
 offset. It compares a week in winter, one in summer, and one between the American
 and the European clock change. If two pairs fit the same clock (New York + 7,
-Athens, London, or UTC), it is used at once, and every answer says which line to
-put into `.env`.
+Athens, London, or UTC), it is proven and used at once. The log of the MCP server
+and of `--debug` names the line for `.env` that saves this search at each start.
 
 The quotes are the cross-check, once a minute. No quote can come from the
 future. So a quote that is hours ahead of UTC proves a broker clock, and one that
@@ -58,7 +58,8 @@ named. Current quotes and open positions stay readable, because a quote that has
 just arrived shows the present, whatever the setting says. So you can always close
 a position.
 
-`clock_basis` names what counted:
+With `--detail full`, `data_fetch_candles` and `market_ticker` say in `clock_basis`
+what counted:
 
 | `clock_basis` | Meaning |
 |---------------|---------|

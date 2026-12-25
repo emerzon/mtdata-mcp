@@ -172,6 +172,6 @@ def test_a_wrong_pc_clock_does_not_change_the_rating_of_a_quote(monkeypatch):
     assert context["usable_for_live_trading"] is True
     assert context["data_age_seconds"] < 1.5
     assert "timestamp_warning" not in context
-    assert mt5.terminal_warnings() == [pc_clock_warning()]
+    assert mt5.terminal_warnings() == [{"code": "pc_clock_wrong", "message": pc_clock_warning()}]
     assert "The PC clock is 45 s slow." in pc_clock_warning()
     assert terminal.connected

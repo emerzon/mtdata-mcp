@@ -77,12 +77,13 @@ def test_forecast_of_a_job_names_what_was_wrong_with_the_terminal_when_its_bars_
     """By the time that somebody reads the forecast, the terminal may have found its broker again."""
     problem = "The MT5 terminal has no connection to the broker."
     monkeypatch.setattr(mt5, "broker_connection_warning", lambda: problem)
-    assert tools.train(method="made_up", horizon=3)["warnings"] == [problem]
+    named = {"code": "mt5_broker_connection_error", "message": problem}
+    assert tools.train(method="made_up", horizon=3)["warnings"] == [named]
     started = tools.generate(method="made_up", async_mode=True)
     monkeypatch.setattr(mt5, "broker_connection_warning", lambda: None)
     hold()
     job = tools.wait(task_id=started["task_id"])
-    assert job["forecast_answer"]["warnings"].count(problem) == 1
+    assert job["forecast_answer"]["warnings"].count(named) == 1
     assert problem not in str({**job, "forecast_answer": None})
 
 

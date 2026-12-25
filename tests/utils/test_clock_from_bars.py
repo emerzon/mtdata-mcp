@@ -46,7 +46,9 @@ def _terminal(now: str, *pairs: str, offset=new_york_plus_7, pc_error: float = 0
     ("2026-12-22 13:20", None, -95),
     ("2026-12-19 12:00", "2026-12-18 21:59:59", 0),
 ])
-def test_the_bars_show_the_clock_at_any_moment(monkeypatch, now, last_quote, pc_error):
+def test_the_bars_show_the_clock_at_any_moment(monkeypatch, caplog, now, last_quote, pc_error):
+    """Two pairs over a year prove it, so it is no warning. Each answer began with one."""
+    caplog.set_level("INFO", "mtdata.utils.mt5")
     terminal = _terminal(now, "EURUSD", "GBPUSD", last_quote=last_quote, pc_error=pc_error)
     terminal.add("TSLA.NAS", path="Stocks\\US", last_quote="2026-12-18 20:59:59").install(monkeypatch)
     newest = [hour for hour in _forex_hours() if hour <= terminal.now - HOUR][-1]
@@ -55,9 +57,15 @@ def test_the_bars_show_the_clock_at_any_moment(monkeypatch, now, last_quote, pc_
 
     assert utc(answer["data"][-1]["time"].rstrip("Z")) == newest
     assert mt5.MT5Adapter().symbol_info_tick("TSLA.NAS").time == utc("2026-12-18 20:59:59")
-    warning, = [text for text in answer["warnings"] if "MT5_SERVER_TZ" in text]
-    assert "stored bars show" in warning and "MT5_SERVER_TZ=America/New_York+7" in warning
-    assert "clock_basis" not in answer  # The warning says it. Only the full answer has the field, too.
+    assert "MT5_SERVER_TZ" not in str(answer) and "clock_basis" not in answer
+    note, = [message for message in caplog.messages if "MT5_SERVER_TZ" in message]
+    assert "stored bars show" in note and "MT5_SERVER_TZ=America/New_York+7" in note
+
+
+def test_the_full_answer_says_what_showed_the_clock(monkeypatch):
+    _terminal("2026-12-22 13:20", "EURUSD", "GBPUSD").install(monkeypatch)
+    answer = unwrap(data_fetch_candles)(DataFetchCandlesRequest(symbol="EURUSD", timeframe="H1", limit=3, detail="full"))
+    assert (answer["clock_basis"], answer["broker_server_tz"]) == ("bars", "America/New_York+7")
 
 
 @pytest.mark.parametrize("now", ["2026-07-15 12:20", "2026-12-22 13:20"])
@@ -75,7 +83,7 @@ def test_brokers_with_other_clocks(monkeypatch, now, offset, zone, mode):
 
     assert list(times) == [hour for hour in _forex_hours() if hour <= terminal.now]
     assert (mt5.get_mt5_timestamp_mode(), mt5_config.server_tz_name) == (mode, zone)
-    assert (mt5.terminal_clock_warning() is None) is (zone is None)
+    assert mt5.terminal_warnings() == []
 
 
 def test_the_clock_is_found_in_the_week_after_a_holiday_on_monday(monkeypatch):

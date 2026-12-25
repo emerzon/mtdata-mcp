@@ -253,9 +253,8 @@ MT5_SERVER_TZ=Europe/Athens       # Any other IANA timezone
 MT5_TIME_OFFSET_MINUTES=120       # A broker without summer time: a fixed offset, here UTC+2
 ```
 
-Use one line only. If you set nothing, mtdata finds the clock in the stored bars
-and tells you which line to add. How that works, and what else can shift times:
-[TIMESTAMPS.md](TIMESTAMPS.md).
+Use one line only. If you set nothing, mtdata finds the clock in the stored bars.
+How that works, and what else can shift times: [TIMESTAMPS.md](TIMESTAMPS.md).
 
 ---
 

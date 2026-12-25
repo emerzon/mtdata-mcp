@@ -809,6 +809,7 @@ def _look_at_quotes(module: Any, symbol: str, known: Optional[_TerminalClock]) -
         elif zone is not None:
             mt5_config.server_tz_name, mt5_config.server_tz_detected = zone, True
             known = _TerminalClock(_MT5_TIMESTAMP_MODE_SERVER, "bars", settled=True)
+            logger.info("The stored bars show that MT5 keeps broker time. To skip this check, set MT5_SERVER_TZ=%s.", zone)
 
     now = time.time()
     clocks = _possible_clocks(now)
@@ -974,8 +975,6 @@ def terminal_clock_warning() -> Optional[str]:
     clock, zone = _terminal_clock, mt5_config.server_tz_name
     if clock is not None and clock.contradiction:
         return clock.contradiction
-    if mt5_config.server_tz_detected:
-        return f"The stored bars show that MT5 keeps broker time ({zone}). To make sure of it, set MT5_SERVER_TZ={zone}."
     if clock is None or clock.basis != "assumed":
         return None
     if _configured_clock() != "UTC":
@@ -989,9 +988,15 @@ def terminal_clock_warning() -> Optional[str]:
     )
 
 
-def terminal_warnings() -> list[str]:
-    """Say what is wrong at present: no broker, an assumed clock of the terminal, or a wrong PC clock."""
-    return list(filter(None, (broker_connection_warning(), terminal_clock_warning(), pc_clock_warning())))
+def terminal_warnings() -> list[Dict[str, str]]:
+    """Say what is wrong at present: no broker, an assumed or a wrong clock of the terminal, or a wrong PC clock."""
+    refuted = _terminal_clock is not None and _terminal_clock.contradiction
+    texts = {
+        "mt5_broker_connection_error": broker_connection_warning(),
+        "mt5_clock_error" if refuted else "mt5_clock_assumed": terminal_clock_warning(),
+        "pc_clock_wrong": pc_clock_warning(),
+    }
+    return [{"code": code, "message": text} for code, text in texts.items() if text]
 
 
 def describe_mt5_time_normalization() -> Dict[str, Any]:

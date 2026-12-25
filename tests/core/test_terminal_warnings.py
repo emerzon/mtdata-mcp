@@ -45,16 +45,18 @@ TOOLS = [
     (report_generate, {"symbol": NAME, "template": "minimal"}),
 ]
 SITUATIONS = {
-    "no connection to the broker": ("2026-12-08 14:00:20", {}),
-    "The PC clock is 45 s slow": ("2026-12-08 14:00:20", {"pc_error": -45.0}),
-    "No quote shows at present which clock MT5 keeps": ("2026-12-12 12:00:20", {"last_quote": "2026-12-11 20:59:59"}),
+    "no connection to the broker": ("mt5_broker_connection_error", "2026-12-08 14:00:20", {}),
+    "The PC clock is 45 s slow": ("pc_clock_wrong", "2026-12-08 14:00:20", {"pc_error": -45.0}),
+    "No quote shows at present which clock MT5 keeps": (
+        "mt5_clock_assumed", "2026-12-12 12:00:20", {"last_quote": "2026-12-11 20:59:59"},
+    ),
 }
 
 
 @pytest.mark.parametrize(("tool", "arguments"), TOOLS, ids=[tool.__name__ for tool, _ in TOOLS])
 @pytest.mark.parametrize("problem", SITUATIONS)
 def test_every_answer_names_the_problem_once(monkeypatch, tool, arguments, problem):
-    now, situation = SITUATIONS[problem]
+    code, now, situation = SITUATIONS[problem]
     terminal = Terminal(now, pc_error=situation.get("pc_error", 0.0))
     terminal.add(NAME, path="Indices", price=6000.0, digits=2, point=0.01, last_quote=situation.get("last_quote"))
     traded = [
@@ -73,5 +75,6 @@ def test_every_answer_names_the_problem_once(monkeypatch, tool, arguments, probl
     answer = function(**arguments)
 
     assert not answer.get("error"), answer
-    assert [problem in str(warning) for warning in answer["warnings"]].count(True) == 1
+    named, = [warning for warning in answer["warnings"] if problem in str(warning)]
+    assert named["code"] == code
     assert json.dumps(answer, default=str).count(problem) == 1

@@ -2054,10 +2054,9 @@ def forecast_engine(  # noqa: C901
                 warnings = result.get("warnings")
                 if not isinstance(warnings, list):
                     warnings = []
-                for warning_text in data_warnings:
-                    warning_value = str(warning_text)
-                    if warning_value not in warnings:
-                        warnings.append(warning_value)
+                for warning in data_warnings:
+                    if warning not in warnings:
+                        warnings.append(warning)
                 if warnings:
                     result["warnings"] = warnings
             if as_of is None and end is None:
