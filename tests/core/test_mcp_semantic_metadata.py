@@ -106,25 +106,24 @@ def test_method_catalog_retains_unavailable_reason(wrap_payload):
 
 @pytest.mark.parametrize("detail", ["compact", "standard", "full"])
 @pytest.mark.parametrize("json_output", [False, True])
-def test_projected_trade_idea_keeps_partial_failure_context(
+def test_projected_snapshot_keeps_partial_failure_context(
     wrap_payload, detail, json_output
 ):
     payload = {
         "success": True,
         "symbol": "EURUSD",
-        "actionability": "preview_only",
         "partial_failure": True,
-        "failed_sections": ["volatility"],
-        "section_errors": {"volatility": "No usable volatility observations"},
-        "geometry": {"basis": "fallback", "stop_loss": 1.08},
+        "failed_sections": ["levels"],
+        "section_errors": {"levels": {"reason": "No usable price observations"}},
+        "summary": "EURUSD H1; failed=levels",
         "unrelated_details": {"value": 123},
     }
-    call = wrap_payload("trade_idea_compose", payload)
+    call = wrap_payload("market_snapshot", payload)
     result = asyncio.run(
-        call(detail=detail, json=json_output, output_fields="geometry")
+        call(detail=detail, json=json_output, output_fields="summary")
     )
     if json_output:
-        for key in ("partial_failure", "failed_sections", "section_errors", "geometry"):
+        for key in ("partial_failure", "failed_sections", "section_errors", "summary"):
             assert result[key] == payload[key]
         assert result["success"] is True
         assert "unrelated_details" not in result
@@ -132,7 +131,6 @@ def test_projected_trade_idea_keeps_partial_failure_context(
         assert "partial_failure: true" in result
         assert "failed_sections" in result
         assert "section_errors" in result
-        assert "volatility" in result
-        assert "No usable volatility observations" in result
-        assert "basis: fallback" in result
+        assert "No usable price observations" in result
+        assert "EURUSD H1; failed=levels" in result
         assert "unrelated_details" not in result

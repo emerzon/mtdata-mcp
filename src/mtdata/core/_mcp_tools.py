@@ -615,6 +615,7 @@ _FIELD_SELECTION_META_KEYS = frozenset(
         "duplicate",
         "sent_by_this_call",
         "preview_ok",
+        "order_ready",
         "validation_passed",
         "actionability",
         "source",

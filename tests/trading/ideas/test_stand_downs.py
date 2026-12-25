@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import pytest
 
+from mtdata.core._mcp_tools import _select_output_fields
 from mtdata.core.cli.api import _result_exit_status
 from mtdata.core.trading.ideas import run_trade_idea_compose
 from mtdata.core.trading.ideas_requests import TradeIdeaComposeRequest
 from tests._terminal import utc
 from tests.trading._broker import BUY, SELL, place
 
-from ._market import H1, add_bars, compose
+from ._market import H1, add_bars, as_client, compose
 
 NO_PLAN = {"order", "plans", "volume", "stop_loss", "take_profit", "prob_tp_first", "preview"}
 
@@ -60,6 +61,14 @@ def test_the_advice_on_costs_fits_the_request(market, request_, way_out):
     market.quote(1.1, 1.1016)
 
     assert compose(**request_)["decision"].endswith(f"{way_out} makes them matter less.")
+
+
+def test_levels_that_are_selected_alone_do_not_look_like_an_order(market):
+    market.quote(1.1, 1.1016)
+
+    answer = _select_output_fields(as_client(compose(direction="long")), "entry,stop_loss", tool_name="trade_idea_compose")
+
+    assert answer["stop_loss"] < answer["entry"] and answer["order_ready"] is False
 
 
 def test_costs_above_a_tenth_only_warn(market):
