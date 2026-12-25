@@ -130,6 +130,13 @@ def test_several_options_can_describe_one_filter(calls, given, expected) -> None
     assert calls[0]["request"].denoise == expected
 
 
+def test_tools_without_a_request_model_refuse_a_wrong_filter_as_well(calls) -> None:
+    ended = run("regime_detect", "EURUSD", "--denoise", "nonsense", "--json")
+
+    assert (ended.status, calls) == (2, [])
+    assert ended.answer["error"].startswith("denoise.method: Input should be 'none', 'ema'")
+
+
 def test_settings_of_a_filter_need_its_method(calls) -> None:
     ended = run(*COMMANDS["denoise"], "--denoise-params", "span=5", "--json")
 

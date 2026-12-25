@@ -5,7 +5,7 @@ import re
 import sys
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.validators import validation_problems
@@ -648,9 +648,11 @@ def create_command_function(  # noqa: C901
                     )
                     return 2
                 # A request model checks its fields itself.
-                if request_model is None and _is_model_type(base_type) and arg_value is not None:
+                if request_model is None and arg_value is not None:
                     try:
-                        arg_value = base_type.model_validate(arg_value)
+                        checked = TypeAdapter(dict[str, ptype]).validate_python({param_name: arg_value})
+                        # Of a plain mapping, pydantic drops unknown keys. The tool reads or refuses them.
+                        arg_value = checked[param_name] if _is_model_type(base_type) else arg_value
                     except ValidationError as exc:
                         render_cli_result(
                             _build_cli_error(_friendly_validation_error(exc)),
