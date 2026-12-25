@@ -1454,6 +1454,10 @@ def _bar_spacing(epochs: pd.Series, timeframe: str, merged_seconds: Optional[int
         median = round(float(intervals.median()), 3)
         share = round(float(intervals.between(expected * 0.75, expected * 1.5).mean()) * 100.0, 2)
         matches = not (median > expected * 1.5 and share < 20.0)
+        if not matches and timeframe in ("H8", "H12") and median == TIMEFRAME_SECONDS["D1"]:
+            # A stock trades for less than eight hours, so it has one such bar a day. Daily bars open with the day.
+            newest = float(epochs.iloc[-1])
+            matches = timeframe_bar_open_epoch(newest, "D1") != newest
     return {
         "requested_bar_seconds": expected,
         "observed_median_bar_seconds": median,

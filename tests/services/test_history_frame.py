@@ -1,6 +1,7 @@
 from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import Mock, call
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pytest
@@ -142,6 +143,22 @@ def test_fetch_history_frame_rejects_coarser_provider_cadence(monkeypatch):
         candles.fetch_history_frame(
             "EURUSD", "H1", 8, include_incomplete=True
         )
+
+
+@pytest.mark.parametrize("timeframe", ["H8", "H12"])
+def test_a_stock_with_one_bar_a_day_is_no_coarser_history(monkeypatch, timeframe):
+    """A US share trades for six and a half hours, and every analysis of its H8 and H12 bars was refused."""
+    monkeypatch.setattr("mtdata.bootstrap.settings.mt5_config.get_server_tz", lambda: ZoneInfo("Europe/Nicosia"))
+    monkeypatch.setattr("mtdata.bootstrap.settings.mt5_config.time_offset_minutes", 0)
+    midnight = pd.Timestamp("2026-07-01", tz="Europe/Nicosia").timestamp()
+    afternoon = midnight + {"H8": 16, "H12": 12}[timeframe] * 3600
+    _install_ready_provider(monkeypatch, [_rate(afternoon + day * 86400, 1.0 + day) for day in range(8)])
+
+    assert len(candles.fetch_history_frame("TSLA", timeframe, 8, include_incomplete=True)) == 8
+
+    _install_ready_provider(monkeypatch, [_rate(midnight + day * 86400, 1.0 + day) for day in range(8)])
+    with pytest.raises(RuntimeError, match="coarser history"):  # These are daily bars.
+        candles.fetch_history_frame("TSLA", timeframe, 8, include_incomplete=True)
 
 
 def test_fetch_history_frame_deduplicates_before_count_trim_and_keeps_latest_row(
