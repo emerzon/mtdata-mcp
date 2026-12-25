@@ -239,6 +239,12 @@ SCHEMA_CONTRACT_CASES = [
         {"symbol": "EURUSD"},
     ),
     (
+        "strategy-validate-candidate-horizon",
+        "strategy_validate",
+        {"symbol": "EURUSD", "candidates": [{"id": "a", "type": "builtin_strategy", "strategy": "ema_cross_event", "long_above": 0}]},
+        {"symbol": "EURUSD", "candidates": [{"id": "a", "type": "builtin_strategy", "strategy": "ema_cross_event", "horizon": 24}]},
+    ),
+    (
         "strategy-validate-barrier",
         "strategy_validate",
         {

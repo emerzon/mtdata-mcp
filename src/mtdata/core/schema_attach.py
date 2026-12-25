@@ -1194,7 +1194,13 @@ def _patch_strategy_validate_schema(schema: Dict[str, Any]) -> None:
                 "if": _explicit_value("type", "builtin_strategy"),
                 "then": {
                     "required": ["strategy"],
-                    "properties": {"strategy": {"type": "string"}},
+                    "properties": {
+                        "strategy": {"type": "string"},
+                        "method": {"type": "null"},
+                        "horizon": {"type": "null"},
+                        "long_above": {"const": 0},
+                        "short_below": {"const": 0},
+                    },
                 },
             },
             {
@@ -1202,7 +1208,8 @@ def _patch_strategy_validate_schema(schema: Dict[str, Any]) -> None:
                 "then": {
                     "required": ["method"],
                     "properties": {
-                        "method": {"type": "string", "pattern": _NONBLANK_PATTERN}
+                        "method": {"type": "string", "pattern": _NONBLANK_PATTERN},
+                        "strategy": {"type": "null"},
                     },
                 },
             },
@@ -1220,7 +1227,7 @@ def _patch_strategy_validate_schema(schema: Dict[str, Any]) -> None:
         {
             "if": {
                 "anyOf": [
-                    _explicit_enum("strategy", ("sma_cross", "ema_cross")),
+                    _explicit_enum("strategy", ("sma_cross", "ema_cross", "rsi_reversion")),
                     {
                         "required": ["candidates"],
                         "properties": {
@@ -1230,7 +1237,7 @@ def _patch_strategy_validate_schema(schema: Dict[str, Any]) -> None:
                                     "properties": {
                                         "type": {"const": "builtin_strategy"},
                                         "strategy": {
-                                            "enum": ["sma_cross", "ema_cross"]
+                                            "enum": ["sma_cross", "ema_cross", "rsi_reversion"]
                                         },
                                     },
                                 }

@@ -253,11 +253,56 @@ def test_all_candidates_are_judged_on_the_same_bars(monkeypatch):
     assert result["validation"]["bars_evaluated"] == 300
 
 
-@pytest.mark.parametrize("tp_pct, sl_pct", [(0.5, 0.5), (0.5, None)])
-def test_barriers_do_not_apply_to_strategies_that_reverse(tp_pct, sl_pct):
-    result = _run(Broker(bars_from(random_walk(400))), lookback=300, barrier={"horizon": 5, "tp_pct": tp_pct, "sl_pct": sl_pct})
+@pytest.mark.parametrize("strategy", ["sma_cross", "ema_cross", "rsi_reversion"])
+@pytest.mark.parametrize("hold", [None, 7])
+def test_a_rule_means_the_same_in_both_tools(strategy, hold):
+    """rsi_reversion left at a target or a stop here, so nobody could check the result of a backtest."""
+    broker = Broker(bars_from(random_walk(2_200, seed=5)), spread_bps=1.0)
+    settings = {"lookback": 2_000, "commission_bps_per_side": 0.0}
+    backtest = strategy_backtest(StrategyBacktestRequest(symbol="TEST", strategy=strategy, max_hold_bars=hold, detail="full", **settings), broker)
+    rule = {"id": strategy, "type": "builtin_strategy", "strategy": strategy, "params": {} if hold is None else {"max_hold_bars": hold}}
+    row, = _run(broker, rule, detail="full", **settings)["rankings"]
+    returns = [trade["return_net"] for trade in backtest["trades"]]
+    assert row["trades"] == len(returns) > 20
+    assert row["avg_return_per_trade_pct"] == pytest.approx(100 * np.mean(returns), abs=1e-6)
+    assert row["max_drawdown_pct"] == backtest["metrics"]["max_drawdown_pct"]
+    assert row["evidence"]["classification"] == backtest["evidence"]["classification"]
+
+
+def test_the_rsi_rule_with_a_target_and_a_stop_has_its_own_name():
+    broker = Broker(bars_from(random_walk(1_500)), spread_bps=1.0)
+    rules = [{"id": name, "type": "builtin_strategy", "strategy": name} for name in ("rsi_reversion", "rsi_reversion_event")]
+    rows = {row["id"]: row for row in _run(broker, *rules, lookback=1_200, detail="full")["rankings"]}
+    assert (rows["rsi_reversion"]["signal_definition"], rows["rsi_reversion"]["outcome_model"]) == ("state_reversal", "position_reversal")
+    event = rows["rsi_reversion_event"]
+    assert (event["signal_definition"], event["outcome_model"]) == ("zone_entry_event", "barrier")
+    # It enters once when the zone is reached, and not again while the price stays there.
+    assert sum(event["signal_counts"][side] for side in ("long", "short")) < sum(
+        rows["rsi_reversion"]["signal_counts"][side] for side in ("long", "short")
+    )
+
+
+@pytest.mark.parametrize("barrier, named", [
+    ({"tp_pct": 0.5, "sl_pct": 0.5}, "barrier tp_pct, sl_pct"), ({"tp_pct": 0.5}, "barrier tp_pct"),
+    ({"horizon": 3}, "barrier horizon"), ({"same_bar_policy": "tp_first"}, "barrier same_bar_policy"),
+])
+def test_barriers_without_effect_are_refused(barrier, named):
+    """A shorter horizon gave the same trades as before, without a word."""
+    broker = Broker(bars_from(random_walk(400)), spread_bps=1.0)
+    result = _run(broker, lookback=300, barrier=barrier)
     assert result["error_code"] == "incompatible_barrier_for_state_reversal"
+    assert result["error"].startswith(f"{named} would have no effect on cross, because")
     assert result["incompatible_candidates"] == ["cross"]
+    assert "max_hold_bars" in result["remediation"]
+    # Beside a rule that uses it, the horizon is no mistake. A target would still suggest that all rules have one.
+    event = {"id": "event", "type": "builtin_strategy", "strategy": "ema_cross_event"}
+    mixed = _run(broker, CROSS, event, lookback=300, barrier=barrier)
+    assert (mixed.get("error_code") == "incompatible_barrier_for_state_reversal") is ("_pct" in named)
+
+
+def test_defaults_of_the_barrier_can_be_sent_along():
+    defaults = {"horizon": 12, "tp_pct": None, "sl_pct": None, "same_bar_policy": "sl_first"}
+    assert _run(Broker(bars_from(random_walk(700)), spread_bps=1.0), lookback=600, barrier=defaults)["success"] is True
 
 
 def test_event_candidates_leave_at_their_barriers():

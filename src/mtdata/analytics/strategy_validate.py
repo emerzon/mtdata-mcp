@@ -28,7 +28,6 @@ from .strategy_signals import StrategyRules, entry_events
 from .trade_costs import PricedTrades, SpreadUnavailable, TradeCostModel
 from .trade_performance import judge_trades, percent
 
-_STATE_REVERSAL_STRATEGIES = {"sma_cross", "ema_cross"}
 _MIN_BARS = 200
 _MIN_TRADES_PER_FOLD = 5
 # Older returns matter less for the typical move; the last 50 bars make up most of it.
@@ -45,18 +44,23 @@ def _rules(candidate: StrategyCandidate) -> StrategyRules:
     return StrategyRules(strategy=str(candidate.strategy).removesuffix("_event"), **settings)
 
 
+def _holds_its_signal(candidate: StrategyCandidate) -> bool:
+    """Whether trades last as long as the signal, as in strategy_backtest, and not until a barrier."""
+    return candidate.type == "builtin_strategy" and not str(candidate.strategy).endswith("_event")
+
+
 def _builtin_signal(close: pd.Series, candidate: StrategyCandidate) -> pd.Series:
-    """Wanted position of reversal strategies, entry signals of the others."""
+    """Wanted position of strategies that hold their signal, entry signals of the others."""
     positions = _rules(candidate).positions(close)
-    return positions if candidate.strategy in _STATE_REVERSAL_STRATEGIES else entry_events(positions)
+    return positions if _holds_its_signal(candidate) else entry_events(positions)
 
 
 def _candidate_signal_definition(candidate: StrategyCandidate) -> str:
     if candidate.type == "forecast_threshold":
         return "forecast_threshold_anchor"
-    if candidate.strategy in _STATE_REVERSAL_STRATEGIES:
+    if _holds_its_signal(candidate):
         return "state_reversal"
-    return "zone_entry_event" if candidate.strategy == "rsi_reversion" else "cross_event"
+    return "zone_entry_event" if str(candidate.strategy).startswith("rsi") else "cross_event"
 
 
 def _forecast_params(candidate: StrategyCandidate) -> Dict[str, Any]:
@@ -75,8 +79,7 @@ def _training_bars(candidate: StrategyCandidate, timeframe: str) -> Any:
 def _warmup_bars(candidate: StrategyCandidate, timeframe: str) -> int:
     """Bars to load before the evaluation so that the first signal is ready."""
     if candidate.type == "builtin_strategy":
-        reverses = candidate.strategy in _STATE_REVERSAL_STRATEGIES
-        return max(_rules(candidate).settled_bars, 0 if reverses else _TYPICAL_MOVE_BARS)
+        return max(_rules(candidate).settled_bars, 0 if _holds_its_signal(candidate) else _TYPICAL_MOVE_BARS)
     try:
         return max(0, int(_training_bars(candidate, timeframe)))
     except (TypeError, ValueError):
@@ -264,7 +267,7 @@ def _candidate_trades(
     request: StrategyValidateRequest, candidate: StrategyCandidate, df: pd.DataFrame, signal: pd.Series, first_signal: int
 ) -> Tuple[str, List[SimulatedTrade]]:
     """Trades of a candidate and the way in which they end."""
-    if _candidate_signal_definition(candidate) == "state_reversal":
+    if _holds_its_signal(candidate):
         return "position_reversal", reversal_trades(
             signal.to_numpy(dtype=float),
             df["open"].to_numpy(dtype=float),
@@ -376,26 +379,26 @@ def _symbol_error(request: StrategyValidateRequest, gateway: Any) -> Optional[Di
 
 
 def _barrier_error(request: StrategyValidateRequest) -> Optional[Dict[str, Any]]:
-    reversals = [
-        candidate.id for candidate in request.candidates
-        if _candidate_signal_definition(candidate) == "state_reversal"
-    ]
-    if not reversals or (request.barrier.tp_pct is None and request.barrier.sl_pct is None):
+    """Refuse barrier settings that would have no effect, so that nobody takes the result for that of another rule."""
+    ignoring = [candidate.id for candidate in request.candidates if _holds_its_signal(candidate)]
+    fields = type(request.barrier).model_fields
+    changed = [name for name, field in fields.items() if getattr(request.barrier, name) != field.default]
+    if len(ignoring) < len(request.candidates):
+        # The others use the rest. A target or stop is a part of the rule, so it has to hold for all.
+        changed = [name for name in changed if name in ("tp_pct", "sl_pct")]
+    if not ignoring or not changed:
         return None
     return {
         "success": False,
         "error": (
-            "barrier tp_pct/sl_pct cannot be used with state-reversal strategies "
-            f"({', '.join(reversals)}). Those strategies exit on the next "
-            "opposite signal, so TP/SL barriers are ignored. Omit tp_pct/sl_pct, "
-            "or use sma_cross_event/ema_cross_event for barrier outcomes."
+            f"barrier {', '.join(changed)} would have no effect on {', '.join(ignoring)}, because these strategies leave "
+            "when their signal ends."
         ),
         "error_code": "incompatible_barrier_for_state_reversal",
-        "incompatible_candidates": reversals,
-        "outcome_model": "position_reversal",
+        "incompatible_candidates": ignoring,
         "remediation": (
-            "Remove barrier.tp_pct and barrier.sl_pct, or switch the candidate "
-            "to sma_cross_event/ema_cross_event."
+            "Use sma_cross_event, ema_cross_event or rsi_reversion_event for targets, stops and a time limit, or "
+            "params.max_hold_bars for a time limit alone."
         ),
     }
 

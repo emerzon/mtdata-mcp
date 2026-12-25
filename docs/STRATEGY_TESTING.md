@@ -144,9 +144,9 @@ about your earlier calls.
 
 ## Fixed targets and stops
 
-`sma_cross` and `ema_cross` keep a trade until the signal turns around. To leave at a
-profit target or a stop loss instead, use `sma_cross_event`, `ema_cross_event` or
-`rsi_reversion` in `strategy_validate`:
+The three rules above hold a trade as long as their signal lasts. To leave at a profit target
+or a stop loss instead, use `sma_cross_event`, `ema_cross_event` or `rsi_reversion_event` in
+`strategy_validate`. They enter once, when the signal begins:
 
 ```bash
 mtdata-cli strategy_validate EURUSD --strategy ema_cross_event --barrier '{"horizon":12}'
