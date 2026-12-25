@@ -92,6 +92,13 @@ class Broker(Refusals):
             self.error = error
         return _refuse
 
+    def meanwhile(self, act: Callable[[], None]) -> None:
+        """Let others act once, right before the next request goes out."""
+        def hook(_request: dict) -> None:
+            self.before_send = None
+            act()
+        self.before_send = hook
+
     def later(self, seconds: float, change: Callable[[], None], ticket: Optional[int] = None) -> None:
         """Let the server do something in so many seconds. Until then it changes nothing else about ``ticket``."""
         self._plans.append((self.now + seconds, ticket, change))

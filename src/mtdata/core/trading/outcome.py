@@ -59,6 +59,12 @@ def recent_deals(mt5: Any, since: float) -> List[Any]:
     return list(rows) if isinstance(rows, (list, tuple)) else []
 
 
+def deals_of(rows: List[Any], *, order: Optional[int], deal: Optional[int]) -> List[Any]:
+    """The deal with this number, or all deals of an order if the reply of the broker has named no deal."""
+    name, number = ("order", order) if deal is None else ("ticket", deal)
+    return [row for row in rows if number and validation._safe_int_ticket(getattr(row, name, None)) == number]
+
+
 def _order_number(row: Any) -> Optional[int]:
     """The order that a deal belongs to, that has opened a position, or that is waiting."""
     fields = ("order", "identifier", "ticket")

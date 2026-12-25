@@ -49,8 +49,8 @@ def test_conflicting_execution_history_cannot_authorize_protection(gateway, hist
 
 
 @pytest.mark.parametrize("changes", [
-    {"type": True}, {"type": 1}, {"magic": 8}, {"volume": .2}, {"identifier": 88},
-    {"symbol": "USDJPY"}, {"ticket": None}, {"order": 33}, {"deal": 31},
+    {"type": True}, {"type": 1}, {"magic": 8}, {"identifier": 88}, {"symbol": "USDJPY"}, {"ticket": None}, {"order": 33},
+    {"deal": 31},
 ])
 def test_symbol_fallback_rechecks_entire_fill_identity(gateway, changes):
     gateway.positions_get.side_effect = [[], [_position(sl=0., **changes)]]

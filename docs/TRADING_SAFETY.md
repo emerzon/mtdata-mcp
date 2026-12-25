@@ -201,8 +201,10 @@ ask below the bid stop both. A spread of zero is fine. See
 
 `success=true` means that the whole market order is filled and has the stop and
 target that you asked for, or that a pending order is waiting. If the price hit the
-stop or target at once, `exit` shows at which price the position ended. Otherwise
-look at `error_code`, and at `remediation`, which names the next step:
+stop or target at once, `exit` shows at which price the position ended. If another
+program has closed a part of the new position already, `position_volume` says how much
+is still open. Otherwise look at `error_code`, and at `remediation`, which names the
+next step:
 
 | `error_code` | What happened |
 |--------------|---------------|
@@ -211,6 +213,7 @@ look at `error_code`, and at `remediation`, which names the next step:
 | `order_queued` | The broker has taken the order, but not filled it yet. |
 | `protection_not_applied`, `protection_not_verified` | The position did not get its stop or target. `error` says whether mtdata has closed it again. |
 | `position_levels_lost` | The order added to a position on a netting account, and the position has lost its stop or target. Set them at once. |
+| `opened_instead_of_reduced` | On a netting account, the position that your order should make smaller was gone when the order arrived, for example because its stop was hit. The order has opened a new position without a stop. Close it, or give it a stop. |
 | `price_moved_beyond_deviation` | The price moved further than you allow before the broker filled the order. Nothing was bought or sold. |
 | `position_changed` | On a netting account, the position changed while the broker asked for a new price, so the order would have done something else, such as opening a new position instead of closing the old one. Nothing was bought or sold. |
 | `order_not_sent` | The order did not leave your computer. |
@@ -264,7 +267,9 @@ none. Therefore:
 `position_effect` says whether an order opens, increases, reduces, or reverses the
 position. The preview also names its volume afterwards, in `position_volume_after`.
 If another program trades the symbol at the same moment, the warning
-`position_volume_differs` names the volume that the position really has.
+`position_volume_differs` names the volume that the position really has. If your order
+meets an opposite position that was opened only a moment before, it makes that one
+smaller instead of opening one of its own: the warning `reduced_instead_of_opened`.
 
 ### Order types
 

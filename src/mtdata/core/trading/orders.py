@@ -8,6 +8,7 @@ import time as _stdlib_time
 from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
 from ...utils.mt5 import ORDER_NOT_SENT, broker_now_epoch
+from ...utils.mt5_enums import deal_entry_action
 from . import validation
 from .gateway import (
     MT5TradingGateway,
@@ -15,9 +16,9 @@ from .gateway import (
     send_order_once,
     trading_connection_error,
 )
-from .outcome import look_up_order, order_numbers, recent_deals
-from .prepare import OrderPlan, prepare_order, refusal
-from .protection import find_fill, protect_fill
+from .outcome import deals_of, look_up_order, order_numbers, recent_deals
+from .prepare import _OPPOSITE, OrderPlan, prepare_order, refusal
+from .protection import protect_fill
 from .refusals import explain_refusal
 
 logger = logging.getLogger(__name__)
@@ -128,28 +129,24 @@ def _send_market_order(mt5: Any, plan: OrderPlan, wanted: Dict[str, Any]) -> Dic
     }
     if status == "unverified":
         return {**out, "protection_status": "protection_unverified" if plan.levels else "not_requested"}
-    magic = validation._safe_int_magic(plan.request.get("magic"))
-    position_now = plan.volume_after(filled) if plan.netting else filled
-    fill_of = {
-        "order": order, "deal": deal, "symbol": plan.symbol, "volume": filled, "magic": magic, "since": sent.sent_at,
-        "netting_volume": position_now if plan.netting else None,
-    }
-    levels = plan.levels or plan.kept_levels
+    others_first = plan.netting and status != "queued" and _others_came_first(
+        mt5, plan, order=order, deal=deal, since=sent.sent_at,
+    )
+    volume = plan.volume_after(filled) if plan.netting else filled  # that the position should have now
     if status == "queued":
         found: Dict[str, Any] = {"sl_tp_result": {"status": "pending_fill" if plan.levels else "not_requested"}}
         if plan.levels:
             found["protection_status"] = "pending_fill"
-    elif levels:
-        found = protect_fill(
-            mt5, side=plan.side, stop_loss=levels.get("sl"), take_profit=levels.get("tp"), symbol_info=plan.info,
-            **fill_of,
-        )
-        if plan.kept_levels:  # They belong to the whole position, so it is not closed if they are lost.
-            found["sl_tp_result"]["kept_from_position"] = True
     else:
-        held_side = "SELL" if plan.reduces == (plan.side == "BUY") else "BUY"
-        _position, ticket, how = find_fill(mt5, side=held_side, **fill_of)
-        found = {"position_ticket": ticket, "position_ticket_resolution": how, "sl_tp_result": {"status": "not_requested"}}
+        levels = {} if plan.reduces else plan.levels or plan.kept_levels
+        found = protect_fill(
+            mt5, side=_OPPOSITE[plan.side] if plan.reduces else plan.side, stop_loss=levels.get("sl"),
+            take_profit=levels.get("tp"), symbol_info=plan.info, order=order, deal=deal, symbol=plan.symbol,
+            magic=validation._safe_int_magic(plan.request.get("magic")), since=sent.sent_at,
+            volume=None if others_first else volume, netting=plan.netting,
+        )
+        if levels and plan.kept_levels:  # They belong to the whole position, so it is not closed if they are lost.
+            found["sl_tp_result"]["kept_from_position"] = True
     if filled and not out["price"]:
         out.update(_price_from_lists(
             mt5, plan, order=order, deal=deal, since=sent.sent_at, ticket=found.get("position_ticket"),
@@ -162,28 +159,69 @@ def _send_market_order(mt5: Any, plan: OrderPlan, wanted: Dict[str, Any]) -> Dic
         bid=_value(reply, "bid") or None, ask=_value(reply, "ask") or None, comment=_value(reply, "comment"),
         mt5_request_id=_value(reply, "request_id"), type_filling_used=sent.request.get("type_filling"), **found,
     )
-    if plan.netting:
-        out.update(position_effect=plan.effect, position_volume=position_now)
-        shown = found.get("position_ticket_resolution", {})
-        if levels and shown.get("matched") is False and shown.get("position_volume"):
-            out["position_volume"] = shown["position_volume"]
-            plan.warn("position_volume_differs", (
-                f"The position has {shown['position_volume']:g} lots instead of {position_now:g}. Probably somebody else has "
-                f"traded {plan.symbol} on this account at the same time."
-            ))
+    _compare_volume(out, plan, volume, others_first)
     if status == "partial":
         ticket = f" (ticket {out['position_ticket']})" if out.get("position_ticket") else ""
         stays = sent.request["type_filling"] == validation._safe_int_attr(mt5, "ORDER_FILLING_RETURN", 2)
         out.update(error_code="partially_filled", error=(
             f"Only {filled:g} of {plan.volume:g} lots were filled, and the rest {'is still waiting' if stays else 'was cancelled'}. "
-            f"{'The position now has' if plan.netting else 'A position is open with'} {position_now:g} lots{ticket}. "
-            "Do not send the full volume again."
+            f"{'The position now has' if plan.netting else 'A position is open with'} {out.get('position_volume', filled):g} lots"
+            f"{ticket}. Do not send the full volume again."
         ))
     elif status == "queued":
         out.update(error_code="order_queued", error=(
             f"The broker has taken the order{f' as number {order}' if order else ''}, but not filled it yet. {_LOOK_FIRST}"
         ))
+    if others_first and not plan.reduces:
+        ticket = out.get("position_ticket")
+        out.update(success=False, error_code="opened_instead_of_reduced", error=(
+            f"The {plan.symbol} position was gone when the order arrived. So the order has opened a new one, {plan.side} "
+            f"{out['position_volume']:g} lots{f' (ticket {ticket})' if ticket else ''}, without a stop loss."
+        ), remediation=(
+            f"Close it with trade_close --ticket {ticket or 'TICKET'} --dry-run false, or give it a stop loss with trade_modify."
+        ))
     return _with_comment_and_warnings(out, plan, sent, wanted)
+
+
+def _others_came_first(mt5: Any, plan: OrderPlan, *, order: Optional[int], deal: Optional[int], since: float) -> bool:
+    """Whether other orders have opened or closed a netting position while this one was on its way to it.
+
+    Only the deal tells what the order did then: ``plan.effect`` changes from opening to reducing, or the other way round.
+    """
+    own = next(iter(deals_of(recent_deals(mt5, since), order=order, deal=deal)), None)
+    entry = deal_entry_action(getattr(own, "entry", None))
+    if entry is None or (entry == "close") == plan.reduces:
+        return False
+    plan.effect = "opens" if plan.reduces else "reduces"
+    return True
+
+
+def _compare_volume(out: Dict[str, Any], plan: OrderPlan, expected: float, others_first: bool) -> None:
+    """Say how large the position is if other orders have changed it, too. On a netting account always."""
+    how = out.get("position_ticket_resolution", {})
+    held = how.get("position_volume")
+    if not plan.netting:
+        if held is not None and abs(held - expected) > 1e-9:
+            out["position_volume"] = held
+        if held is not None and held < expected - 1e-9:
+            plan.warn("position_reduced", (
+                f"Another request has closed a part of the position already: {held:g} of {expected:g} lots are open."
+            ))
+        return
+    if held is None:
+        held = 0.0 if others_first or out["sl_tp_result"]["status"] == "closed" else expected
+    elif not how["matched"]:
+        plan.warn("position_volume_differs", (
+            f"The position has {held:g} lots instead of {expected:g}. Probably somebody else has traded {plan.symbol} on this "
+            "account at the same time."
+        ))
+    out.update(position_effect=plan.effect, position_volume=held)
+    if others_first and plan.reduces:
+        plan.warn("reduced_instead_of_opened", (
+            f"Another order had opened a {_OPPOSITE[plan.side]} position of {plan.symbol} while this one was on its way. So this "
+            f"one took {out['filled_volume']:g} lots from it and opened none of its own. "
+            + (f"{held:g} lots are left of it." if held else "Nothing is open now.")
+        ))
 
 
 def _slippage(plan: OrderPlan, quoted: float, price: Optional[float]) -> Optional[float]:
@@ -198,9 +236,8 @@ def _price_from_lists(
     mt5: Any, plan: OrderPlan, *, order: Optional[int], deal: Optional[int], since: float, ticket: Optional[int],
 ) -> Dict[str, Any]:
     """Some live accounts answer with a price of zero. The deal has it, and so has a position with a single deal."""
-    for row in recent_deals(mt5, since):
-        if deal is not None and row.ticket == deal or deal is None and order is not None and row.order == order:
-            return {"price": row.price, "price_source": "deal"}
+    for row in deals_of(recent_deals(mt5, since), order=order, deal=deal):
+        return {"price": row.price, "price_source": "deal"}
     if ticket is not None and (not plan.netting or plan.effect == "opens"):
         position = validation._exact_ticket_row(mt5.positions_get(ticket=ticket), ticket)
         if position is not None:

@@ -3,7 +3,7 @@
 import pytest
 
 from mtdata.shared.request_context import request_id_scope
-from tests.trading._broker import BUY, Broker, place
+from tests.trading._broker import BUY, SELL, Broker, place
 
 LEVELS = {"stop_loss": 1.095, "take_profit": 1.11}
 WAITING = {"order_type": "BUY_LIMIT", "price": 1.09, "stop_loss": 1.085}
@@ -229,6 +229,52 @@ def test_a_stop_that_is_hit_at_once_is_no_failure(broker):
     assert (answer["success"], answer["protection_status"]) == (True, "position_closed_already")
     assert messages(answer, "position_closed_already") == ["The position was closed again at 1.0948 by its stop loss."]
     assert broker.now == start and len(broker.sent) == 1
+
+
+def others_close(broker, *parts):
+    """Another program closes parts of each new position before mtdata can look at it."""
+    def act(request):
+        if request["action"] != broker.TRADE_ACTION_DEAL or "position" in request:
+            return
+        for number, lots in enumerate(parts):
+            broker.quote(1.1 + 0.001 * number, 1.1001 + 0.001 * number)
+            broker.execute({**request, "position": broker.positions[-1].ticket, "volume": lots, "type": SELL, "sl": 0.0, "tp": 0.0})
+    broker.on_send = act
+
+
+@pytest.mark.parametrize("takes_levels", [True, False])
+@pytest.mark.parametrize("levels, status, shown", [
+    (LEVELS, "protected", (1.095, 1.11)), ({"require_stop_loss": False}, None, (0.0, 0.0)),
+])
+def test_a_position_that_is_closed_in_part_at_once_is_not_called_closed(broker, levels, status, shown, takes_levels):
+    """The answer had no ticket, and nobody set the stop of the rest if the broker had left it out."""
+    broker.takes_levels = takes_levels
+    others_close(broker, 0.04)
+    answer = place(**levels)
+    assert (answer["success"], answer["position_ticket"], answer["position_volume"]) == (True, 1001, 0.06)
+    assert answer.get("protection_status") == status and broker.book == [("BUY", 0.06, *shown)]
+    assert messages(answer, "position_reduced") == [
+        "Another request has closed a part of the position already: 0.06 of 0.1 lots are open.",
+    ]
+
+
+def test_only_what_is_left_of_a_position_is_closed_if_its_levels_are_refused(broker):
+    broker.takes_levels = False
+    others_close(broker, 0.04)
+    broker.replies = [broker.execute, broker.TRADE_RETCODE_INVALID_STOPS]
+    assert place(**LEVELS)["protection_status"] == "auto_closed_after_sl_tp_fail"
+    assert broker.sent[-1]["volume"] == 0.06 and not broker.book
+
+
+@pytest.mark.parametrize("levels", [LEVELS, {"require_stop_loss": False}])
+@pytest.mark.parametrize("parts, price", [((0.1,), 1.1), ((0.04, 0.06), 1.1006)])
+def test_a_position_that_others_close_completely_at_once_is_gone(broker, levels, parts, price):
+    """Without a stop, the answer said only that the order was filled, and had no ticket."""
+    others_close(broker, *parts)
+    start, answer = broker.now, place(**levels)
+    assert (answer["success"], answer["protection_status"], answer["exit"]["price"]) == (True, "position_closed_already", price)
+    assert messages(answer, "position_closed_already") == [f"The position was closed again at {price} by another request."]
+    assert "position_reduced" not in str(answer) and not broker.book and broker.now == start
 
 
 @pytest.mark.parametrize("own, shown", [
