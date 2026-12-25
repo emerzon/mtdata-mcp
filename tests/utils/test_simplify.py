@@ -66,6 +66,13 @@ def test_pla_finds_the_corners_of_straight_lines():
     assert found["observed_max_error"] < 0.002  # It was 0.028.
 
 
+def test_ticks_of_one_moment_have_a_shape_as_well():
+    """Their times are no line, so the division by its length failed."""
+    with np.errstate(all="raise"):
+        rows, _found = choose_rows(np.full(9, 5.0), np.arange(9.0) % 4, {"method": "pla", "points": 4})
+    assert rows[0] == 0 and rows[-1] == 8 and len(rows) == 4
+
+
 @pytest.mark.parametrize("method", ["pla", "apca"])
 def test_lines_and_levels_fit_a_long_history_in_a_moment(monkeypatch, method):
     """100,000 candles took more than a minute, because every one of them could start a new part."""
@@ -219,6 +226,13 @@ def test_the_usual_swing_depends_on_the_market():
     assert thresholds[1] == pytest.approx(10 * thresholds[0], rel=0.05) and thresholds[2] > 5 * thresholds[1]
 
 
+def test_a_few_candles_have_no_usual_swing_to_name():
+    """The answer spoke of a threshold of 0%."""
+    kept, found = short(candles([100, 101, 103, 102, 99, 100]), mode="segment")
+    assert "threshold_pct" not in found
+    assert kept["high"].max() == 103 and kept["low"].min() == 99 and len(kept) == 4
+
+
 @pytest.mark.parametrize("scale", [None, 0.02, 0.5])
 def test_an_encoded_column_can_be_decoded(scale):
     """The step and the first value were missing, and each change was rounded alone, so the errors added up."""
@@ -257,7 +271,8 @@ def test_columns_that_are_missing_or_have_gaps_are_refused():
             short(df, mode=mode, value_col="rsi_14")
     with pytest.raises(ValueError, match="measures percent, so change has to be above zero"):
         short(df, mode="segment", value_col="change")
-    assert short(df, mode="encode", value_col="change")[1]["value_col"] == "change"
+    found = short(df.assign(change=df["change"] / 3 + 50), mode="encode", value_col="change")[1]
+    assert (found["value_col"], found["start"]) == ("change", 49.66666667)
 
 
 def test_gaps_in_a_column_do_not_stop_the_choice_of_rows():

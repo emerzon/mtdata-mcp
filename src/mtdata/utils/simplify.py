@@ -72,7 +72,7 @@ def _best_parts(x: np.ndarray, y: np.ndarray, count: int, lines: bool) -> List[i
     signal = y.reshape(-1, 1)
     if lines:
         # Without the column of ones a line has to pass through zero, so a level was fitted instead.
-        signal = np.column_stack([y, (x - x[0]) / (x[-1] - x[0]), np.ones(len(x))])
+        signal = np.column_stack([y, (x - x[0]) / (x[-1] - x[0] or 1.0), np.ones(len(x))])
     count = min(count, len(x) // 2)
     if count < 2:
         return [0]
@@ -246,7 +246,7 @@ def _zigzag(df: pd.DataFrame, spec: Dict[str, Any]) -> Result:
     if swings:  # The first leg starts at an extreme, too.
         before = slice(0, swings[0].index + 1)
         rows.add(int(low[before].argmin() if swings[0].kind == "high" else high[before].argmax()))
-    return df.iloc[sorted(rows)], {"threshold_pct": percent}
+    return df.iloc[sorted(rows)], {"threshold_pct": percent} if percent else {}  # Six candles have no usual range yet.
 
 
 def _encode(df: pd.DataFrame, spec: Dict[str, Any]) -> Result:
@@ -266,7 +266,7 @@ def _encode(df: pd.DataFrame, spec: Dict[str, Any]) -> Result:
         text = "".join("+" if step > 0 else "-" if step < 0 else spec.get("zero_char") or "0" for step in steps)
     else:
         text = ",".join(map(str, steps))
-    return pd.DataFrame({"encoding": [text]}), {**found, "start": float(values[0]), "scale": scale}
+    return pd.DataFrame({"encoding": [text]}), {**found, "start": float(f"{values[0]:.10g}"), "scale": scale}
 
 
 def _symbolize(df: pd.DataFrame, spec: Dict[str, Any]) -> Result:

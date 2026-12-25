@@ -35,7 +35,7 @@ def median_atr_share(high: np.ndarray, low: np.ndarray, close: np.ndarray) -> fl
     high, low, close = (np.log(prices[-WINDOW_BARS:]) for prices in (high, low, close))
     before = np.r_[close[:1], close[:-1]]
     ranges = pd.Series(np.maximum(high, before) - np.minimum(low, before))
-    usual = ranges.rolling(14, min_periods=7).mean().median()
+    usual = ranges.rolling(14, min_periods=7).mean().dropna().median()
     return 0.0 if np.isnan(usual) else float(usual)
 
 
