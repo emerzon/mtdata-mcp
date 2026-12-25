@@ -150,6 +150,15 @@ def test_a_late_look_finds_only_what_belongs_to_the_candle(broker, watcher, seco
     assert broker.passed > 99
 
 
+def test_a_close_without_a_deal_right_before_the_end_is_told(broker):
+    """Nothing shows its time, and it counts at the second look, which is the last one here."""
+    broker.position(600)
+    broker.oversleep = 0.01
+    broker.happen(60.45, broker.positions.clear)
+
+    assert broker.ask(timeframe="M1", watch_for=["position_closed"])["event"] == "position_closed"
+
+
 def test_a_wait_notices_that_windows_has_set_the_clock(broker):
     """The PC was 3 minutes fast and is right again after a minute."""
     broker.pc_error = 180.0
@@ -200,6 +209,16 @@ def test_a_basket_waits_while_one_of_its_markets_is_open(weekend, symbols):
     assert [candle["symbol"] for candle in answer["closed_candles"]] == ["BTCUSD"]
     failure, = answer["candle_failures"]
     assert (failure["symbol"], failure["error_code"]) == ("EURUSD", "market_closed")
+
+
+@pytest.mark.parametrize("scope", [{"symbol": "BTCUSD"}, {"symbol": None, "symbols": ["EURUSD", "BTCUSD"]}])
+def test_a_candle_is_waited_for_although_the_watched_market_is_closed(weekend, scope):
+    level = {"type": "price_touch_level", "symbol": "EURUSD", "level": 1.2}
+
+    answer = weekend.ask(**scope, timeframe="H1", watch_for=[level])
+
+    assert (answer["status"], weekend.passed) == ("boundary_reached", 2401.0)
+    assert weekend.ask(**scope, max_wait_seconds=60, watch_for=[level])["status"] == "market_closed"
 
 
 def test_a_coin_that_only_its_group_shows_as_one_trades_on_weekends(weekend):

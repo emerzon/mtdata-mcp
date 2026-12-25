@@ -62,7 +62,8 @@ the clock of your PC and returns no candle.
 
 If the market of the symbol is closed until after the end of the wait, for example
 on a weekend, the wait ends at once with `error_code=market_closed` and the time when
-it opens again (`assumed_closure_end`). A symbol that was quoted within the last
+it opens again (`assumed_closure_end`). A wait that also watches orders or positions
+goes on, because they can change meanwhile. A symbol that was quoted within the last
 minute counts as open, whatever the usual trading hours say.
 
 ---

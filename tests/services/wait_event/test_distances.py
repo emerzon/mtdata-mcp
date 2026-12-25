@@ -61,6 +61,18 @@ def test_a_ticket_says_which_symbol_is_meant(broker, watcher, ticket):
     assert "999 not found" in answer["error"]
 
 
+@pytest.mark.parametrize("watcher, read", [
+    ({"type": "stop_threat", "position_ticket": 600}, "positions"),
+    ({"type": "pending_near_fill", "order_ticket": 700}, "orders"),
+])
+def test_a_failed_search_for_a_ticket_does_not_say_that_it_is_gone(broker, watcher, read):
+    broker.position(600, sl=1.0999)
+    broker.order(700, price=1.0999)
+    broker.fail(f"{read}_get")
+
+    assert broker.watch({**watcher, "distance": 0.001}, symbol=None)["error_code"] == f"{read}_snapshot_unavailable"
+
+
 @pytest.mark.parametrize("watcher", ["stop_threat", "pending_near_fill"])
 def test_the_distance_has_to_be_given(broker, watcher):
     """It was 0 if left out. Then the stop is hit before anybody is warned, and the wait ended as if nothing had happened."""

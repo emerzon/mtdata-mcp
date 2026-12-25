@@ -25,7 +25,10 @@ from mtdata.core.data.wait_events.market import (
 from mtdata.core.data.wait_events.ticks import SymbolTicks, TooManyTicks
 from mtdata.core.mt5_gateway import mt5_connection_error
 from mtdata.core.trading.time import market_closure
-from mtdata.core.trading.validation import ticket_not_found_error
+from mtdata.core.trading.validation import (
+    snapshot_unavailable_error,
+    ticket_not_found_error,
+)
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.request_context import pause
 from mtdata.utils.freshness import QUOTE_LIVE_SECONDS, QUOTE_STALE_SECONDS
@@ -53,7 +56,7 @@ from mtdata.utils.time import (
 
 _LOOK_SECONDS = 0.5
 _SLEEP_SECONDS = 60.0
-_CONNECTION_CHECK_SECONDS = 10.0
+_CHECK_SECONDS = 10.0
 _GIVE_UP_SECONDS = 10.0
 _SUCCESS = {"matched", "already_satisfied", "boundary_reached", "completed"}
 
@@ -136,6 +139,9 @@ class _Wait:
             if spec.symbol is None and spec.type in DISTANCE_EVENTS:
                 is_stop, ticket = spec.type == "stop_threat", _ticket(spec)
                 rows = (self.gateway.positions_get if is_stop else self.gateway.orders_get)(ticket=ticket)
+                if rows is None:  # MetaTrader has failed, so nobody knows whether the ticket exists.
+                    snapshot = "positions" if is_stop else "orders"
+                    return snapshot_unavailable_error(self.gateway, snapshot=snapshot, context=f"watch ticket {ticket}")
                 if not rows:
                     return ticket_not_found_error(ticket, checked_scopes=["positions" if is_stop else "pending_orders"])
                 spec.symbol = rows[0].symbol
@@ -173,7 +179,7 @@ class _Wait:
         end = self.closes or self.started.timestamp() + (self.request.max_wait_seconds or 0.0)
         if any(spec.type in ACCOUNT_EVENT_TYPES for spec in self.specs):
             return None
-        symbols = {spec.symbol for spec in self.specs} or set(self._symbols())
+        symbols = {spec.symbol for spec in self.specs} | (set(self._symbols()) if self.closes else set())
         closures = self._closed(symbols, self.started, until=end)
         for symbol in closures if self.specs else ():
             # The usual trading hours may not fit this symbol.
@@ -207,13 +213,12 @@ class _Wait:
             now = self.now()
             is_over = self._is_over(now)
             try:
-                if checked is None or failing_since or time.monotonic() - checked >= _CONNECTION_CHECK_SECONDS:
+                if checked is None or failing_since or time.monotonic() - checked >= _CHECK_SECONDS:
                     self.gateway.ensure_connection()
-                    checked = time.monotonic()
-                if failing_since:
-                    # Another program may have hidden a symbol, and then MetaTrader has no quote of it.
+                    # Another program may have hidden a symbol, and then MetaTrader has no new quotes of it.
                     for symbol in {spec.symbol for spec in self.specs} - {None}:
                         self.gateway.symbol_select(symbol, True)
+                    checked = time.monotonic()
                 events, status = self._look(now)
             except TooManyTicks as exc:
                 return self._answer("error", error=str(exc), error_code="wait_event_tick_retention_cap")
@@ -256,8 +261,8 @@ class _Wait:
             ticks.read(now.timestamp())
         news = self.account.news()
         if self.ends is not None and now.timestamp() > self.ends:
-            # A late look can find more than what belongs to the candle.
-            news = [event for event in news if event.at and event.at <= self.ends]
+            # A late look can find more than what belongs to the candle. What has no time was noticed one look before.
+            news = [event for event in news if event.at is None or event.at <= self.ends]
             now = _utc(self.ends)
         found = self._found(news, now.timestamp())
         if not found:

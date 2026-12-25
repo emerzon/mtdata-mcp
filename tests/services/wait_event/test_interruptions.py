@@ -40,14 +40,18 @@ def test_a_terminal_that_was_closed_and_started_again_loses_nothing(broker):
     assert (broker.watch("sl_hit")["event"], broker.passed) == ("sl_hit", 12.0)
 
 
-def test_a_symbol_that_another_program_hides_is_shown_again(broker):
-    """Tools hide a symbol when they are done with it, and then MetaTrader has no quote of it any more."""
+@pytest.mark.parametrize("old_quote, seen", [(False, 8.0), (True, 10.0)])
+def test_a_symbol_that_another_program_hides_is_shown_again(broker, old_quote, seen):
+    """Tools hide a symbol when they are done with it. Then MetaTrader has no quote of it any more, or always the same."""
     broker.path("EURUSD", {0: 1.0840, 8: 1.0855})
+    read, told = broker.symbol_info_tick, [None]
+    broker.symbol_info_tick = lambda name: told.append(read(name) or (told[-1] if old_quote else None)) or told[-1]
     broker.happen(3, lambda: broker.symbol_select("EURUSD", False))
 
     answer = broker.watch(TOUCH)
 
-    assert (answer["status"], broker.passed) == ("matched", 8.0)
+    assert (answer["status"], broker.passed) == ("matched", seen)
+    assert answer["event_time_utc"] == broker.time(8)
 
 
 def test_an_event_that_is_read_right_before_a_failure_is_not_forgotten(broker):
