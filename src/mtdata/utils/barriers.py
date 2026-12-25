@@ -1,5 +1,5 @@
 import math
-from typing import Any, Dict, Literal, Optional, Sequence, Tuple
+from typing import Any, Literal, Optional, Sequence, Tuple
 
 from ..shared.market_units import forex_pip_size, snap_to_increment
 from .coercion import coerce_finite_float
@@ -349,42 +349,4 @@ def unresolved_barrier_price_error(
     return (
         "Missing barriers. Provide either tp_pct and sl_pct, "
         "tp_abs and sl_abs, tp_ticks and sl_ticks, or tp_pips and sl_pips."
-    )
-
-
-def build_barrier_kwargs(
-    *,
-    tp_abs: Optional[float] = None,
-    sl_abs: Optional[float] = None,
-    tp_pct: Optional[float] = None,
-    sl_pct: Optional[float] = None,
-    tp_ticks: Optional[float] = None,
-    sl_ticks: Optional[float] = None,
-    tp_pips: Optional[float] = None,
-    sl_pips: Optional[float] = None,
-) -> Dict[str, Optional[float]]:
-    """Collect barrier arguments into a single kwargs dict."""
-    return {
-        "tp_abs": tp_abs,
-        "sl_abs": sl_abs,
-        "tp_pct": tp_pct,
-        "sl_pct": sl_pct,
-        "tp_ticks": tp_ticks,
-        "sl_ticks": sl_ticks,
-        "tp_pips": tp_pips,
-        "sl_pips": sl_pips,
-    }
-
-
-def build_barrier_kwargs_from(values: Dict[str, Any]) -> Dict[str, Optional[float]]:
-    """Build barrier kwargs from a dict of values (e.g., locals())."""
-    return build_barrier_kwargs(
-        tp_abs=values.get("tp_abs"),
-        sl_abs=values.get("sl_abs"),
-        tp_pct=values.get("tp_pct"),
-        sl_pct=values.get("sl_pct"),
-        tp_ticks=values.get("tp_ticks"),
-        sl_ticks=values.get("sl_ticks"),
-        tp_pips=values.get("tp_pips"),
-        sl_pips=values.get("sl_pips"),
     )

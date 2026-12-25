@@ -6,8 +6,6 @@ import pytest
 from mtdata.utils import barriers as barrier_utils
 from mtdata.utils.barriers import (
     barrier_prices_are_valid,
-    build_barrier_kwargs,
-    build_barrier_kwargs_from,
     normalize_trade_direction,
     normalize_trade_direction_alias,
     resolve_barrier_prices,
@@ -254,34 +252,3 @@ class TestBarrierPricesAreValid:
             tp_price=101.0,
             sl_price=99.0,
         ) is False
-
-
-class TestBuildBarrierKwargs:
-    def test_all_none(self):
-        result = build_barrier_kwargs()
-        assert result == {
-            "tp_abs": None, "sl_abs": None,
-            "tp_pct": None, "sl_pct": None,
-            "tp_ticks": None, "sl_ticks": None,
-            "tp_pips": None, "sl_pips": None,
-        }
-
-    def test_partial(self):
-        result = build_barrier_kwargs(tp_pct=1.5, sl_pct=0.5)
-        assert result["tp_pct"] == 1.5
-        assert result["sl_pct"] == 0.5
-        assert result["tp_abs"] is None
-
-
-class TestBuildBarrierKwargsFrom:
-    def test_from_dict(self):
-        vals = {"tp_pct": 2.0, "sl_ticks": 10.0, "other_key": "ignored"}
-        result = build_barrier_kwargs_from(vals)
-        assert result["tp_pct"] == 2.0
-        assert result["sl_ticks"] == 10.0
-        assert "other_key" not in result
-
-    def test_missing_keys(self):
-        result = build_barrier_kwargs_from({})
-        assert result["tp_abs"] is None
-
