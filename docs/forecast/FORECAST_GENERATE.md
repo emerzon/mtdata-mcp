@@ -273,11 +273,11 @@ mtdata-cli forecast_generate EURUSD --library sktime --method NaiveForecaster --
 Machine learning models with lag features.
 
 ```bash
-mtdata-cli forecast_generate EURUSD --library mlforecast --method lightgbm.LGBMRegressor --params "num_leaves=15"
+mtdata-cli forecast_generate EURUSD --library mlforecast --method LGBMRegressor --params "num_leaves=15"
 ```
 
-Name the model by its full class path. `--params` takes the settings of that model, next to `lags`
-and `differences`.
+Name the model by its class. An unknown name lists the approved ones. `--params` takes the settings of
+that model, next to `lags` and `differences`.
 
 **Requires:** `pip install mlforecast lightgbm`
 

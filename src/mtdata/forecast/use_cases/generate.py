@@ -173,18 +173,6 @@ def run_forecast_generate(  # noqa: C901
         elif lib == "mlforecast":
             if not method:
                 raise ForecastError("method is required for library=mlforecast")
-            if "." not in method:
-                raise ForecastError(
-                    _library_method_error(
-                        library="mlforecast",
-                        method=method,
-                        valid_methods=(
-                            "mlf_lightgbm",
-                            "mlf_rf",
-                            "mlforecast with params.model=<approved dotted class>",
-                        ),
-                    )
-                )
             resolved_method = "mlforecast"
             params.setdefault("model", method)
         else:

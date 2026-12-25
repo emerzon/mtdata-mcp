@@ -236,7 +236,7 @@ EURUSD and for Bitcoin.
 
 | Method | Key params (default) | Notes |
 |--------|----------------------|-------|
-| `mlforecast` | `model=sklearn.linear_model.Ridge`, `lags=auto`, `differences=auto` | Any approved model of scikit-learn, LightGBM, XGBoost or CatBoost by its class path; an unknown path lists them. Takes the settings of that model as well |
+| `mlforecast` | `model=sklearn.linear_model.Ridge`, `lags=auto`, `differences=auto` | Any approved model of scikit-learn, LightGBM, XGBoost or CatBoost by its class, such as `model=LGBMRegressor`; an unknown name lists them. Takes the settings of that model as well |
 | `mlf_rf` | `n_estimators=100`, `min_samples_leaf=0.05`, `max_depth=None` | Random forest |
 | `mlf_lightgbm` | `n_estimators=100`, `learning_rate=0.02`, `num_leaves=7`, `min_child_samples=50` | LightGBM |
 

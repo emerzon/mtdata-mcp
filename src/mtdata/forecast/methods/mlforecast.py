@@ -57,14 +57,21 @@ def _import_model_module(module_path: str):
         return module
 
 
-def _model_class(path: Any) -> type:
-    """Find an approved model by its class path."""
-    model_path = str(path or _DEFAULT_MODEL).strip()
-    if model_path not in _GENERIC_MLFORECAST_ALLOWED_MODELS:
-        raise ValueError(
-            f"Model '{model_path}' is not allowed for mlforecast. "
-            f"Allowed models: {', '.join(sorted(_GENERIC_MLFORECAST_ALLOWED_MODELS))}."
-        )
+def _model_path(model: Any) -> str:
+    """The class path of an approved model, given by its path or by the name of its class alone."""
+    wanted = str(model or _DEFAULT_MODEL).strip()
+    for path in _GENERIC_MLFORECAST_ALLOWED_MODELS:
+        if wanted.lower() in (path.lower(), path.rpartition(".")[2].lower()):
+            return path
+    raise ValueError(
+        f"Model '{wanted}' is not allowed for mlforecast. "
+        f"Allowed models: {', '.join(sorted(_GENERIC_MLFORECAST_ALLOWED_MODELS))}."
+    )
+
+
+def _model_class(model: Any) -> type:
+    """Import an approved model."""
+    model_path = _model_path(model)
     module_path, class_name = model_path.rsplit('.', 1)
     try:
         model_cls = getattr(_import_model_module(module_path), class_name)
@@ -423,7 +430,10 @@ class GenericMLForecastMethod(MLForecastMethod):
     CAPABILITY_SELECTOR_MODE = "dotted_class"
 
     PARAMS: List[Dict[str, Any]] = [
-        {"name": "model", "type": "str", "description": f"Class path of an approved model (default: {_DEFAULT_MODEL})."},
+        {
+            "name": "model", "type": "str",
+            "description": f"Approved model, by its class or the full path of it (default: {_DEFAULT_MODEL}).",
+        },
         _LAGS,
         _DIFFERENCES,
     ]
@@ -432,6 +442,13 @@ class GenericMLForecastMethod(MLForecastMethod):
     def name(self) -> str:
         return "mlforecast"
         
+    def training_fingerprint(
+        self, horizon: int, seasonality: int, params: Dict[str, Any], **settings: Any,
+    ) -> Dict[str, Any]:
+        # A class and its path, or no name at all for the default, are no different models.
+        params = {**params, "model": _model_path(params.get("model"))}
+        return super().training_fingerprint(horizon, seasonality, params, **settings)
+
     def settings_for(self, params: Dict[str, Any]) -> List[Dict[str, Any]]:
         return [*self.PARAMS, *({"name": name} for name in _model_settings(_model_class(params.get("model"))))]
 

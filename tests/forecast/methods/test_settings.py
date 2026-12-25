@@ -23,6 +23,17 @@ def test_lists_can_be_written_with_commas(forecast, method, text, numbers):
     assert not np.array_equal(forecast(BARS, method, params=text), forecast(BARS, method))
 
 
+def test_an_approved_model_is_found_by_its_class(ask):
+    # The guide showed --method LGBMRegressor, which was "not available in library mlforecast".
+    settings = {"library": "mlforecast", "params": {"n_estimators": 20, "lags": "1,2,3"}}
+    short, long = (ask(BARS, method=name, **settings) for name in ("ExtraTreesRegressor", "sklearn.ensemble.ExtraTreesRegressor"))
+    assert short["params_used"] == long["params_used"] | {"model": "ExtraTreesRegressor"}
+    assert short["params_used"]["n_estimators"] == 20
+    refused = ask(BARS, library="mlforecast", method="NuSVR")
+    assert refused["error_code"] == "invalid_forecast_model"
+    assert refused["error"].startswith("Model 'NuSVR' is not allowed for mlforecast. Allowed models: catboost.CatBoostRegressor, ")
+
+
 @pytest.mark.parametrize("method, params, message", [
     ("arima", {"order": "1,0"}, "order must be 3 whole numbers from 0, such as [1, 1, 1]"),
     ("sarima", {"seasonal_order": "0,1,1"}, "seasonal_order must be 4 whole numbers from 0, such as [0, 1, 1, 24]"),

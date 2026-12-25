@@ -79,11 +79,16 @@ def test_model_id_of_an_answer_fits_the_same_request(tools, request_):
     assert again["forecast"] == first["forecast"]
 
 
-def test_the_spelling_of_a_model_makes_no_other_model(tools, store):
-    for request in ({"method": "Theta"}, {"method": "theta"}, {"method": "statsforecast", "params": {"model_name": "THETA"}}):
-        tools.generate(library="statsforecast", model_cache="reuse", **request)
+@pytest.mark.parametrize("library, names, setting, name", [
+    ("statsforecast", ["Theta", "theta", "THETA"], "model_name", "Theta"),
+    ("mlforecast", ["Ridge", "ridge", "sklearn.linear_model.Ridge"], "model", "sklearn.linear_model.Ridge"),
+])
+def test_the_spelling_of_a_model_makes_no_other_model(tools, store, library, names, setting, name):
+    for spelling in names:
+        tools.generate(library=library, method=spelling, model_cache="reuse")
+        tools.generate(library=library, method=library, params={setting: spelling}, model_cache="reuse")
     (model,) = store.list_models()
-    assert model.metadata["reuse_request"]["params"] == {"model_name": "Theta"}
+    assert model.metadata["reuse_request"]["params"] == {setting: name}
 
 
 @pytest.mark.parametrize("request_", [
