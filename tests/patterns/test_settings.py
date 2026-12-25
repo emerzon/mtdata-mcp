@@ -93,7 +93,9 @@ def test_a_scan_of_all_modes_refuses_what_only_a_single_mode_does(refused, key):
     ("fractal", {"breakout_basis": "intrabar"}, "breakout_basis must be 'close' or 'high_low', got 'intrabar'"),
     ("fractal", {"volume_profile": "maybe"}, "volume_profile must be true or false, got 'maybe'"),
     ("fractal", {"volume_profile_source": "tape"}, "volume_profile_source must be auto, ticks or m1_bars, got 'tape'"),
-    ("fractal", {"volume_profile_max_ticks": "many"}, "volume_profile_max_ticks must be a number above 0, got 'many'"),
+    ("fractal", {"volume_profile_tolerance_points": 0}, "volume_profile_tolerance_points must be a number above 0, got 0"),
+    ("fractal", {"volume_profile_max_ticks": "many"}, "volume_profile_max_ticks must be an integer >= 1 and <= 200000"),
+    ("fractal", {"volume_profile_max_tick_window_days": 2.5}, "volume_profile_max_tick_window_days must be an integer"),
 ])
 def test_a_value_without_sense_is_an_error_and_not_a_default(refused, mode, config, problem):
     """Many of them once switched a detector off or fell back to the default without a word."""
@@ -101,7 +103,7 @@ def test_a_value_without_sense_is_an_error_and_not_a_default(refused, mode, conf
     assert alone["error"].startswith(f"Invalid {mode} config: {problem}")
     assert alone["error_code"] == "invalid_input"
 
-    if not {*config} & {"volume_profile", "volume_profile_source", "volume_profile_max_ticks", "scan_timeframes", "stock_bars_left"}:
+    if not any(name.startswith(("volume_profile", "scan_timeframes", "stock_bars")) for name in config):
         assert refused("all", {mode: config})["error"] == alone["error"]
 
 

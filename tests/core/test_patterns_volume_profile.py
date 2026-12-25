@@ -91,5 +91,5 @@ def test_the_profile_gets_the_settings_of_the_request(ask):
 
     names = ("source", "max_tick_window_days", "max_ticks", "max_m1_bars")
     assert [tuple(given[name] for name in names) for given in asked] == [
-        ("auto", 1, 50_000, 6_000), ("ticks", 3, 4_000, 6_000),
+        ("auto", 1, 50_000, 50_000), ("ticks", "3", 4_000, 50_000),
     ]

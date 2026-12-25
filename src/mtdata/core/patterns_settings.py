@@ -30,8 +30,13 @@ from ..shared.error_envelope import build_error_payload
 from ..shared.validators import invalid_timeframe_error, unknown_mapping_keys_error
 from ..utils.coercion import UNPARSED_BOOL, exact_integer, finite_real, parse_bool_like
 from ..utils.denoise import normalize_denoise_spec
+from .level_inputs import WrongSetting, whole_number
 from .patterns_requests import PatternsDetectRequest
-from .volume_profile import VolumeProfileSourceLiteral
+from .volume_profile import (
+    _MAX_TICK_WINDOW_DAYS,
+    _MAX_TICKS,
+    VolumeProfileSourceLiteral,
+)
 
 MODES = ("candlestick", "classic", "harmonic", "elliott", "fractal")
 _TIMEFRAMES = {"all": ("M30", "H1", "H4", "D1", "W1"), "elliott": ("H1", "H4", "D1")}
@@ -116,9 +121,15 @@ def _option_problems(options: Dict[str, Any]) -> List[str]:
         problems.append(f"volume_profile must be true or false, got {options['volume_profile']!r}")
     if (source := options.get("volume_profile_source", "auto")) not in get_args(VolumeProfileSourceLiteral):
         problems.append(f"volume_profile_source must be auto, ticks or m1_bars, got {source!r}")
-    for name in ("volume_profile_tolerance_points", "volume_profile_max_tick_window_days", "volume_profile_max_ticks"):
-        if name in options and not (finite_real(options[name]) or 0) > 0:
-            problems.append(f"{name} must be a number above 0, got {options[name]!r}")
+    if not (finite_real(points := options.get("volume_profile_tolerance_points", 25)) or 0) > 0:
+        problems.append(f"volume_profile_tolerance_points must be a number above 0, got {points!r}")
+    for name, highest in (
+        ("volume_profile_max_tick_window_days", _MAX_TICK_WINDOW_DAYS), ("volume_profile_max_ticks", _MAX_TICKS),
+    ):
+        try:
+            whole_number(name, options.get(name, 1), highest=highest)
+        except WrongSetting as exc:
+            problems.append(str(exc))
     if "scan_timeframes" in options:
         names = _like([], options["scan_timeframes"])
         unknown = [str(name) for name in names if str(name).upper() not in TIMEFRAME_MAP]

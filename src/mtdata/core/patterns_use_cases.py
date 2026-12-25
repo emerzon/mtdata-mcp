@@ -224,11 +224,11 @@ def _find(
     rows = fractal_rows(frame, own.detector, price)
     if parse_bool_like(own.options.get("volume_profile", False)) is not True:
         return rows, {}
-    return _compare_with_volume(request, frame, rows, own.options)
+    return _compare_with_volume(request, rows, own.options)
 
 
 def _compare_with_volume(
-    request: PatternsDetectRequest, frame: pd.DataFrame, rows: List[Row], options: Dict[str, Any]
+    request: PatternsDetectRequest, rows: List[Row], options: Dict[str, Any]
 ) -> Tuple[List[Row], Row]:
     """Fractal levels with the nearest level of a volume profile, and this profile."""
     profile = compute_volume_profile_payload(
@@ -241,9 +241,9 @@ def _compare_with_volume(
         bucket_count=80,
         max_buckets=120,
         value_area_pct=70.0,
-        max_tick_window_days=int(options.get("volume_profile_max_tick_window_days", 1)),
-        max_ticks=int(options.get("volume_profile_max_ticks", 50_000)),
-        max_m1_bars=min(60 * (len(frame) - frame.attrs["first"]), 50_000),
+        max_tick_window_days=options.get("volume_profile_max_tick_window_days", 1),
+        max_ticks=options.get("volume_profile_max_ticks", 50_000),
+        max_m1_bars=50_000,
         detail="compact",
         round_prices=False,
     )
