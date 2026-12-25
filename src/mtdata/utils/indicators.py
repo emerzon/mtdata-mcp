@@ -243,6 +243,7 @@ def _list_ta_indicators_cached() -> Tuple[Dict[str, Any], ...]:
                 elif key == _NONCAUSAL_OPTIONS.get(name):
                     parameter.update(default=False, description="Must be false: future-dependent output is unsupported. Default: false.")
                 elif (name, key) == ("hvol", "annualization"):
+                    parameter.pop("default", None)  # It depends on the bars.
                     parameter["description"] = (
                         "Bars per year. Default: 252 for daily bars, 365 if the market trades on weekends. Other bars need it: "
                         "6240 for H1 bars of forex, 8760 for those of coins."
