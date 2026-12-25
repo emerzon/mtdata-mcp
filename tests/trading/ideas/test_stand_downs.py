@@ -198,6 +198,17 @@ def test_a_stop_that_the_price_has_passed_is_not_called_a_missing_one(market):
     assert "volume" not in answer
 
 
+def test_an_order_that_carries_out_a_stop_is_no_trade_without_a_stop(market):
+    """For a moment, the terminal lists the order that closes the position. That one has no stop loss itself."""
+    market.hit_stop(market.open(BUY, 0.02, 1.1005, sl=1.0999), takes=0.5)
+    assert [order.sl for order in market.orders_get()] == [0.0]
+
+    assert compose(direction="long")["blockers"] == ["open_risk_unclear"]
+
+    market.wait(1.0)
+    assert compose(direction="long")["order_ready"] is True
+
+
 def test_without_equity_there_is_no_volume(market):
     market.open(BUY, 0.01, sl=1.09)
     market.equity = 0.0
