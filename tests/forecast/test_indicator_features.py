@@ -64,10 +64,19 @@ def test_a_method_gets_each_indicator_one_bar_late(bars, method):
     np.testing.assert_allclose(method.future[:, 1], change.iloc[-1])
 
 
-def test_an_indicator_can_be_input_and_target(bars, method):
-    assert "error" not in _forecast(bars, target_spec={"column": "ROC_12"})
+@pytest.mark.parametrize("target", [
+    {"column": "ROC_12"}, {"column": "roc_12"}, {"column": "roc_12", "indicators": "roc(12)"},
+])
+def test_an_indicator_can_be_input_and_target(bars, method, target):
+    """Candles call it roc_12, which was not found, and naming the same indicator twice was an error."""
+    assert "error" not in _forecast(bars, target_spec=target)
     assert method.series.iloc[-1] == pytest.approx(100 * (bars["close"].iloc[-1] / bars["close"].iloc[-13] - 1))
     assert len(method.inputs) == len(method.series) == 288
+
+
+def test_an_unknown_target_is_answered_with_the_known_columns(bars, method):
+    answer = _forecast(bars, target_spec={"column": "rsi_15"})
+    assert "has no column 'rsi_15'. Available: " in answer["error"] and "rsi_14, roc_12" in answer["error"]
 
 
 @pytest.mark.parametrize("indicators, problem", [("rsii(14)", "rsii"), ("rsi(-3)", "rsi")])

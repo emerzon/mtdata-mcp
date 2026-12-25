@@ -73,6 +73,8 @@ from ...utils.indicators import (
     _parse_ti_specs,
     indicator_engine_provenance,
     prices_read,
+    shown_column,
+    whole_numbers,
 )
 from ...utils.market_metadata import (
     FRESHNESS_ANCHOR_QUERY_EXPECTED_END,
@@ -276,7 +278,7 @@ _PRICE_INDICATOR = re.compile(
     r"(?:(?:al|de|e|fa|fw|h|hw|j|ka|ma|pw|r|s|sinw|sw|te|tri|vw|w)ma|mcgd|ssf|t3|vidya|vwap|zl|"
     r"(?:avg|med|mid|typ)price|hl2|hlc3|ohlc4|wcp|midpoint|median|qtl|ha_(?:open|high|low|close)|"
     r"aber_[zsx]g|accb[lmu]|bb[lmu]|ce_[ls]|cksp[ls]|dc[lmu]|hilo[ls]?|hw[mul]|i(?:sa|sb|ts|ks)|kc[lbu]\w?|"
-    r"cpr_(?:tc|pivot|bc|[rs]\d)|[el]decay|ht_trendline|lrb?|tsf|mmar|rainbow|pmax_[a-z]|psar[ls]|sarext|supert[ls]?)(?:_|$)"
+    r"[el]decay|ht_trendline|lrb?|tsf|mmar|rainbow|pmax_[a-z]|psar[ls]|sarext|supert[ls]?)(?:_|$)"
 )
 # Their level depends on where the data begin. Only small changes count, and rounding could swallow them.
 _RUNNING_TOTAL = re.compile(r"(?:ad|obve?|nvi|pvi|pvt|wad)(?:_|$)")
@@ -970,22 +972,6 @@ def _normalize_indicator_spec(indicators: Optional[List[IndicatorSpec]]) -> Opti
     return str(source)
 
 
-def _normalize_indicator_spec_for_display(ti_spec: Optional[str]) -> str:
-    text = str(ti_spec or "").strip()
-    if not text:
-        return ""
-    return re.sub(r"(?<![\d.])([+-]?\d+)\.0(?!\d)", r"\1", text)
-
-
-def _display_indicator_column_name(column: str) -> str:
-    text = str(column or "")
-    if text.startswith("ATRr_"):
-        text = "ATR_" + text[len("ATRr_") :]
-    text = re.sub(r"^MACD([a-z])_", r"MACD_\1_", text)
-    text = _normalize_indicator_spec_for_display(text)
-    return text.replace(".", "_").lower()
-
-
 def _normalize_indicator_columns_for_display(
     df: pd.DataFrame,
     columns: List[str],
@@ -997,7 +983,7 @@ def _normalize_indicator_columns_for_display(
     normalized: List[str] = []
     for column in columns:
         old_name = str(column)
-        new_name = _display_indicator_column_name(old_name)
+        new_name = shown_column(old_name)
         normalized_name = old_name
         if new_name != old_name:
             if old_name in df.columns and new_name not in df.columns and new_name not in rename_map.values():
@@ -2304,7 +2290,7 @@ def fetch_candles(  # noqa: C901
                     },
                     "indicators": {
                         "requested": bool(ti_spec),
-                        "spec": _normalize_indicator_spec_for_display(ti_spec),
+                        "spec": whole_numbers(ti_spec),
                         "added_columns": ti_added_cols,
                         **({"rsi_scales": rsi_scales} if rsi_scales else {}),
                         "volume_source": indicator_volume_source,
@@ -2334,7 +2320,7 @@ def fetch_candles(  # noqa: C901
             payload["indicator_volume_source"] = indicator_volume_source
         if ti_added_cols:
             payload["indicator_columns"] = list(ti_added_cols)
-            spec_text = _normalize_indicator_spec_for_display(ti_spec)
+            spec_text = whole_numbers(ti_spec)
             if spec_text:
                 payload["indicators_spec"] = spec_text
         if ti_spec:

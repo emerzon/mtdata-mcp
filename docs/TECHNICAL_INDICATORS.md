@@ -2,7 +2,7 @@
 
 **Audience:** User
 
-Turn raw candles into **trend, momentum, volatility, and volume** context. mtdata ships **193** indicators you can attach when fetching candles or explore via the catalog tools.
+Turn raw candles into **trend, momentum, volatility, and volume** context. mtdata lists 193 indicators, and you can attach 182 of them to candles. The other eleven need more than the bars of one symbol, and the list says what.
 
 Indicators are decision support — combine them with structure, volatility, and risk tools rather than treating any single reading as a trade by itself.
 
@@ -74,7 +74,7 @@ the indicator backend's actual names, which can be uppercase; read
 
 ## Indicator Categories
 
-> The tables below highlight commonly used indicators. The engine exposes **193 indicators** from `pandas_ta_classic.Category` at runtime, so the authoritative, environment-specific list comes from `mtdata-cli indicators_list` (optionally `--category <name>`). Use canonical names only (for example `bbands`, not historical nicknames like `bb`/`boll`).
+> The tables below highlight commonly used indicators. The full list comes from `mtdata-cli indicators_list` (optionally `--category <name>`). Use canonical names only (for example `bbands`, not historical nicknames like `bb`/`boll`).
 
 ### Trend / Overlap
 
@@ -89,7 +89,7 @@ Show direction and dynamic support/resistance levels.
 | `wma` | Weighted Moving Average | `wma(20)` |
 | `kama` | Kaufman Adaptive MA | `kama(10,2,30)` |
 | `vwap` | Volume Weighted Avg Price | `vwap` |
-| `bbands` | Bollinger Bands | `bbands(20,2)` |
+| `bbands` | Bollinger Bands (default: 20 bars, 2 deviations) | `bbands(20,2)` |
 | `kc` | Keltner Channels | `kc(20,2)` |
 
 **Usage example:**
@@ -137,7 +137,8 @@ Measure price movement magnitude.
 | `natr` | Normalized ATR: the ATR in percent of the close (default: 14) | `natr(14)` |
 | `bbands` | Bollinger Bands width | `bbands(20,2)` |
 | `kc` | Keltner Channels | `kc(20,2)` |
-| `donchian` | Donchian Channels | `donchian(20)` |
+| `donchian` | Donchian Channels: highest high and lowest low (default: 20) | `donchian(50)`, or `donchian(20,55)` for another length of the upper line |
+| `hvol` | Volatility per year, in percent | `hvol(20)` on daily bars; others need the bars per year, such as `hvol(20,6240)` for H1 bars of forex |
 
 **ATR usage:**
 - Set stop-loss: `SL = Entry ± (2 × ATR)`
@@ -236,10 +237,9 @@ See [DENOISING.md](DENOISING.md) for more options.
 
 ## Deeper detail: pandas-ta vs TA-Lib
 
-mtdata gets its indicator list from pandas-ta. That library can compute the
-indicators on its own, so you do not need to install TA-Lib. If TA-Lib is
-present, some functions may use it instead, and a few values can look slightly
-different. Candlestick patterns are the same either way. Candle responses that
+mtdata gets its indicators from pandas-ta-classic. That library computes them on
+its own, so you do not need TA-Lib, and installing it changes no value. TA-Lib is
+used only if you ask for it, as in `rsi(14,talib=true)`. Candle responses that
 include indicators attach a compact `indicator_engine` object with the
 pandas-ta name/version, whether TA-Lib is available, and the effective backend.
 Forecast backtests do not yet attach that provenance. For reproducible feature
@@ -255,8 +255,7 @@ raw result.
 - [DENOISING.md](DENOISING.md) — Smoothing techniques
 - [FORECAST.md](FORECAST.md) — Using indicators in forecasts
 
-Ichimoku candle features use the observed-time component frame. The backend's separate forward-projected frame is not appended as candles. The future-dependent Chikou column is unsupported (`include_chikou` must be `false`). DPO uses `centered=false` so each value depends only on data available at that candle. Negative or fractional offsets are rejected; nonnegative whole-bar lags remain available. Indicator specifications that produce the same output name are rejected; request lagged variants separately to avoid ambiguous columns.
-
+Ichimoku candle features use the observed-time component frame. The backend's separate forward-projected frame is not appended as candles. The future-dependent Chikou column is unsupported (`include_chikou` must be `false`). DPO uses `centered=false` so each value depends only on data available at that candle. Negative or fractional offsets are rejected; nonnegative whole-bar lags remain available. Two indicators can share a column if its values are the same, as `obv` and `aobv` do. If they differ, as with `sma(5),sma(5,offset=1)`, the request is refused: ask for them separately.
 
 Filters get as many earlier bars as they need, whatever the limit and the indicators are. See [DENOISING.md](DENOISING.md#why-the-limit-does-not-matter). For `ema`, the first loaded price keeps at most 1e-8 of its weight. The number is capped at 100,000 bars. Zero-phase filtering still depends on the last bar of the request.
 

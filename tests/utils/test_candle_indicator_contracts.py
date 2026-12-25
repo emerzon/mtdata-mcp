@@ -17,7 +17,7 @@ def _frame(n=500):
     close = 100 + np.random.default_rng(42).normal(size=n).cumsum()
     return pd.DataFrame({
         "open": close - .1, "high": close + 1, "low": close - 1, "close": close,
-        "tick_volume": np.arange(n) + 1, "__epoch": 1704067200 + np.arange(n) * 3600,
+        "tick_volume": np.arange(n) + 1, "__epoch": 1504224000 + np.arange(n) * 86400,
     })
 
 

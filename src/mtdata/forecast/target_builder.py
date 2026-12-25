@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 from ..utils.coercion import exact_integer
-from ..utils.indicators import _apply_ta_indicators
+from ..utils.indicators import _apply_ta_indicators, shown_column
 from ..utils.indicators import _parse_ti_specs as _parse_ti_specs_util
 from ..utils.market_metadata import TICK_VOLUME_UNIT
 from ..utils.ohlcv import paired_returns
@@ -185,6 +185,12 @@ def build_target_series(
     base_name = str(ts.get('base', ts.get('column', ts.get('col', base_col))))
     
     # Resolve base series
+    if base_name not in df.columns:
+        # Candles show rsi_14 where the library says RSI_14.
+        wanted = base_name.strip().casefold()
+        base_name = next(
+            (str(name) for name in df.columns if wanted in (str(name).casefold(), shown_column(name))), base_name,
+        )
     if base_name in df.columns:
         y_base = df[base_name].astype(float).to_numpy()
     else:
@@ -192,7 +198,8 @@ def build_target_series(
         arrs = {c: df[c].to_numpy() for c in df.columns if c in ('open', 'high', 'low', 'close')}
         y_base = resolve_alias_base(arrs, base_name)
         if y_base is None:
-            raise ValueError(f"Base column '{base_name}' not found and not a recognized alias")
+            known = ", ".join(shown_column(name) for name in df.columns if not str(name).startswith("_"))
+            raise ValueError(f"target_spec has no column '{base_name}'. Available: {known}.")
         base_name = base_name.strip().lower()
     
     target_info['base'] = base_name

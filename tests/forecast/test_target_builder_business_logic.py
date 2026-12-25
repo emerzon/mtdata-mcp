@@ -145,7 +145,7 @@ def test_custom_diff_accepts_exact_integral_text_without_changing_lag():
 def test_build_target_series_invalid_base_raises_value_error():
     df = _ohlc_df(5)
 
-    with pytest.raises(ValueError, match="Base column 'does_not_exist' not found"):
+    with pytest.raises(ValueError, match="has no column 'does_not_exist'. Available: open, high, low, close, volume"):
         tb.build_target_series(
             df,
             base_col="close",

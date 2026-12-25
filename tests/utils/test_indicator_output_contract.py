@@ -25,14 +25,6 @@ def test_ichimoku_returns_observed_components_without_future_rows():
         np.testing.assert_allclose(frame[name], expected[name], equal_nan=True)
 
 
-@pytest.mark.parametrize("spec", ["sma(5),sma(length=5,offset=1)", "sma(length=5,offset=1),sma(5)", "sma(5),sma(5)", "vwap,vwap"])
-def test_colliding_indicator_specs_fail_explicitly(spec):
-    frame = _frame()
-    frame["tick_volume"] = 100
-    with pytest.raises(ValueError, match="output column collision"):
-        indicators._apply_ta_indicators(frame, spec)
-
-
 def test_independent_indicator_order_does_not_change_values():
     first, second = _frame(), _frame()
     indicators._apply_ta_indicators(first, "sma(5),sma(10)")

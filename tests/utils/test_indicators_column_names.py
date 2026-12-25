@@ -294,7 +294,7 @@ def test_apply_ta_indicators_raises_actionable_error_without_retries(monkeypatch
 
     with pytest.raises(
         ValueError,
-        match="Indicator 'ema' failed with parameters close, length: boom",
+        match="Indicator 'ema' failed: boom",
     ):
         _apply_ta_indicators(df, "ema(20)")
 

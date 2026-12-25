@@ -30,7 +30,7 @@ CATALOG = {
 def bars():
     rng = np.random.default_rng(11)
     close = 100 * np.exp(rng.normal(0, 2e-3, 6000).cumsum())
-    frame = pd.DataFrame({"__epoch": 1_700_000_000.0 + 3600 * np.arange(6000), "close": close})
+    frame = pd.DataFrame({"__epoch": 1_300_000_000.0 + 86_400 * np.arange(6000), "close": close})
     frame["open"] = frame["close"].shift(fill_value=100.0)
     frame["high"] = frame[["open", "close"]].max(axis=1) + rng.uniform(0, 0.2, 6000)
     frame["low"] = frame[["open", "close"]].min(axis=1) - rng.uniform(0, 0.2, 6000)

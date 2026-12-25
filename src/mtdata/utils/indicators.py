@@ -55,12 +55,14 @@ _TA_LENGTH_ALIASES = ("period", "timeperiod", "window")
 # Several backend functions resolve their periods internally and their
 # docstrings give a different value or the default of a nearby argument.
 _CANDLE_DEFAULT_LENGTHS = {
-    "accbands": 20, "cdl_z": 30, "decay": 5, "dpo": 20, "er": 10, "eri": 13,
+    "accbands": 20, "bbands": 20, "cdl_z": 30, "decay": 5, "dpo": 20, "er": 10, "eri": 13,
     "linreg": 14, "log_return": 1, "mom": 10, "natr": 14, "nvi": 1,
     "percent_return": 1, "pvi": 1, "qstick": 10, "roc": 10, "sinwma": 14, "trix": 30,
 }
 _CANDLE_PARAMETER_DEFAULTS = {
     "adosc": {"fast": 3, "slow": 10},
+    "adx": {"lensig": 14},
+    "adxr": {"lensig": 14},
     "cdl_doji": {"factor": 10},
 }
 _NONCAUSAL_OPTIONS = {"ichimoku": "include_chikou", "dpo": "centered", "cdl_z": "full"}
@@ -75,6 +77,7 @@ _CANDLE_INDICATOR_LIMITS = {
     "mavp": "Requires a separate period series. The backend default depends on future sample length and revises earlier candles.",
     "tos_stdevall": "Fits one regression and deviation to the entire window, using future observations on earlier candles.",
     "vp": "Produces price bins rather than candle rows. Use volume_profile_levels.",
+    "cpr": "Takes the bar before for the day before, and older weeks and months than it says. Use pivot_compute_points.",
 }
 
 
@@ -88,7 +91,9 @@ def _canonicalize_ta_period_kwargs(
     kwargs: Dict[str, Any],
 ) -> Dict[str, Any]:
     out = dict(kwargs)
-    canonical = {"stoch": "k", "msw": "period"}.get(_normalize_ta_indicator_name(indicator), "length")
+    canonical = {"stoch": "k", "msw": "period", "donchian": "lower_length"}.get(
+        _normalize_ta_indicator_name(indicator), "length",
+    )
     for key in (*_TA_LENGTH_ALIASES, "length"):
         if key == canonical:
             continue
@@ -185,7 +190,7 @@ def infer_defaults_from_doc(func_name: str, doc_text: str, params: List[Dict[str
                 k = k.strip()
                 v = v.strip().strip(',)')
                 default_value = _parse_doc_default_value(v)
-                if default_value is not _DEFAULT_MISSING and default_value is not None:
+                if default_value not in (_DEFAULT_MISSING, None):
                     for p in params:
                         if p.get('name') == k and 'default' not in p:
                             p['default'] = default_value
@@ -224,7 +229,7 @@ def infer_defaults_from_doc(func_name: str, doc_text: str, params: List[Dict[str
             if not match:
                 break
             default_value = _parse_doc_default_value(match.group(1))
-            if default_value is not _DEFAULT_MISSING:
+            if default_value not in (_DEFAULT_MISSING, None):
                 p['default'] = default_value
             break
 
@@ -569,6 +574,17 @@ def prices_read(ti_spec: str) -> set[str]:
     return read - {"volume"}
 
 
+def _daily_bars_per_year(index: pd.Index) -> int:
+    """How many daily bars a year has. The library takes 252 for bars of any length."""
+    spacing = index.to_series().diff().dt.total_seconds() if isinstance(index, pd.DatetimeIndex) else pd.Series(dtype=float)
+    if spacing.median() != 86_400:
+        raise ValueError(
+            "Indicator 'hvol' needs annualization, the number of bars per year, unless the bars are daily: "
+            "hvol(20,6240) for H1 bars of forex, for example, or hvol(20,8760) for those of coins."
+        )
+    return 365 if spacing.mean() < 1.2 * 86_400 else 252  # Coins also have bars on weekends.
+
+
 def _broker_session_vwap(
     df: pd.DataFrame,
     *,
@@ -636,8 +652,8 @@ def _validate_ta_indicator_parameters(
 ) -> None:
     """Reject invalid or impossible explicit rolling-window parameters."""
     for name, raw_value in values.items():
-        if str(name).lower() not in _TA_PERIOD_PARAMETER_NAMES:
-            continue
+        if str(name).lower() not in _TA_PERIOD_PARAMETER_NAMES or (indicator, name) == ("quantile", "q"):
+            continue  # The q of quantile is a share, that of cksp a number of bars.
         try:
             numeric = float(raw_value)
         except (TypeError, ValueError, OverflowError):
@@ -674,9 +690,6 @@ def _validate_indicator_choice(indicator: str, name: str, value: Any, *, talib: 
     choices = {
         ("decay", "kind"): ("linear", "exponential"),
         ("decay", "mode"): ("linear", "exp"),
-        ("cpr", "method"): ("classic", "camarilla", "fibonacci", "woodie"),
-        ("cpr", "timeframe"): ("intraday", "daily", "weekly", "monthly"),
-        ("cpr", "levels"): ("basic", "standard", "extended", "all"),
     }.get((indicator, name))
     if name == "mamode":
         if talib:
@@ -748,8 +761,12 @@ def _prepare_ta_indicator_parameters(
         if not boolean and isinstance(value, bool):
             raise ValueError(f"Indicator '{lname}' parameter '{name}' requires a number, not a boolean.")
 
+    if lname == "donchian":  # One number is the length of both lines, not only of the lower one.
+        lengths = {name: explicit[name] for name in ("lower_length", "upper_length") if name in explicit}
+        if len(lengths) == 1:
+            explicit.update(dict.fromkeys(("lower_length", "upper_length"), *lengths.values()))
     if lname == "bbands":
-        length = explicit.get("length", 5)
+        length = explicit.setdefault("length", 20)  # as everybody expects, and not 5
         if length < 2:
             raise ValueError("Indicator 'bbands' length must be at least 2.")
         ddof = explicit.get("ddof", 0)
@@ -778,7 +795,19 @@ def _prepare_ta_indicator_parameters(
     return func, params, explicit
 
 
-def _assign_indicator_result(df: pd.DataFrame, output: Any, indicator: str) -> None:
+def whole_numbers(text: Optional[str]) -> str:
+    """Write whole numbers in a request or a name without decimals: 20 instead of 20.0."""
+    return re.sub(r"(?<![\d.])([+-]?\d+)\.0(?!\d)", r"\1", str(text or "").strip())
+
+
+def shown_column(column: str) -> str:
+    """The name of an indicator column in answers: rsi_14 for RSI_14, bbl_20_2 for BBL_20_2.0."""
+    name = re.sub(r"^ATRr_", "ATR_", str(column or ""))
+    return whole_numbers(re.sub(r"^MACD([a-z])_", r"MACD_\1_", name)).replace(".", "_").lower()
+
+
+def _assign_indicator_result(df: pd.DataFrame, output: Any, indicator: str) -> List[str]:
+    """Add the columns of an indicator to the bars. Returns their names, also if another one gave the same values."""
     if isinstance(output, pd.Series):
         output = output.to_frame(name=output.name or indicator)
     if not isinstance(output, pd.DataFrame) or output.empty:
@@ -791,16 +820,22 @@ def _assign_indicator_result(df: pd.DataFrame, output: Any, indicator: str) -> N
     # would otherwise be silently reindexed to missing or incorrect candles.
     if not output.index.is_unique or not output.index.equals(df.index[-len(output):]):
         raise ValueError(f"Indicator '{indicator}' output does not align with the input candle index.")
-    existing = {str(name).casefold() for name in df.columns}
-    names = [str(name).casefold() for name in output.columns]
-    collisions = sorted(existing.intersection(names))
-    if collisions or len(names) != len(set(names)):
-        raise ValueError(
-            f"Indicator '{indicator}' output column collision: {', '.join(collisions or names)}. "
-            "Request conflicting specifications separately; output columns must be unique."
-        )
+    if not output.columns.is_unique:
+        raise ValueError(f"Indicator '{indicator}' returned two columns of the same name.")
+    existing = {str(name).casefold(): name for name in df.columns}
+    names = []
     for name in output.columns:
-        df[name] = output[name]
+        known = existing.get(str(name).casefold())
+        values = output[name].reindex(df.index)
+        if known is None:
+            df[name] = values
+        elif not df[known].equals(values):
+            raise ValueError(
+                f"Indicator '{indicator}' has other values in the column {str(name).lower()} than another one of this "
+                "request. Ask for them separately."
+            )
+        names.append(name if known is None else known)
+    return names
 
 
 def _apply_ta_indicators(df: pd.DataFrame, ti_spec: str) -> List[str]:  # noqa: C901
@@ -871,7 +906,6 @@ def _apply_ta_indicators(df: pd.DataFrame, ti_spec: str) -> List[str]:  # noqa: 
                     df.index = pd.to_datetime(df['time'])
                 except Exception:
                     pass
-        before = set(df.columns)
         df.attrs.pop("indicator_volume_source", None)
         volume_series = _resolve_indicator_volume_series(df) if needs_volume else None
         inputs_by_column = {}
@@ -891,10 +925,10 @@ def _apply_ta_indicators(df: pd.DataFrame, ti_spec: str) -> List[str]:  # noqa: 
                             available=list(df.columns),
                         )
                     )
-                _assign_indicator_result(df, _broker_session_vwap(df, volume=volume_series).rename("VWAP_D"), lname)
+                added_cols += _assign_indicator_result(
+                    df, _broker_session_vwap(df, volume=volume_series).rename("VWAP_D"), lname,
+                )
                 inputs_by_column["VWAP_D"] = ("high", "low", "close", df.attrs["indicator_volume_source"])
-                added_cols.append("VWAP_D")
-                before = set(df.columns)
                 continue
             try:
                 series_inputs = _resolve_indicator_series_inputs(
@@ -907,6 +941,8 @@ def _apply_ta_indicators(df: pd.DataFrame, ti_spec: str) -> List[str]:  # noqa: 
                 # name avoids binding collisions for multi-series indicators
                 # such as supertrend(high, low, close, ...).
                 call_kwargs = dict(explicit)
+                if lname == "hvol" and "annualization" not in explicit:
+                    call_kwargs["annualization"] = _daily_bars_per_year(df.index)
                 if lname in {"rsi", "roc"} and explicit.get("talib") is True:
                     # TA-Lib has no scale. Some versions of the library ignore it, others then do without TA-Lib.
                     call_kwargs.pop("scalar", None)
@@ -919,10 +955,7 @@ def _apply_ta_indicators(df: pd.DataFrame, ti_spec: str) -> List[str]:  # noqa: 
                 try:
                     out = func(**call_kwargs)
                 except Exception as exc:
-                    parameter_names = ", ".join(sorted(call_kwargs)) or "defaults"
-                    raise ValueError(
-                        f"Indicator '{lname}' failed with parameters {parameter_names}: {exc}"
-                    ) from exc
+                    raise ValueError(f"Indicator '{lname}' failed: {exc}") from exc
                 if lname == "ichimoku" and isinstance(out, tuple) and len(out) == 2:
                     # The second frame is projected beyond the observed candle
                     # index. Candle features contain observed-time components.
@@ -945,7 +978,7 @@ def _apply_ta_indicators(df: pd.DataFrame, ti_spec: str) -> List[str]:  # noqa: 
                 if lname == "td_seq" and "__epoch" in df:
                     first = 4 + explicit.get("offset", 0)
                     df.attrs["td_first_epoch"] = df["__epoch"].iloc[first] if first < len(df) else math.inf
-                _assign_indicator_result(df, out, lname)
+                new_cols = _assign_indicator_result(df, out, lname)
             except ValueError:
                 raise
             except Exception as apply_exc:
@@ -959,14 +992,12 @@ def _apply_ta_indicators(df: pd.DataFrame, ti_spec: str) -> List[str]:  # noqa: 
                 raise ValueError(
                     f"Indicator '{lname}' produced unusable output: {apply_exc}"
                 ) from apply_exc
-            new_cols = [c for c in df.columns if c not in before]
             inputs = tuple(
                 df.attrs["indicator_volume_source"] if name == "volume" else name.removesuffix("_")
                 for name in series_inputs
             )
             inputs_by_column.update(dict.fromkeys(new_cols, inputs))
             added_cols.extend(new_cols)
-            before = set(df.columns)
     finally:
         if original_index is not None:
             df.index = original_index
@@ -975,7 +1006,8 @@ def _apply_ta_indicators(df: pd.DataFrame, ti_spec: str) -> List[str]:  # noqa: 
         explicit.get("talib") is True or (name == "cdl_pattern" and pta.Imports.get("talib"))
         for name, _, _, explicit in prepared_specs
     )
-    return added_cols
+    return list(dict.fromkeys(added_cols))
+
 
 _RECURSIVE_WARMUP_MULTIPLIER = 25
 _FINITE_WINDOW_WARMUP_MULTIPLIER = 3

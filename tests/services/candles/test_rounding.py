@@ -4,14 +4,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mtdata.services.data_service.candles import (
-    _display_indicator_column_name,
-    _split_added_columns,
-)
+from mtdata.services.data_service.candles import _split_added_columns
 from mtdata.utils.indicators import (
     _apply_ta_indicators,
     candle_indicator_limitation,
     list_ta_indicators,
+    shown_column,
 )
 
 from ._market import CODES
@@ -25,7 +23,7 @@ def _columns(name, shift):
     bars = pd.DataFrame({
         "open": opened, "close": close, "high": np.maximum(opened, close) + abs(rng.normal(0, 0.5, 400)),
         "low": np.minimum(opened, close) - abs(rng.normal(0, 0.5, 400)), "tick_volume": volume, "volume": volume,
-    }, index=pd.date_range("2026-01-05", periods=400, freq="h", tz="UTC"))
+    }, index=pd.date_range("2024-01-05", periods=400, freq="D", tz="UTC"))
     columns = _apply_ta_indicators(bars, name)
     return bars[columns].apply(pd.to_numeric, errors="coerce").iloc[200:]
 
@@ -39,7 +37,7 @@ def test_all_indicators_that_move_with_the_price_count_as_prices():
     for name in names:
         moved = (_columns(name, 100.0) - _columns(name, 0.0)).median()
         for column, by in moved.items():
-            prices, _measures = _split_added_columns([_display_indicator_column_name(column)], "_dn")
+            prices, _measures = _split_added_columns([shown_column(column)], "_dn")
             if np.isfinite(by) and bool(prices) != (abs(by - 100) < 0.5):
                 wrong[column] = by
     assert wrong == {}

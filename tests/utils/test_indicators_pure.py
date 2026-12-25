@@ -282,7 +282,7 @@ class TestParseTiSpecs:
 
         with pytest.raises(
             ValueError,
-            match=r"Indicator 'rsi' failed with parameters close, length: invalid calculation",
+            match=r"Indicator 'rsi' failed: invalid calculation",
         ):
             _apply_ta_indicators(_make_ohlcv_df(20), "rsi(10)")
 
