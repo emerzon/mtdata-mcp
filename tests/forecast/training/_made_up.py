@@ -135,6 +135,6 @@ def training(method: str = "made_up", symbol: str = "EURUSD", **params: Any) -> 
     bars = bars_from(random_walk(100))
     return training_spec(
         ForecastRegistry.get(method), method=method, symbol=symbol, timeframe="H1", horizon=5, seasonality=1,
-        params=params, quantity="price", series=bars["close"], exog=None, window=training_window(),
+        params=params, quantity="price", series=bars["close"], series_quantity="price", exog=None, window=training_window(),
         lookback_bars=100, df=bars, base_col="close",
     )

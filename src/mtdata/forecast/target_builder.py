@@ -48,6 +48,22 @@ def _custom_target_contract(df: pd.DataFrame, base: str, transform: str) -> Dict
     return contract
 
 
+# Transforms whose values say how much something changed.
+_CHANGES = ("return", "log_return", "pct", "pct_change", "diff")
+
+
+def series_quantity(target: Dict[str, Any]) -> str:
+    """What a method has to know about the values that it learns from: ``price``, ``return`` or ``other``.
+
+    A return says nothing about the next one, so the simplest forecast is zero. Changes over several bars are
+    ``other``, because they overlap.
+    """
+    if target["mode"] != "custom":
+        return target["mode"]
+    name, _, lag = target["transform"].partition("(")
+    return "return" if name in _CHANGES and lag == "k=1)" else "other"
+
+
 def target_lag(target_spec: Optional[Dict[str, Any]]) -> int:
     """Public target lags must identify one exact historical bar."""
     try:

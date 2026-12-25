@@ -135,6 +135,7 @@ from .forecast_registry import (
 )
 from .target_builder import (
     build_target_series,
+    series_quantity,
     target_lag,
 )
 from .training import (
@@ -732,7 +733,7 @@ def build_training_spec(
     if p.get("seasonality") is None and "time" in df.columns:
         seasonality = default_seasonality(timeframe, df["time"])
     indicator_columns = _add_indicator_features(df, features, exog_used)
-    target_series, _, base_col, _ = _prepare_target_series_context(
+    target_series, _, base_col, target_info = _prepare_target_series_context(
         df=df,
         quantity_l=quantity_l,
         base_col=base_col,
@@ -769,6 +770,7 @@ def build_training_spec(
         params=p,
         quantity=quantity_l,
         series=target_series,
+        series_quantity=series_quantity(target_info),
         exog=X,
         window=training_window(lookback, as_of, start, end),
         lookback_bars=need,
@@ -1052,6 +1054,7 @@ def _run_registered_forecast_method(
     lookback_bars: int,
     window: Optional[Dict[str, Any]] = None,
     quantity_l: str,
+    target_info: Optional[Dict[str, Any]] = None,
     symbol: str,
     timeframe: TimeframeLiteral,
     base_col: str,
@@ -1098,10 +1101,11 @@ def _run_registered_forecast_method(
             "Use forecast_models_list to inspect stored trainable models, or omit model_id."
         )
 
+    quantity = series_quantity(target_info or {"mode": quantity_l})
     call_kwargs: Dict[str, Any] = {
         'ci_alpha': ci_alpha,
         'as_of': as_of,
-        'quantity': quantity_l,
+        'quantity': quantity,
         'timeframe': timeframe,
     }
     if X is not None:
@@ -1110,7 +1114,7 @@ def _run_registered_forecast_method(
         method=method_l,
         symbol=symbol,
         timeframe=str(timeframe),
-        quantity=quantity_l,
+        quantity=quantity,
         horizon=int(horizon),
         seasonality=int(seasonality),
         base_col=str(base_col),
@@ -1121,6 +1125,7 @@ def _run_registered_forecast_method(
         target_series=target_series,
         exog_used=X,
         future_exog=future_exog,
+        target_info=target_info,
         features=dict(features) if isinstance(features, dict) else None,
         feature_info=dict(feature_info) if isinstance(feature_info, dict) else None,
     )
@@ -1144,6 +1149,7 @@ def _run_registered_forecast_method(
             params=method_params,
             quantity=quantity_l,
             series=target_series,
+            series_quantity=quantity,
             exog=X,
             window=window or training_window(as_of=as_of),
             lookback_bars=lookback_bars,
@@ -1227,7 +1233,7 @@ def _run_registered_forecast_method(
             raise _AsyncTrainingStarted(_submit_async_training(spec, answer_of_job))
 
         trained = forecaster.train(
-            target_series, horizon, seasonality, spec.params, exog=X, timeframe=str(timeframe),
+            target_series, horizon, seasonality, spec.params, exog=X, timeframe=str(timeframe), quantity=quantity,
         )
         res = predict(forecaster.deserialize_artifact(trained.artifact_bytes))
         res.metadata = {**(trained.metadata or {}), **(res.metadata or {})}
@@ -2116,6 +2122,7 @@ def forecast_engine(  # noqa: C901
                 lookback_bars=need,
                 window=training_window(lookback, as_of, start, end),
                 quantity_l=quantity_l,
+                target_info=target_info,
                 symbol=symbol,
                 timeframe=timeframe,
                 base_col=base_col,

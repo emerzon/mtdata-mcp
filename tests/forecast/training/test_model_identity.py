@@ -15,7 +15,7 @@ BARS = bars_from(random_walk(200))
 def _identity(bars=BARS, *, series=None, **changes):
     request = {
         "method": "made_up", "symbol": "TEST", "timeframe": "H1", "horizon": 5, "seasonality": 24, "params": {},
-        "quantity": "price", "exog": None, "window": training_window(), "lookback_bars": 200, "base_col": "close",
+        "quantity": "price", "series_quantity": "price", "exog": None, "window": training_window(), "lookback_bars": 200, "base_col": "close",
     }
     series = bars["close"] if series is None else series
     return training_spec(MadeUp(), series=series, df=bars, **{**request, **changes}).params_hash

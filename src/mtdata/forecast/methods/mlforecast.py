@@ -137,7 +137,7 @@ def _differences(params: Dict[str, Any], series: pd.Series) -> int:
 
 def _settings_used(model: Any, params: Dict[str, Any]) -> Dict[str, Any]:
     """The given settings, with the lags and the differences that the model really has."""
-    internal_keys = {'symbol', 'timeframe', 'as_of', 'exog_used', 'exog_future', 'quantity'}
+    internal_keys = {'symbol', 'timeframe', 'as_of', 'exog_used', 'exog_future'}
     used = {name: value for name, value in params.items() if name not in internal_keys}
     if (series := getattr(model, "ts", None)) is not None:
         used |= {"lags": list(series.lags), "differences": int(bool(series.target_transforms))}

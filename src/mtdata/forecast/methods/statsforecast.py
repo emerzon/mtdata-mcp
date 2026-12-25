@@ -174,7 +174,7 @@ def _coerce_params(params: Dict[str, Any]) -> Dict[str, Any]:
 
 def _settings_used(fitted: Any, params: Dict[str, Any]) -> Dict[str, Any]:
     """The given settings, and the season that the model really has, or 0 for none."""
-    internal_keys = {'symbol', 'timeframe', 'as_of', 'exog_used', 'exog_future', 'seasonality', 'quantity'}
+    internal_keys = {'symbol', 'timeframe', 'as_of', 'exog_used', 'exog_future', 'seasonality'}
     season = getattr(fitted.models[0], "season_length", 0)
     if isinstance(season, (list, tuple)) and len(season) == 1:
         season = season[0]

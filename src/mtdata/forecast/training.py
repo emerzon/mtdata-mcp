@@ -33,6 +33,8 @@ class TrainingSpec:
     seasonality: int
     params: Dict[str, Any]
     series: pd.Series
+    # What the series holds, see target_builder.series_quantity.
+    quantity: str
     exog: Optional[np.ndarray]
     window: Dict[str, Any]
     context: Dict[str, Any]
@@ -100,17 +102,17 @@ def training_spec(
     params: Dict[str, Any],
     quantity: str,
     series: pd.Series,
+    series_quantity: str,
     exog: Optional[np.ndarray],
     window: Dict[str, Any],
     **preparation: Any,
 ) -> TrainingSpec:
     """Describe a training. ``preparation`` is what ``training_context`` needs to know in addition."""
-    params = {**params, "quantity": quantity}
     context = training_context(series=series, window=window, exog=exog, **preparation)
     fingerprint = forecaster.training_fingerprint(
         horizon=horizon,
         seasonality=seasonality,
-        params={**params, "_training_context": context},
+        params={**params, "quantity": quantity, "_training_context": context},
         timeframe=timeframe,
         has_exog=exog is not None,
     )
@@ -122,6 +124,7 @@ def training_spec(
         seasonality=seasonality,
         params=params,
         series=series,
+        quantity=series_quantity,
         exog=exog,
         window=window,
         context=context,

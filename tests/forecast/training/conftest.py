@@ -48,7 +48,8 @@ def quick_training(manager, monkeypatch):
 
     def train(task_id, spec, category):
         trained = ForecastRegistry.get(spec.method).train(
-            spec.series, spec.horizon, spec.seasonality, dict(spec.params), exog=spec.exog, timeframe=spec.timeframe,
+            spec.series, spec.horizon, spec.seasonality, dict(spec.params),
+            exog=spec.exog, timeframe=spec.timeframe, quantity=spec.quantity,
         )
         return {"status": "completed", "result": store_model(manager.store, spec, trained, source_task_id=task_id)}
 

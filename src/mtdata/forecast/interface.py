@@ -254,6 +254,7 @@ class ForecastCallContext:
     method: str
     symbol: str
     timeframe: str
+    # What the series holds: price, return, or other for a custom target such as volume.
     quantity: str
     horizon: int
     seasonality: int
@@ -265,6 +266,7 @@ class ForecastCallContext:
     target_series: pd.Series
     exog_used: Optional[np.ndarray]
     future_exog: Optional[np.ndarray]
+    target_info: Optional[Dict[str, Any]] = None
     features: Optional[Dict[str, Any]] = None
     feature_info: Optional[Dict[str, Any]] = None
 
@@ -337,7 +339,7 @@ class ForecastMethod(ABC):
         train_kwargs = {
             key: value
             for key, value in kwargs.items()
-            if key == "timeframe"
+            if key in ("timeframe", "quantity")
         }
         exog = kwargs.get("exog_used")
         if exog is None:

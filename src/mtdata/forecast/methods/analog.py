@@ -80,7 +80,11 @@ class AnalogMethod(ForecastMethod):
     def prepare_forecast_call(
         self, params: Dict[str, Any], call_kwargs: Dict[str, Any], context: ForecastCallContext,
     ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-        return params, {**call_kwargs, "times": context.history_df["time"].reindex(context.target_series.index)}
+        transform = (context.target_info or {}).get("transform", "")
+        return params, {
+            **call_kwargs, "times": context.history_df["time"].reindex(context.target_series.index),
+            "log_moves": context.quantity != "return" or transform.startswith("log_return"),
+        }
 
     def forecast(
         self,
@@ -93,6 +97,7 @@ class AnalogMethod(ForecastMethod):
         quantity: str = "price",
         ci_alpha: Any = None,
         times: Optional[pd.Series] = None,
+        log_moves: bool = True,
         **kwargs: Any,
     ) -> ForecastResult:
         window = forecast_count("window_size", params.get("window_size", ANALOG_WINDOW), minimum=5)
@@ -127,7 +132,8 @@ class AnalogMethod(ForecastMethod):
                     "first_bar": shown(opened[start]),
                     "last_bar": shown(opened[start + last]),
                     "similarity": round(float(alike), 3),
-                    "change_after_pct": round(100 * float(np.expm1(moved.sum())), 3),
+                    # Only log changes add up to the change of the whole time.
+                    **({"change_after_pct": round(100 * float(np.expm1(moved.sum())), 3)} if log_moves else {}),
                 }
                 for start, alike, moved in list(zip(first, similarity, after))[:_MATCHES_SHOWN]
             ]

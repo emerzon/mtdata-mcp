@@ -103,7 +103,7 @@ def _sktime_bounds(
 
 def _settings_used(estimator: Any, params: Dict[str, Any]) -> Dict[str, Any]:
     """The given settings, and the season that the estimator really has, or 0 for none."""
-    internal_keys = {"quantity", "exog_used", "exog_future"}
+    internal_keys = {"exog_used", "exog_future"}
     season = getattr(estimator, "sp", None) or 0
     given = {name: value for name, value in params.items() if name not in internal_keys}
     return {**given, "seasonality": 0 if season == 1 else season}
