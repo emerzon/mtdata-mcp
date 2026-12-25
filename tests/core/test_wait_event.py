@@ -1,13 +1,22 @@
 from __future__ import annotations
 
 import inspect
-from datetime import datetime, timezone
-from unittest.mock import patch
+import json
+import re
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
+from mtdata.core.cli.runtime.commands import (
+    _WAIT_EVENT_DEFAULT_EXAMPLE,
+    _WAIT_EVENT_EXAMPLES,
+)
 from mtdata.core.data.requests import WaitEventRequest
+from mtdata.core.param_help import (
+    COMMAND_LINE_FORMS,
+    COMMAND_PARAM_HELP_OVERRIDES,
+)
 
 
 def test_wait_event_request_default_watch_lists_are_independent() -> None:
@@ -180,40 +189,6 @@ def test_wait_event_request_rejects_invalid_account_side_with_standard_literal_e
     assert error["msg"] == "Input should be 'buy' or 'sell'"
 
 
-def test_wait_event_request_accepts_canonical_account_side_values() -> None:
-    request = WaitEventRequest.model_validate(
-        {
-            "symbol": "EURUSD",
-            "side": "buy",
-            "max_wait_seconds": 5,
-            "watch_for": [
-                {"type": "position_opened", "symbol": "EURUSD", "side": "sell"},
-            ],
-        }
-    )
-
-    assert request.side == "buy"
-    assert request.watch_for[0].side == "sell"
-
-
-def test_wait_event_request_rejects_request_level_invalid_side_with_standard_literal_error() -> None:
-    with pytest.raises(ValidationError) as exc_info:
-        WaitEventRequest.model_validate(
-            {
-                "symbol": "EURUSD",
-                "side": "long",
-                "watch_for": [
-                    {"type": "position_opened"},
-                ],
-            }
-        )
-
-    error = exc_info.value.errors()[0]
-    assert error["type"] == "literal_error"
-    assert error["loc"] == ("side",)
-    assert error["msg"] == "Input should be 'buy' or 'sell'"
-
-
 def test_wait_event_request_rejects_candle_close_in_watch_for_with_standard_discriminator_error() -> None:
     with pytest.raises(ValidationError) as exc_info:
         WaitEventRequest.model_validate(
@@ -315,25 +290,24 @@ def test_wait_event_request_rejects_instrument_as_extra_field() -> None:
     assert error["loc"] == ("instrument",)
 
 
-def test_watch_for_description_enumerates_event_types():
-    desc = WaitEventRequest.model_fields["watch_for"].description or ""
-    for event_type in ("price_change", "volume_spike", "tp_hit", "sl_hit", "stop_threat"):
-        assert event_type in desc
-    assert "Example" in desc
+def _examples(text: str) -> list[dict]:
+    """Return the JSON objects of events in a text."""
+    return [json.JSONDecoder().raw_decode(text, found.start())[0] for found in re.finditer(r'\{"type"', text)]
 
 
-def test_watch_for_documented_example_is_valid():
-    example = [
-        {
-            "type": "price_change",
-            "direction": "up",
-            "threshold_mode": "fixed_pct",
-            "threshold_value": 0.1,
-        }
-    ]
-    req = WaitEventRequest(
-        symbol="EURUSD",
-        timeframe="M1",
-        watch_for=example,
-    )
-    assert req.watch_for[0].type == "price_change"
+def test_the_examples_in_the_help_are_valid():
+    help_texts = [texts[("wait_event", "watch_for")] for texts in (COMMAND_PARAM_HELP_OVERRIDES, COMMAND_LINE_FORMS)]
+    guide = (Path(__file__).parents[2] / "docs/WAIT_EVENT.md").read_text(encoding="utf-8")
+    examples = _examples(" ".join([*help_texts, *_WAIT_EVENT_EXAMPLES.values(), _WAIT_EVENT_DEFAULT_EXAMPLE, guide]))
+    assert len(examples) > 40
+    for example in examples:
+        name = "end_on" if example["type"] == "candle_close" else "watch_for"
+        WaitEventRequest(symbol="EURUSD", timeframe=example.get("timeframe", "H1"), **{name: [example]})
+
+
+def test_the_cli_help_names_every_event():
+    names = {name for spec in WaitEventRequest.model_json_schema()["$defs"].values()
+             for name in spec["properties"].get("type", {}).get("enum", ())}
+    assert len(names) > 10
+    for name in names:
+        assert name in COMMAND_LINE_FORMS[("wait_event", "watch_for")]

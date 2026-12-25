@@ -297,20 +297,16 @@ def test_attach_schemas_to_tools_patches_wait_event_with_discriminated_watch_spe
     price_break_level = tool_obj.schema["$defs"]["PriceBreakLevelEventSpec"]
 
     assert watch_for["type"] == "array"
-    assert watch_items["discriminator"]["propertyName"] == "type"
-    assert "#/$defs/PriceBreakLevelEventSpec" in watch_items["discriminator"]["mapping"].values()
-    assert any(
-        option.get("$ref") == "#/$defs/PriceBreakLevelEventSpec"
-        for option in watch_items["oneOf"]
-        if isinstance(option, dict)
-    )
+    assert {"$ref": "#/$defs/PriceBreakLevelEventSpec"} in watch_items["oneOf"]
     assert end_on["items"] == {"$ref": "#/$defs/CandleCloseEventSpec"}
     assert "type" in price_break_level["required"]
     assert "level" in price_break_level["required"]
     assert "default" not in price_break_level["properties"]["type"]
-    order_filled = tool_obj.schema["$defs"]["OrderFilledEventSpec"]
+    order_filled = tool_obj.schema["$defs"]["AccountEventSpec"]
     assert order_filled["required"] == ["type"]
+    assert "order_filled" in order_filled["properties"]["type"]["enum"]
     assert "default" not in order_filled["properties"]["type"]
+    assert order_filled["properties"]["order_ticket"] == {"type": "integer"}
     candle_close = tool_obj.schema["$defs"]["CandleCloseEventSpec"]
     assert "type" in candle_close["required"]
     assert "default" not in candle_close["properties"]["type"]

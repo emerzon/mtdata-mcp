@@ -44,6 +44,30 @@ def test_filters_choose_the_position(broker, wanted, matches):
     assert answer["success"] is matches
 
 
+@pytest.mark.parametrize("watcher, ticket", [
+    ({"type": "stop_threat", "position_ticket": 600}, "position_ticket"),
+    ({"type": "pending_near_fill", "order_ticket": 700}, "order_ticket"),
+])
+def test_a_ticket_says_which_symbol_is_meant(broker, watcher, ticket):
+    broker.add("GBPUSD", price=1.3)
+    broker.position(600, symbol="GBPUSD", sl=1.2999)
+    broker.order(700, symbol="GBPUSD", price=1.2999)
+
+    answer = broker.watch({**watcher, "distance": 0.001}, symbol=None)
+    assert (answer["symbol"], answer[ticket], answer["bid"]) == ("GBPUSD", watcher[ticket], 1.3)
+
+    answer = broker.watch({**watcher, ticket: 999, "distance": 0.001}, symbol=None)
+    assert (answer["error_code"], broker.passed) == ("ticket_not_found", 0.0)
+    assert "999 not found" in answer["error"]
+
+
+@pytest.mark.parametrize("watcher", ["stop_threat", "pending_near_fill"])
+def test_the_distance_has_to_be_given(broker, watcher):
+    """It was 0 if left out. Then the stop is hit before anybody is warned, and the wait ended as if nothing had happened."""
+    answer = broker.watch(watcher)
+    assert answer["error_code"] == "wait_event_invalid_watch_spec" and "distance: Field required" in answer["error"]
+
+
 def test_a_position_without_a_stop_is_never_threatened(broker):
     broker.position(600)
     assert broker.watch({"type": "stop_threat", "distance": 2.0}, seconds=5)["error_code"] == "wait_event_timeout"

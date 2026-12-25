@@ -533,7 +533,7 @@ def test_tools_catalog_full_descriptions_preserve_abbreviations_and_guidance():
     expected_fragments = {
         ("market_relative_strength", "symbols"): ("e.g. EURUSD,GBPUSD", "group"),
         ("options_chain", "expiration"): ("e.g. 2026-07-17", "Omit"),
-        ("wait_event", "symbol"): ("e.g. EURUSD", "clock-only"),
+        ("wait_event", "symbol"): ("such as EURUSD", "timer"),
     }
     for (tool_name, parameter), fragments in expected_fragments.items():
         row = tools_by_name[tool_name]

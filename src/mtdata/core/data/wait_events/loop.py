@@ -25,6 +25,7 @@ from mtdata.core.data.wait_events.market import (
 from mtdata.core.data.wait_events.ticks import SymbolTicks, TooManyTicks
 from mtdata.core.mt5_gateway import mt5_connection_error
 from mtdata.core.trading.time import market_closure
+from mtdata.core.trading.validation import ticket_not_found_error
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.request_context import pause
 from mtdata.utils.freshness import QUOTE_LIVE_SECONDS, QUOTE_STALE_SECONDS
@@ -87,7 +88,7 @@ class _Wait:
             for symbol in ([spec.symbol] if spec.symbol else self.request.symbols or [self.request.symbol])
         ]
         for spec in specs:
-            if spec.symbol is None and spec.type not in ACCOUNT_EVENT_TYPES:
+            if spec.symbol is None and spec.type not in ACCOUNT_EVENT_TYPES and not _ticket(spec):
                 raise ValueError(f"{spec.type} needs a symbol, either its own or the one of the wait.")
         return specs
 
@@ -131,6 +132,13 @@ class _Wait:
 
     def _find_symbols(self) -> Optional[Dict[str, Any]]:
         """Give all symbols the names that the broker uses, and switch hidden ones on for the time of the wait."""
+        for spec in self.specs:
+            if spec.symbol is None and spec.type in DISTANCE_EVENTS:
+                is_stop, ticket = spec.type == "stop_threat", _ticket(spec)
+                rows = (self.gateway.positions_get if is_stop else self.gateway.orders_get)(ticket=ticket)
+                if not rows:
+                    return ticket_not_found_error(ticket, checked_scopes=["positions" if is_stop else "pending_orders"])
+                spec.symbol = rows[0].symbol
         asked = {self.request.symbol, *(self.request.symbols or ()), *(spec.symbol for spec in self.specs)} - {None}
         names: Dict[str, str] = {}
         for symbol in sorted(asked):
@@ -421,6 +429,11 @@ class _Wait:
             error_code="wait_event_read_failed", mt5_error=str(last_error) if last_error else None, last_look_utc=since,
             remediation=f"Nobody has watched since {since}. Look at positions and orders, then wait again.",
         )
+
+
+def _ticket(spec: Any) -> Optional[int]:
+    """Return the number of the position or the order whose distance is watched. It has a symbol."""
+    return getattr(spec, "position_ticket" if spec.type == "stop_threat" else "order_ticket", None)
 
 
 def _utc(epoch: float) -> datetime:

@@ -210,7 +210,9 @@ want to be woken only now and then.
   the zone, or beyond the level in the `direction` you gave, a crossing of the last
   minute, an open position, or a pending order. The default waits for something new.
 - `stop_threat` and `pending_near_fill` always answer at once if the price is close
-  already, because there may be no second warning before the stop is hit.
+  already, because there may be no second warning before the stop is hit. `distance` has
+  to be large enough for you to act: with 0, the stop is hit before you hear of it.
+- With a `position_ticket` or an `order_ticket`, these two need no symbol.
 - If something was true already, `status` is `already_satisfied` instead of `matched`.
 - `order_filled` means that all of the order is filled. A pending order that closes or
   turns a position counts, too. A stop loss or a take profit does not: that is `sl_hit`

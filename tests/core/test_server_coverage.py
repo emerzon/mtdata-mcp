@@ -1028,10 +1028,10 @@ class TestMcpToolSchemas:
         assert "wait_next_bar" not in props
         assert watch_for["type"] == "array"
         assert watch_for["default"] == []
-        assert watch_items["discriminator"]["propertyName"] == "type"
-        assert "price_break_level" in watch_items["discriminator"]["mapping"]
+        assert {"$ref": "#/$defs/PriceBreakLevelEventSpec"} in watch_items["oneOf"]
         assert end_on["items"] == {"$ref": "#/$defs/CandleCloseEventSpec"}
-        order_filled = (schema.get("$defs") or {})["OrderFilledEventSpec"]
+        order_filled = (schema.get("$defs") or {})["AccountEventSpec"]
+        assert "order_filled" in order_filled["properties"]["type"]["enum"]
         assert "type" in order_filled["required"]
         assert "default" not in order_filled["properties"]["type"]
         assert props["max_wait_seconds"]["minimum"] == 0.0

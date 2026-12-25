@@ -841,14 +841,12 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "New end of a pending order: '2 hours', a time, a date (its end), UTC epoch seconds, or GTC for none."
     ),
     ("wait_event", "symbol"): (
-        "Single trading symbol (e.g. EURUSD). Cannot be combined with symbols. "
-        "Omit symbol and symbols for a clock-only boundary or duration timer. "
-        "A duration wait with a symbol requires a non-empty watch_for."
+        "Symbol whose candle or price is waited for, such as EURUSD. Give symbol or symbols, not both. "
+        "A timer takes neither."
     ),
     ("wait_event", "symbols"): (
-        "Basket of 1-12 trading symbols, as a list or separated by commas. Cannot be combined with symbol; omitted-symbol "
-        "watchers apply to every basket member, and explicitly named watcher symbols "
-        "must belong to the basket."
+        "Up to 12 symbols, as a list or separated by commas, instead of symbol. A watcher without a symbol of its own "
+        "watches all of them."
     ),
     ("wait_event", "timeframe"): (
         "Wait until the current bar of this timeframe closes. Its close is a success, also while something is "
@@ -862,11 +860,11 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Events that end the wait, such as [{\"type\":\"order_filled\"}], [{\"type\":\"sl_hit\"}], "
         "[{\"type\":\"price_touch_level\",\"symbol\":\"EURUSD\",\"level\":1.085}] or "
         "[{\"type\":\"price_change\",\"threshold_mode\":\"fixed_pct\",\"threshold_value\":0.1}]. "
-        "Omit it to wait for the close of the bar or for a time. Boundaries belong into end_on."
+        "Omit it to wait for the close of the bar or for a time."
     ),
     ("wait_event", "end_on"): (
-        "Optional timeframe-mode boundaries. Do not use in duration mode. "
-        "Explicit boundary timeframes must match the top-level timeframe."
+        "Rarely needed, and only with timeframe: [{\"type\":\"candle_close\",\"buffer_seconds\":5}] reads the finished bar "
+        "five seconds after its end instead of one."
     ),
     ("causal_discover_signals", "allow_partial"): (
         "Keep symbols with usable history and report excluded symbols; false "
@@ -1023,8 +1021,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "260 FX, or 252 other trading sessions per year."
     ),
     ("wait_event", "accept_preexisting"): (
-        "Return immediately when a state-style watcher is already satisfied at setup; "
-        "false waits for a new transition after startup."
+        "Also accept what is true already, such as a price at the level, a crossing of the last minute, or an open "
+        "position. By default only what happens after the start counts."
     ),
 }
 

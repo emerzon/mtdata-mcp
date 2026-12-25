@@ -44,10 +44,6 @@ _INDICATOR_FORMAT_HELP = (
     "Bare names, underscore forms like 'rsi_14', key-value specs like "
     "'sma=20', and named params like 'rsi(length=14)' also work."
 )
-_MAGIC_NUMBER_DESCRIPTION = (
-    "MT5 magic number: integer strategy/order identifier used to group EA or "
-    "strategy trades. Use as a filter for one strategy; omit for all magic numbers."
-)
 DATA_FETCH_CANDLES_DEFAULT_LIMIT = 20
 # With dates, the period says how many candles are wanted. This many hold yesterday in M5 (288 bars of a forex pair), last
 # week in H1 (120), last month in H4 (127) and last year in D1 (259). Only last month in H1 (506) takes two pages.
@@ -561,6 +557,8 @@ class DataFetchTicksRequest(_DetailNormalizedRequest):
         return reject_removed_field(values, field_name="output_mode", replacement="detail")
 
 
+_PriceSource = Literal["auto", "bid", "ask", "mid", "last"]
+_PriceDirection = Literal["up", "down", "either"]
 # For each symbol, 30 MB. BTCUSD has 85,000 ticks in 65 minutes, and more than 226,000 in one of twenty.
 WAIT_EVENT_MAX_TICKS = 500_000
 
@@ -596,7 +594,7 @@ class _WaitInput(BaseModel):
 class WaitEventWindow(_WaitInput):
 
     kind: Literal["minutes", "ticks"] = "minutes"
-    value: float = Field(5.0, gt=0.0, description="Whole ticks or minutes (minimum one millisecond).")
+    value: float = Field(5.0, gt=0.0)
 
     @field_validator("value")
     @classmethod
@@ -609,13 +607,28 @@ class WaitEventWindow(_WaitInput):
         return value
 
 
-class _WaitAccountEventBase(_WaitInput):
+class CandleCloseEventSpec(_WaitInput):
+
+    type: Literal["candle_close"]
+    timeframe: Optional[TimeframeLiteral] = None
+    buffer_seconds: float = Field(1.0, ge=0.0, le=60.0, description="Seconds to wait after the close before the candle is read.")
+
+
+class _WatchSpec(_WaitInput):
 
     symbol: Optional[str] = None
+
+
+class AccountEventSpec(_WatchSpec):
+
+    type: Literal[
+        "order_created", "order_filled", "order_cancelled", "position_opened", "position_closed", "position_reduced",
+        "tp_hit", "sl_hit",
+    ]
     order_ticket: Optional[int] = None
     position_ticket: Optional[int] = None
-    magic: Optional[int] = Field(default=None, description=_MAGIC_NUMBER_DESCRIPTION)
-    side: Optional[Literal["buy", "sell"]] = None
+    magic: Optional[int] = Field(None, description="Only orders or positions with this magic number, which marks a strategy.")
+    side: Optional[Literal["buy", "sell"]] = Field(None, description="For positions their own side, not that of the closing deal.")
 
     @field_validator("order_ticket", "position_ticket", "magic", mode="before")
     @classmethod
@@ -626,60 +639,23 @@ class _WaitAccountEventBase(_WaitInput):
         return parse_mt5_uint64(value, name=name, allow_zero=name == "magic")
 
 
-class CandleCloseEventSpec(_WaitInput):
+class DistanceEventSpec(AccountEventSpec):
 
-    type: Literal["candle_close"] = "candle_close"
-    timeframe: Optional[TimeframeLiteral] = None
-    buffer_seconds: float = Field(1.0, ge=0.0, le=60.0, description="Seconds to wait after the close before the candle is read.")
-
-
-class OrderCreatedEventSpec(_WaitAccountEventBase):
-    type: Literal["order_created"] = "order_created"
+    type: Literal["pending_near_fill", "stop_threat"]
+    distance: float = Field(ge=0.0, description="How close the price has to come, in units of the price.")
+    price_source: _PriceSource = "auto"
 
 
-class OrderFilledEventSpec(_WaitAccountEventBase):
-    type: Literal["order_filled"] = "order_filled"
+class _ComparisonSpec(_WatchSpec):
+    # What the last window is compared with, and how much more has to happen in it.
 
-
-class OrderCancelledEventSpec(_WaitAccountEventBase):
-    type: Literal["order_cancelled"] = "order_cancelled"
-
-
-class PositionOpenedEventSpec(_WaitAccountEventBase):
-    type: Literal["position_opened"] = "position_opened"
-
-
-class PositionClosedEventSpec(_WaitAccountEventBase):
-    type: Literal["position_closed"] = "position_closed"
-
-
-class PositionReducedEventSpec(_WaitAccountEventBase):
-    type: Literal["position_reduced"] = "position_reduced"
-
-
-class TpHitEventSpec(_WaitAccountEventBase):
-    type: Literal["tp_hit"] = "tp_hit"
-
-
-class SlHitEventSpec(_WaitAccountEventBase):
-    type: Literal["sl_hit"] = "sl_hit"
-
-
-class _WaitMarketStatEventBase(_WaitInput):
-
-    symbol: Optional[str] = None
     window: WaitEventWindow = Field(default_factory=WaitEventWindow)
-    baseline_window: Optional[WaitEventWindow] = Field(
-        None, description="The time or the ticks before the window, to compare it with. Twelve times the window if left out."
-    )
+    baseline_window: Optional[WaitEventWindow] = Field(None, description="The time before the window. Twelve windows if left out.")
     threshold_mode: Literal["ratio_to_baseline", "zscore"] = "ratio_to_baseline"
-    threshold_value: float = Field(
-        gt=0.0,
-        description="How many times as much as usual, or with zscore how many standard deviations above the mean.",
-    )
+    threshold_value: float = Field(gt=0.0, description="Times the usual value, or standard deviations with zscore.")
 
     @model_validator(mode="after")
-    def _check_comparison(self) -> "_WaitMarketStatEventBase":
+    def _check_comparison(self) -> "_ComparisonSpec":
         if self.threshold_mode == "fixed_pct":
             self.baseline_window = None
             return self
@@ -706,36 +682,39 @@ class _WaitMarketStatEventBase(_WaitInput):
             raise ValueError("threshold_value says how many times as much as usual, so it must be above 1, such as 3.")
 
 
-class PriceChangeEventSpec(_WaitMarketStatEventBase):
-    type: Literal["price_change"] = "price_change"
-    price_source: Literal["auto", "bid", "ask", "mid", "last"] = "auto"
-    direction: Literal["up", "down", "either"] = "either"
-    threshold_mode: Literal["fixed_pct", "ratio_to_baseline", "zscore"] = Field(
-        description="What threshold_value means: percent, times the usual change, or standard deviations above the mean."
-    )
-    threshold_value: float = Field(gt=0.0)
+class PriceChangeEventSpec(_ComparisonSpec):
+
+    type: Literal["price_change"]
+    threshold_mode: Literal["fixed_pct", "ratio_to_baseline", "zscore"]
+    threshold_value: float = Field(gt=0.0, description="Percent, times the usual change, or standard deviations.")
+    direction: _PriceDirection = "either"
+    price_source: _PriceSource = "auto"
 
 
-class VolumeSpikeEventSpec(_WaitMarketStatEventBase):
-    type: Literal["volume_spike"] = "volume_spike"
+class SpikeEventSpec(_ComparisonSpec):
+
+    type: Literal["tick_count_spike", "spread_spike"]
+
+
+class VolumeSpikeEventSpec(_ComparisonSpec):
+
+    type: Literal["volume_spike"]
     source: Literal["auto", "tick_count", "volume", "volume_real"] = Field(
-        "auto", description="auto takes the traded volume, or the number of ticks if the broker reports no volume."
+        "auto", description="auto counts ticks if the broker reports no traded volume."
     )
 
 
-class TickCountSpikeEventSpec(_WaitMarketStatEventBase):
-    type: Literal["tick_count_spike"] = "tick_count_spike"
+class RangeExpansionEventSpec(_ComparisonSpec):
+
+    type: Literal["range_expansion"]
+    price_source: _PriceSource = "auto"
 
 
-class SpreadSpikeEventSpec(_WaitMarketStatEventBase):
-    type: Literal["spread_spike"] = "spread_spike"
+class TickCountDroughtEventSpec(_ComparisonSpec):
 
-
-class TickCountDroughtEventSpec(_WaitMarketStatEventBase):
-    type: Literal["tick_count_drought"] = "tick_count_drought"
+    type: Literal["tick_count_drought"]
     threshold_value: float = Field(
-        0.5, gt=0.0,
-        description="At most this part of the usual number, or with zscore so many standard deviations below the mean.",
+        0.5, gt=0.0, description="At most this part of the usual number, or standard deviations below it with zscore.",
     )
 
     def _check_threshold(self) -> None:
@@ -745,133 +724,65 @@ class TickCountDroughtEventSpec(_WaitMarketStatEventBase):
             raise ValueError("threshold_value is a part of the usual number of ticks, so it must be below 1, such as 0.5.")
 
 
-class RangeExpansionEventSpec(_WaitMarketStatEventBase):
-    type: Literal["range_expansion"] = "range_expansion"
-    price_source: Literal["auto", "bid", "ask", "mid", "last"] = "auto"
+class PriceTouchLevelEventSpec(_WatchSpec):
 
-
-class PriceTouchLevelEventSpec(_WaitInput):
-
-    type: Literal["price_touch_level"] = "price_touch_level"
-    symbol: Optional[str] = None
+    type: Literal["price_touch_level"]
     level: float
-    price_source: Literal["auto", "bid", "ask", "mid", "last"] = "auto"
-    direction: Literal["up", "down", "either"] = "either"
     tolerance: float = Field(0.0, ge=0.0)
+    direction: _PriceDirection = "either"
+    price_source: _PriceSource = "auto"
 
 
-class PriceBreakLevelEventSpec(_WaitInput):
+class PriceBreakLevelEventSpec(_WatchSpec):
 
-    type: Literal["price_break_level"] = "price_break_level"
-    symbol: Optional[str] = None
+    type: Literal["price_break_level"]
     level: float
-    price_source: Literal["auto", "bid", "ask", "mid", "last"] = "auto"
-    direction: Literal["up", "down", "either"] = "either"
     tolerance: float = Field(0.0, ge=0.0)
-    confirm_ticks: int = Field(1, ge=1, lt=WAIT_EVENT_MAX_TICKS)
+    confirm_ticks: int = Field(1, ge=1, lt=WAIT_EVENT_MAX_TICKS, description="So many prices in a row beyond the level.")
+    direction: _PriceDirection = "either"
+    price_source: _PriceSource = "auto"
 
 
-class PriceEnterZoneEventSpec(_WaitInput):
+class PriceEnterZoneEventSpec(_WatchSpec):
 
-    type: Literal["price_enter_zone"] = "price_enter_zone"
-    symbol: Optional[str] = None
+    type: Literal["price_enter_zone"]
     lower: float
     upper: float
-    price_source: Literal["auto", "bid", "ask", "mid", "last"] = "auto"
-    direction: Literal["up", "down", "either"] = "either"
+    direction: _PriceDirection = "either"
+    price_source: _PriceSource = "auto"
 
     @model_validator(mode="after")
     def _validate_bounds(self) -> "PriceEnterZoneEventSpec":
-        if float(self.upper) <= float(self.lower):
+        if self.upper <= self.lower:
             raise ValueError("upper must be greater than lower.")
         return self
 
 
-class PendingNearFillEventSpec(_WaitAccountEventBase):
-    type: Literal["pending_near_fill"] = "pending_near_fill"
-    distance: float = Field(0.0, ge=0.0)
-    price_source: Literal["auto", "bid", "ask", "mid", "last"] = "auto"
-
-
-class StopThreatEventSpec(_WaitAccountEventBase):
-    type: Literal["stop_threat"] = "stop_threat"
-    distance: float = Field(0.0, ge=0.0)
-    price_source: Literal["auto", "bid", "ask", "mid", "last"] = "auto"
-
-
 WaitWatchEventSpec = Annotated[
-    OrderCreatedEventSpec
-    | OrderFilledEventSpec
-    | OrderCancelledEventSpec
-    | PositionOpenedEventSpec
-    | PositionClosedEventSpec
-    | PositionReducedEventSpec
-    | TpHitEventSpec
-    | SlHitEventSpec
-    | PriceChangeEventSpec
-    | VolumeSpikeEventSpec
-    | TickCountSpikeEventSpec
-    | SpreadSpikeEventSpec
-    | TickCountDroughtEventSpec
-    | RangeExpansionEventSpec
+    AccountEventSpec
+    | DistanceEventSpec
     | PriceTouchLevelEventSpec
     | PriceBreakLevelEventSpec
     | PriceEnterZoneEventSpec
-    | PendingNearFillEventSpec
-    | StopThreatEventSpec,
+    | PriceChangeEventSpec
+    | SpikeEventSpec
+    | VolumeSpikeEventSpec
+    | RangeExpansionEventSpec
+    | TickCountDroughtEventSpec,
     Field(discriminator="type"),
 ]
-
-WaitBoundaryEventSpec = CandleCloseEventSpec
 
 WAIT_EVENT_MAX_SYMBOLS = 12
 
 
-class WaitEventRequest(_WaitAccountEventBase):
+class WaitEventRequest(_WaitInput):
 
-    watch_for: List[WaitWatchEventSpec] = Field(
-        default_factory=list,
-        json_schema_extra={"default": []},
-        description=(
-            "Watch event specs (each an object with a 'type'). Supported types: "
-            "price_change, price_touch_level, price_break_level, price_enter_zone, "
-            "volume_spike, tick_count_spike, tick_count_drought, spread_spike, "
-            "range_expansion, order_created, order_filled, order_cancelled, "
-            "position_opened, position_closed, position_reduced, tp_hit, sl_hit, "
-            "pending_near_fill, stop_threat. Example: "
-            "[{\"type\": \"price_change\", \"direction\": \"up\", "
-            "\"threshold_mode\": \"fixed_pct\", \"threshold_value\": 0.1}]. "
-            "Omitting watch_for creates a boundary-only wait when timeframe is set "
-            "or a timer-only wait when max_wait_seconds is set."
-        ),
-    )
-    end_on: List[WaitBoundaryEventSpec] = Field(default_factory=list)
-    symbols: Optional[SymbolsList] = Field(
-        default=None,
-        min_length=1,
-        max_length=WAIT_EVENT_MAX_SYMBOLS,
-        json_schema_extra={"uniqueItems": True},
-        description=(
-            "Basket symbols to monitor and include in candle-boundary statistics. "
-            "Cannot be combined with symbol."
-        ),
-    )
-    timeframe: Optional[TimeframeLiteral] = Field(
-        default=None,
-        description=(
-            "Candle-boundary wait horizon. Provide exactly one of timeframe or "
-            "max_wait_seconds."
-        ),
-    )
-    max_wait_seconds: Optional[float] = Field(
-        default=None,
-        ge=0.0,
-        le=86_400.0,
-        description=(
-            "Duration wait horizon in seconds, up to a day. Provide exactly one of "
-            "max_wait_seconds or timeframe."
-        ),
-    )
+    symbol: Optional[str] = None
+    symbols: Optional[SymbolsList] = Field(None, min_length=1, max_length=WAIT_EVENT_MAX_SYMBOLS)
+    timeframe: Optional[TimeframeLiteral] = None
+    max_wait_seconds: Optional[float] = Field(None, ge=0.0, le=86_400.0)
+    watch_for: List[WaitWatchEventSpec] = []
+    end_on: List[CandleCloseEventSpec] = []
     accept_preexisting: bool = False
 
     @field_validator("symbols")
@@ -898,21 +809,10 @@ class WaitEventRequest(_WaitAccountEventBase):
     def _validate_wait_mode(self) -> "WaitEventRequest":
         if self.symbol is not None and self.symbols is not None:
             raise ValueError("symbol and symbols cannot be combined.")
-        if self.symbols is not None and self.watch_for:
-            basket = {symbol.upper() for symbol in self.symbols}
-            outside_basket = sorted(
-                {
-                    str(item.symbol).upper().strip()
-                    for item in self.watch_for
-                    if getattr(item, "symbol", None)
-                    and str(item.symbol).upper().strip() not in basket
-                }
-            )
-            if outside_basket:
-                raise ValueError(
-                    "watch_for symbols must belong to the symbols basket; "
-                    f"received {', '.join(outside_basket)}."
-                )
+        if self.symbols is not None:
+            outside = {spec.symbol.upper() for spec in self.watch_for if spec.symbol} - {name.upper() for name in self.symbols}
+            if outside:
+                raise ValueError(f"watch_for symbols must belong to the symbols basket; received {', '.join(sorted(outside))}.")
         has_boundary = self.timeframe is not None
         has_duration = self.max_wait_seconds is not None
         if has_boundary and has_duration:
@@ -921,29 +821,16 @@ class WaitEventRequest(_WaitAccountEventBase):
             raise ValueError("end_on requires a top-level timeframe.")
         if not has_boundary and not has_duration:
             raise ValueError("Provide exactly one of timeframe or max_wait_seconds.")
-        has_symbol_scope = self.symbol is not None or self.symbols is not None
-        if (
-            has_symbol_scope
-            and not has_boundary
-            and has_duration
-            and not self.watch_for
-        ):
+        if (self.symbol or self.symbols) and not has_boundary and not self.watch_for:
             raise ValueError(
                 "A symbol with max_wait_seconds and no watch_for is a timer, not "
                 "a market wait. Omit symbol and symbols for a timer, add watch_for "
                 "for a monitored duration wait, or use timeframe for a boundary wait."
             )
-        if self.timeframe is not None:
-            conflicting_timeframes = sorted(
-                {
-                    str(item.timeframe)
-                    for item in self.end_on
-                    if item.timeframe is not None and item.timeframe != self.timeframe
-                }
+        other_timeframes = {spec.timeframe for spec in self.end_on} - {None, self.timeframe}
+        if other_timeframes:
+            raise ValueError(
+                f"end_on timeframes must match the top-level timeframe ({self.timeframe}); "
+                f"received {', '.join(sorted(other_timeframes))}."
             )
-            if conflicting_timeframes:
-                raise ValueError(
-                    "end_on timeframes must match the top-level timeframe "
-                    f"({self.timeframe}); received {', '.join(conflicting_timeframes)}."
-                )
         return self

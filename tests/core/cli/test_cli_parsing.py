@@ -1018,7 +1018,7 @@ class TestAddDynamicArguments:
         symbol_action = next(
             action for action in parser._actions if action.dest == "symbol"
         )
-        assert "clock-only boundary or duration timer" in symbol_action.help
+        assert "A timer takes neither" in symbol_action.help
 
     def test_wait_event_help_exposes_canonical_exclusive_horizons(self):
         parser = argparse.ArgumentParser()
@@ -1053,8 +1053,7 @@ class TestAddDynamicArguments:
         assert "Use exactly one of timeframe or max_wait_seconds" in compact_help
         assert "Seconds to wait, a day at most" in compact_help
         assert "this is a timer and takes no symbol" in compact_help
-        assert "Basket of 1-12 trading symbols" in compact_help
-        assert "Cannot be combined with symbol" in compact_help
+        assert "Up to 12 symbols, as a list or separated by commas, instead of symbol" in compact_help
         assert "--max-wait-seconds" in help_text
         assert "--poll-interval-seconds" not in help_text
         assert "--timeout" not in help_text
