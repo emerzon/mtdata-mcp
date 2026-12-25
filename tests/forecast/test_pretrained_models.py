@@ -9,13 +9,14 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mtdata.forecast import backtest_engine, forecast_registry
+from mtdata.forecast import backtest_engine, forecast_engine, forecast_registry
 from mtdata.forecast.forecast_registry import PRETRAINED_METHODS, ForecastRegistry
 from mtdata.forecast.gpu_runtime import GPU_BACKED_FORECAST_METHODS
 from mtdata.forecast.methods import pretrained
 from mtdata.forecast.model_cache import model_cache
 from mtdata.forecast.tuning_space import default_space
 from mtdata.shared.schema import _FORECAST_METHODS
+from tests.forecast.methods._bars import hourly
 
 HISTORY = pd.Series([100.0, 102.0, 101.0, 105.0, 104.0])
 CHRONOS = ("chronos3", "chronos2", "chronos_bolt")
@@ -211,11 +212,23 @@ def test_quantiles_in_the_wrong_order_are_sorted():
 
 
 @pytest.mark.parametrize("method", PRETRAINED_METHODS)
-def test_forecast_of_volume_is_never_negative_but_a_return_can_be(method):
-    volume, returns = pd.Series([1.0, 0.0, 2.0]), pd.Series([1.0, -1.0, 2.0])
+def test_forecast_of_volume_is_never_negative_but_a_return_can_be(monkeypatch, method):
+    monkeypatch.setattr(forecast_engine, "resolve_forecast_symbol", lambda symbol: (symbol, None))
+    monkeypatch.setattr(forecast_engine, "_get_available_methods", lambda: (method,))
+    volume = np.array([1.0, 0.0, 9.0, 0.0])
 
-    assert _forecast(method, history=volume, ci_alpha=0.2).ci_values[0].tolist() == [0.0, 0.0, 0.0]
-    assert _forecast(method, history=returns, ci_alpha=0.2).ci_values[0][0] == pytest.approx(-2.0)
+    def ask(**changes):
+        return forecast_engine.forecast_engine("EURUSD", "H1", method, 3, ci_alpha=0.2, params={"quantiles": [0.2]}, **{
+            "prefetched_df": hourly(np.full(4, 1.1), volume), "target_spec": {"column": "tick_volume"}, **changes,
+        })
+
+    answer = ask()
+    assert (answer["forecast_target"], answer["lower_target"]) == ([0.0, 1.0, 2.0], [0.0, 0.0, 0.0])
+    assert answer["quantiles"]["0.2"] == [0.0, 0.0, 0.0]
+    assert ask(target_spec={"column": "tick_volume", "transform": "diff"})["lower_target"][0] == pytest.approx(-13.0)
+    # A model that fails is not called a zero.
+    monkeypatch.setattr(type(ForecastRegistry.get(method)), "predict", lambda *_: (DECILES, np.full((3, 9), -1e8)))
+    assert ask()["error_code"] == "invalid_forecast_path"
 
 
 def test_noncommercial_weights_are_named_in_the_answer():

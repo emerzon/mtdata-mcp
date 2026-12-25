@@ -114,12 +114,12 @@ class PretrainedMethod(ForecastMethod):
             raise ValueError(f"{model_name} returned an array of shape {values.shape} for {horizon} bars and {len(levels)} quantiles.")
         wanted = [0.5, *extra, *((ci_alpha / 2, 1 - ci_alpha / 2) if ci_alpha else ())]
         paths = _values_at(wanted, levels, values)
-        if history.min() >= 0:
-            paths = np.maximum(paths, 0.0)
 
         metadata: Dict[str, Any] = {}
         if extra:
-            metadata["quantiles"] = {f"{level:g}": path.tolist() for level, path in zip(extra, paths[1:])}
+            # The engine does the same with the forecast and its range, and says so.
+            lowest = 0.0 if history.min() >= 0 else -np.inf
+            metadata["quantiles"] = {f"{level:g}": np.maximum(path, lowest).tolist() for level, path in zip(extra, paths[1:])}
         if self.LICENSE_NOTE:
             metadata["warnings"] = [self.LICENSE_NOTE]
         if features:
