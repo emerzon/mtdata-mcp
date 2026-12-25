@@ -78,8 +78,8 @@ At boot, reconnect, and broker-day boundary:
 6. Call `trade_risk_analyze(include_pending=true, detail="full")`. Undefined,
    incomplete, or unlimited risk is a breach even when the numeric total looks
    small.
-7. Call account-wide `trade_var_cvar_calculate` when positions exist, using a
-   timeframe consistent with the shortest material holding horizon.
+7. Call account-wide `trade_var_cvar_calculate` when positions exist. By default
+   it covers one day, like the daily loss gate; `holding_period` says until when.
 8. Build deterministic `trade_stress_test` scenarios for each exposed asset
    class, including at least one adverse one-standard-deviation and one adverse
    two-standard-deviation move based on current volatility.

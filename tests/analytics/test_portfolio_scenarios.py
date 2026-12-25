@@ -30,6 +30,7 @@ def portfolio(monkeypatch):
 def test_same_symbol_proposal_uses_one_resolved_snapshot(portfolio):
     result = portfolio_risk.decompose_portfolio_risk(
         PortfolioRiskDecomposeRequest(
+            timeframe="H1",
             lookback=200, proposed_trade={"symbol": "EURUSD", "side": "buy", "volume": 1},
         ), portfolio,
     )
@@ -58,7 +59,7 @@ def test_problems_in_the_history_are_reported_with_their_symbol(portfolio, monke
         return bars
 
     monkeypatch.setattr(portfolio_risk, "_rates", flawed)
-    result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(), portfolio)
+    result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(timeframe="H1"), portfolio)
     assert result["warnings"][-2:] == [
         "EURUSD: Removed 2 duplicate candle timestamp(s).", "EURUSD bars may still be loading.",
     ]
@@ -70,6 +71,7 @@ def test_problems_in_the_history_are_reported_with_their_symbol(portfolio, monke
 def test_proposal_margin_requires_finite_nonnegative_evidence(portfolio, margin, expected):
     portfolio.order_calc_margin.return_value = margin
     result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(
+        timeframe="H1",
         proposed_trade={"symbol": "EURUSD", "side": "buy", "volume": 1},
     ), portfolio)
     assert result["proposed_trade"]["margin_required"] == expected
@@ -80,6 +82,7 @@ def test_omitted_stale_proposal_does_not_publish_margin(portfolio):
         bid=1.1, ask=1.11, time=int(time.time()) - 3600 * (symbol == "GBPUSD"),
     )
     result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(
+        timeframe="H1",
         allow_partial=True, proposed_trade={"symbol": "GBPUSD", "side": "buy", "volume": 1},
     ), portfolio)
     assert result["proposed_trade"]["model_status"] == "unmodeled"
@@ -92,13 +95,13 @@ def test_omitted_stale_proposal_does_not_publish_margin(portfolio):
 ])
 def test_bad_pricing_response_cannot_result_in_zero_risk(portfolio, responses):
     portfolio.order_calc_profit.side_effect = responses
-    result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(), portfolio)
+    result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(timeframe="H1"), portfolio)
     assert result["error_code"] == "portfolio_pricing_incomplete"
 
 
 def test_unobserved_position_size_is_not_one_lot(portfolio):
     portfolio.positions_get = lambda: [{"symbol": "EURUSD", "type": 0, "volume": True}]
-    result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(), portfolio)
+    result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(timeframe="H1"), portfolio)
     assert result["error_code"] == "portfolio_pricing_incomplete"
     portfolio.order_calc_profit.assert_not_called()
 
@@ -121,7 +124,7 @@ def test_smallest_positions_are_priced_despite_cent_rounding(portfolio):
         portfolio.order_calc_profit.side_effect = lambda side, symbol, volume, start, end: round(
             (end - start) * volume * 100, 2,
         )
-        result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(), portfolio)
+        result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(timeframe="H1"), portfolio)
         assert result["success"], result
         return result["risk"][0]["cvar"]
 
@@ -136,7 +139,7 @@ def test_inverse_symbols_lose_more_from_falls_than_they_gain_from_rises(portfoli
             (end - start) * volume * 100_000 / (end if inverse else start), 2,
         )
         result = portfolio_risk.decompose_portfolio_risk(
-            PortfolioRiskDecomposeRequest(method="bootstrap_historical", horizon_bars=[1]), portfolio,
+            PortfolioRiskDecomposeRequest(timeframe="H1", method="bootstrap_historical", horizon_bars=[1]), portfolio,
         )
         outcomes[inverse] = -result["risk"][0]["worst_simulated_pnl"] / 100_000
     # Both start with the same notional. A fall of x costs x, or x / (1 - x) when inverse.
@@ -149,7 +152,7 @@ def test_concentration_depends_on_relative_exposure_when_gross_sum_overflows(por
     portfolio.order_calc_profit.side_effect = [1e304, -1e304, 1e304, -1e304]
     with np.errstate(over="raise"):
         result = portfolio_risk.decompose_portfolio_risk(
-            PortfolioRiskDecomposeRequest(method="bootstrap_historical", horizon_bars=[1]), portfolio,
+            PortfolioRiskDecomposeRequest(timeframe="H1", method="bootstrap_historical", horizon_bars=[1]), portfolio,
         )
     assert result["summary"]["concentration_hhi"] == pytest.approx(0.5)
 
@@ -161,7 +164,7 @@ def test_unrepresentable_stress_is_not_an_infinite_loss_or_a_partial_minimum(por
     monkeypatch.setattr(portfolio_risk, "_rates", lambda *args: bars)
     with np.errstate(over="raise", invalid="raise"):
         result = portfolio_risk.decompose_portfolio_risk(
-            PortfolioRiskDecomposeRequest(method="bootstrap_historical", horizon_bars=[1, 5]), portfolio,
+            PortfolioRiskDecomposeRequest(timeframe="H1", method="bootstrap_historical", horizon_bars=[1, 5]), portfolio,
         )
     assert result["success"]
     assert result["risk"][0]["worst_simulated_pnl"] == pytest.approx(-9.9e307)
@@ -175,16 +178,17 @@ def test_unrepresentable_scenario_returns_a_structured_pricing_failure(portfolio
     monkeypatch.setattr(portfolio_risk, "_rates", lambda *args: bars)
     with np.errstate(over="raise", invalid="raise"):
         result = portfolio_risk.decompose_portfolio_risk(
-            PortfolioRiskDecomposeRequest(method="bootstrap_historical"), portfolio,
+            PortfolioRiskDecomposeRequest(timeframe="H1", method="bootstrap_historical"), portfolio,
         )
     assert result["error_code"] == "portfolio_pricing_incomplete"
 
 
 def test_large_proposal_does_not_erase_original_risk(portfolio):
     portfolio.positions_get = lambda: [{"symbol": "EURUSD", "type": 0, "volume": 1e-18}]
-    request = PortfolioRiskDecomposeRequest(horizon_bars=[1], confidence=[.95], simulations=500)
+    request = PortfolioRiskDecomposeRequest(timeframe="H1", horizon_bars=[1], confidence=[.95], simulations=500)
     before = portfolio_risk.decompose_portfolio_risk(request, portfolio)["risk"][0]["cvar"]
     proposal = PortfolioRiskDecomposeRequest(
+        timeframe="H1",
         horizon_bars=[1], confidence=[.95], simulations=500,
         proposed_trade={"symbol": "EURUSD", "side": "buy", "volume": 1},
     )
@@ -194,7 +198,7 @@ def test_large_proposal_does_not_erase_original_risk(portfolio):
 
 
 def test_hedged_position_order_does_not_change_residual_exposure(portfolio):
-    request = PortfolioRiskDecomposeRequest(horizon_bars=[1], confidence=[.95], simulations=500)
+    request = PortfolioRiskDecomposeRequest(timeframe="H1", horizon_bars=[1], confidence=[.95], simulations=500)
 
     def risk(prices):
         portfolio.positions_get = lambda: [{"symbol": "EURUSD", "type": int(v < 0), "volume": 1} for v in prices]
@@ -208,7 +212,7 @@ def test_profitable_tail_does_not_allocate_negative_cvar(portfolio, monkeypatch)
     bars = pd.DataFrame({"time": np.arange(200), "close": np.arange(1.0, 201.0)})
     monkeypatch.setattr(portfolio_risk, "_rates", lambda *args: bars)
     result = portfolio_risk.decompose_portfolio_risk(
-        PortfolioRiskDecomposeRequest(method="bootstrap_historical"), portfolio,
+        PortfolioRiskDecomposeRequest(timeframe="H1", method="bootstrap_historical"), portfolio,
     )
     for row in result["risk"]:
         assert row["worst_simulated_pnl"] > 0
@@ -222,7 +226,7 @@ def test_equity_and_risk_percentages_require_observed_account_values(portfolio, 
     portfolio.account_info = lambda: SimpleNamespace(equity=equity, currency="USD")
     if empty:
         portfolio.positions_get = lambda: []
-    result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(), portfolio)
+    result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(timeframe="H1"), portfolio)
     assert result["success"] is True
     assert result["currency"] == "USD"
     if equity in (0, -2, 1e-320):
@@ -240,6 +244,7 @@ def test_adding_shorter_and_longer_horizons_does_not_change_risk(portfolio, meth
     def risk(horizons):
         out = portfolio_risk.decompose_portfolio_risk(
             PortfolioRiskDecomposeRequest(
+                timeframe="H1",
                 method=method, lookback=200, horizon_bars=horizons, simulations=500, seed=12,
             ), portfolio,
         )
@@ -253,7 +258,7 @@ def test_adding_shorter_and_longer_horizons_does_not_change_risk(portfolio, meth
 def test_constant_prices_do_not_produce_success_with_no_filtered_scenarios(portfolio, monkeypatch):
     bars = pd.DataFrame({"time": np.arange(200), "close": np.ones(200)})
     monkeypatch.setattr(portfolio_risk, "_rates", lambda *args: bars)
-    result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(), portfolio)
+    result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(timeframe="H1"), portfolio)
     assert result["error_code"] == "insufficient_data"
 
 
@@ -261,7 +266,7 @@ def test_constant_bootstrap_prices_withhold_undefined_correlations(portfolio, mo
     bars = pd.DataFrame({"time": np.arange(200), "close": np.ones(200)})
     monkeypatch.setattr(portfolio_risk, "_rates", lambda *args: bars)
     result = portfolio_risk.decompose_portfolio_risk(
-        PortfolioRiskDecomposeRequest(method="bootstrap_historical", detail="full"), portfolio,
+        PortfolioRiskDecomposeRequest(timeframe="H1", method="bootstrap_historical", detail="full"), portfolio,
     )
     assert result["correlation"] == {"EURUSD": {"EURUSD": None}}
     assert all(row["cvar"] == 0 for row in result["risk"])
@@ -269,7 +274,7 @@ def test_constant_bootstrap_prices_withhold_undefined_correlations(portfolio, mo
 
 def test_unresolvable_ewma_decay_cannot_raise_or_substitute_an_unfiltered_model(portfolio):
     result = portfolio_risk.decompose_portfolio_risk(
-        PortfolioRiskDecomposeRequest(ewma_half_life=1e100), portfolio,
+        PortfolioRiskDecomposeRequest(timeframe="H1", ewma_half_life=1e100), portfolio,
     )
     assert result["error_code"] == "insufficient_data"
     assert "half-life" in result["error"]
@@ -278,7 +283,7 @@ def test_unresolvable_ewma_decay_cannot_raise_or_substitute_an_unfiltered_model(
 def test_raw_bootstrap_is_independent_of_ewma_availability(portfolio, monkeypatch):
     monkeypatch.setattr(portfolio_risk, "filter_history", Mock(side_effect=AssertionError))
     result = portfolio_risk.decompose_portfolio_risk(
-        PortfolioRiskDecomposeRequest(method="bootstrap_historical"), portfolio,
+        PortfolioRiskDecomposeRequest(timeframe="H1", method="bootstrap_historical"), portfolio,
     )
     assert result["success"] is True
 
@@ -300,6 +305,7 @@ def test_portfolio_isolates_unusable_return_histories(portfolio, monkeypatch, pa
 
     monkeypatch.setattr(portfolio_risk, "_rates", history)
     request = PortfolioRiskDecomposeRequest(
+        timeframe="H1",
         lookback=200, allow_partial=partial, proposed_trade={"symbol": "GBPUSD", "side": "buy", "volume": 1},
     )
     result = portfolio_risk.decompose_portfolio_risk(request, portfolio)
@@ -330,7 +336,7 @@ def test_a_symbol_that_trades_no_more_does_not_take_the_others_back_to_its_last_
         return bars.iloc[:-150] if symbol == "HALTED" else bars
 
     monkeypatch.setattr(portfolio_risk, "_rates", history)
-    result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(allow_partial=partial), portfolio)
+    result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(timeframe="H1", allow_partial=partial), portfolio)
     assert result["success"] is partial
     failure, = result["data_quality"]["history_failures"] if partial else result["failures"]
     assert failure["symbol"] == "HALTED" and failure["last_bar_closed"].startswith("2023-11-29")
@@ -350,6 +356,7 @@ def test_symbols_are_compared_over_the_same_time_when_one_did_not_trade(portfoli
     monkeypatch.setattr(portfolio_risk, "_rates", history)
     result = portfolio_risk.decompose_portfolio_risk(
         PortfolioRiskDecomposeRequest(
+            timeframe="H1",
             lookback=200, method="bootstrap_historical", horizon_bars=[1, 3], confidence=[0.95],
         ), portfolio,
     )
@@ -363,7 +370,7 @@ def test_portfolio_requires_contiguous_windows_despite_enough_individual_returns
     bars.attrs["invalid_candle_epochs"] = tuple(bars["time"].iloc[::2] + 1)
     monkeypatch.setattr(portfolio_risk, "_rates", lambda *args: bars)
     result = portfolio_risk.decompose_portfolio_risk(
-        PortfolioRiskDecomposeRequest(lookback=200, method="bootstrap_historical", horizon_bars=[2]), portfolio,
+        PortfolioRiskDecomposeRequest(timeframe="H1", lookback=200, method="bootstrap_historical", horizon_bars=[2]), portfolio,
     )
     assert result["error_code"] == "insufficient_data"
     assert result["horizon_windows_available"] == 0

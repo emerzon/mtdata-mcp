@@ -7,7 +7,7 @@
 | Tool | Answers |
 |------|---------|
 | `trade_risk_analyze` | “How big can this trade be?” and “How much am I risking right now?” |
-| `trade_var_cvar_calculate` | “What is my statistical worst-case loss over one bar?” |
+| `trade_var_cvar_calculate` | “How much can my open positions lose in a day?” |
 | `trade_stress_test` | “What happens to open positions under these price shocks?” |
 
 **Dense terms:** [Fixed-fraction sizing](GLOSSARY.md#fixed-fraction-sizing) · [Kelly](GLOSSARY.md#kelly-criterion) · [VaR](GLOSSARY.md#var-value-at-risk) · [CVaR / ES](GLOSSARY.md#cvar-conditional-var--expected-shortfall) · [Drawdown](GLOSSARY.md#drawdown)
@@ -154,15 +154,18 @@ Shortfall) for the current open positions — either the whole portfolio or a si
 symbol. VaR is a loss that should be exceeded only rarely, for example in 5% of
 cases at 95% confidence. CVaR is the average loss in those rare cases.
 
-The defaults suit most accounts: they look at the next bar and replay past moves
-at today's volatility.
+The defaults suit most accounts: they look one day ahead, as most loss limits do, and
+replay past moves at today's volatility.
 
 ```bash
-# How much could the portfolio lose until the end of the next H1 bar?
+# How much can the portfolio lose in a day?
 mtdata-cli trade_var_cvar_calculate --json
 
-# The same for the next five daily bars, at 99% confidence
-mtdata-cli trade_var_cvar_calculate --timeframe D1 --horizon-bars 5 --confidence 0.99 --json
+# In a week (five daily bars), at 99% confidence
+mtdata-cli trade_var_cvar_calculate --horizon-bars 5 --confidence 0.99 --json
+
+# Until the end of the next hourly bar
+mtdata-cli trade_var_cvar_calculate --timeframe H1 --json
 
 # One symbol, with past moves exactly as they were
 mtdata-cli trade_var_cvar_calculate EURUSD --method historical --json
@@ -171,9 +174,9 @@ mtdata-cli trade_var_cvar_calculate EURUSD --method historical --json
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `symbol` | — | Restrict to one symbol's exposure; omit for the full portfolio. |
-| `timeframe` | `H1` | Return interval. Combined with `horizon_bars` this is the holding period. |
+| `timeframe` | `D1` | Bars to learn from, and the unit of `horizon_bars`. Together they are the holding period. |
 | `lookback` | 8 weeks | Past bars to learn from: by default eight weeks, but at least 2,000 and at most 20,000 bars, so that several weekends are among them. With several symbols, only bars they share count; busier symbols are loaded further back to cover the same period. |
-| `horizon_bars` | `1` | Holding period in bars of `timeframe`. Default is one-bar VaR; pass `5` to match `portfolio_risk_decompose`. |
+| `horizon_bars` | `1` | Holding period in bars of `timeframe`, by default one day. |
 | `include_incomplete` | `false` | When true, the currently forming candle can enter the return series. Default uses only completed bars. |
 | `confidence` | `0.95` | Confidence fraction (`0.95`, `0.99`); must satisfy `0.5 < confidence < 1`. |
 | `method` | `filtered_historical` | `filtered_historical` (past moves at today's volatility), `historical` (past moves as they were), `parametric` (Gaussian), `cornish_fisher` (Gaussian adjusted for skew and fat tails), or `ewma` (historical with more weight on recent bars). See [Choosing a method](#choosing-a-method). |
@@ -204,16 +207,20 @@ warning name it: what it can lose is not in the figures.
 
 ### How long the holding period really is
 
-A bar is not always as long as its name says: on a Friday evening, the next H1 bar of
-EURUSD ends on Sunday evening, and its price gap over the weekend is part of the risk.
-`holding_period` therefore says how long the coming bars are likely to last, for
-example `1 H1 bar, 2d 1h until 2026-12-20T23:00Z`. The tool learns that from the bars
-that followed the same moment last week.
+The estimate reaches from the close of the last complete bar to the close of the next
+one. A daily bar ends with the broker's day. So on a Friday morning the default covers
+that Friday. After the close on Friday evening, it covers the weekend and all of Monday,
+because the price gap over a weekend is a part of the next bar.
+
+`holding_period` says how long the coming bars are likely to last, for example
+`1 D1 bar, 3d 0h until 2026-12-21T22:00Z`. The tool learns that from the bars that
+followed the same moment last week.
 
 If your symbols trade at different hours, only bars that all of them share are used.
 With bitcoin next to a US stock, "one H1 bar" can then last a whole night, and a warning
 names the symbols that trade on meanwhile. Symbols that are never open at the same
-time, such as US and Japanese stocks, share no H1 bars at all: use `--timeframe D1`.
+time, such as US and Japanese stocks, share no H1 bars at all. The default, daily bars,
+works for all of them.
 
 ### Choosing a method
 
@@ -297,7 +304,7 @@ is left out only when it has no usable tick value either.
   book. Snapshot-dependent analytics return a `*_snapshot_unavailable` error;
   empty tuples/lists remain valid empty books.
 - VaR/CVaR assume that future moves resemble past ones over the requested
-  `horizon_bars` of the selected timeframe (default one bar); they are not a
+  `horizon_bars` of the selected timeframe (default one day); they are not a
   guarantee of maximum loss.
 - Stress shocks are fixed price moves. They do not model spread
   widening, gaps, swaps, or correlation breaks. A `-100` percent shock is not

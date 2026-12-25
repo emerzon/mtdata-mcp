@@ -959,7 +959,7 @@ averages of `trade_journal_analyze` there: they are in your account currency.
 ### Estimate Portfolio Tail Risk
 ```bash
 mtdata-cli trade_var_cvar_calculate --json
-mtdata-cli trade_var_cvar_calculate --symbol EURUSD --horizon-bars 24 --confidence 0.99 --json
+mtdata-cli trade_var_cvar_calculate --symbol EURUSD --horizon-bars 5 --confidence 0.99 --json
 ```
 
 ### Stress Open Positions

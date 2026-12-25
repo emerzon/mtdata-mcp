@@ -223,6 +223,7 @@ def test_trade_var_cvar_ewma_reports_effective_sample_and_decay() -> None:
 
     out = run_trade_var_cvar_calculate(
         TradeVarCvarRequest(
+            timeframe="H1",
             lookback=100,
             min_observations=20,
             confidence=0.95,
@@ -453,6 +454,7 @@ def test_run_trade_var_cvar_excludes_forming_return_by_default(monkeypatch) -> N
 
     out = run_trade_var_cvar_calculate(
         TradeVarCvarRequest(
+            timeframe="H1",
             lookback=5,
             confidence=0.75,
             transform="pct",
@@ -500,6 +502,7 @@ def test_compact_var_uses_bounded_unusable_mark_summary() -> None:
 
     out = run_trade_var_cvar_calculate(
         TradeVarCvarRequest(
+            timeframe="H1",
             lookback=5,
             confidence=0.75,
             transform="pct",
@@ -591,7 +594,7 @@ def test_run_trade_var_cvar_rejects_position_without_tick_economics() -> None:
     )
 
     out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(),
+        TradeVarCvarRequest(timeframe="H1"),
         gateway=gateway,
     )
 
@@ -652,7 +655,7 @@ def test_run_trade_var_cvar_rejects_mixed_portfolio_with_unvalued_position() -> 
         ORDER_TYPE_SELL=1,
     )
 
-    out = run_trade_var_cvar_calculate(TradeVarCvarRequest(), gateway=gateway)
+    out = run_trade_var_cvar_calculate(TradeVarCvarRequest(timeframe="H1"), gateway=gateway)
 
     assert out["success"] is False
     assert out["error_code"] == "portfolio_var_incomplete"
@@ -827,6 +830,7 @@ def test_run_trade_var_cvar_calculate_returns_empty_when_no_open_positions() -> 
     assert out["positions"] == 0
     assert out["summary"]["method"] == "filtered_historical"
     assert out["summary"]["confidence"] == 0.95
+    assert out["summary"]["timeframe"] == "D1"
     assert out["summary"]["horizon_bars"] == 1
     assert out["summary"]["lookback"] == 2000
     assert out["equity"] == 1000.0
@@ -886,7 +890,7 @@ def test_run_trade_var_cvar_rejects_partial_symbol_history() -> None:
     )
 
     out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(lookback=6, min_observations=5),
+        TradeVarCvarRequest(timeframe="H1", lookback=6, min_observations=5),
         gateway=gateway,
     )
 
@@ -1189,7 +1193,7 @@ def test_default_var_follows_current_volatility() -> None:
     gateway = _book({"EURUSD": (times, 100 * np.exp(np.r_[0.0, returns.cumsum()]))})
 
     def var(method):
-        out = run_trade_var_cvar_calculate(TradeVarCvarRequest(method=method), gateway=gateway)
+        out = run_trade_var_cvar_calculate(TradeVarCvarRequest(timeframe="H1", method=method), gateway=gateway)
         assert out["success"] is True, out
         return out["summary"]
 
@@ -1215,7 +1219,7 @@ def test_var_includes_the_overnight_gaps_of_every_symbol() -> None:
     })
 
     out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(lookback=400, method="historical"), gateway=gateway,
+        TradeVarCvarRequest(timeframe="H1", lookback=400, method="historical"), gateway=gateway,
     )
     # One bar in seven opens with a 3% gap, so it must show at 95%.
     assert out["summary"]["var"] == pytest.approx(0.03 * stock[-1], rel=0.05)
@@ -1231,7 +1235,7 @@ def test_overlapping_windows_are_not_counted_as_independent_evidence() -> None:
     gateway = _book({"EURUSD": _random_prices(2, 501)})
 
     def quality(**fields):
-        out = run_trade_var_cvar_calculate(TradeVarCvarRequest(horizon_bars=24, **fields), gateway=gateway)
+        out = run_trade_var_cvar_calculate(TradeVarCvarRequest(timeframe="H1", horizon_bars=24, **fields), gateway=gateway)
         assert out["success"] is True, out
         return out["summary"]["sample_quality"], out.get("warnings", [])
 
@@ -1249,7 +1253,7 @@ def test_overlapping_windows_are_not_counted_as_independent_evidence() -> None:
 
 def test_long_holding_period_reports_simulated_paths_repeatably() -> None:
     gateway = _book({"EURUSD": _random_prices(3, 900)})
-    request = TradeVarCvarRequest(horizon_bars=10, detail="full")
+    request = TradeVarCvarRequest(timeframe="H1", horizon_bars=10, detail="full")
     first, second = (run_trade_var_cvar_calculate(request, gateway=gateway) for _ in range(2))
 
     summary = first["summary"]
@@ -1273,7 +1277,7 @@ def test_more_bars_are_learned_from_on_short_timeframes() -> None:
 
 def test_default_history_supports_a_99_percent_estimate() -> None:
     out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(confidence=0.99), gateway=_book({"EURUSD": _random_prices(4, 2_200)}),
+        TradeVarCvarRequest(timeframe="H1", confidence=0.99), gateway=_book({"EURUSD": _random_prices(4, 2_200)}),
     )
     assert out["summary"]["observations"] == 1_999
     assert out["summary"]["sample_quality"]["status"] == "ok"
@@ -1282,7 +1286,7 @@ def test_default_history_supports_a_99_percent_estimate() -> None:
 
 def test_default_ewma_weights_support_a_99_percent_estimate() -> None:
     out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(method="ewma", confidence=0.99), gateway=_book({"EURUSD": _random_prices(4, 2_200)}),
+        TradeVarCvarRequest(timeframe="H1", method="ewma", confidence=0.99), gateway=_book({"EURUSD": _random_prices(4, 2_200)}),
     )
     quality = out["summary"]["sample_quality"]
     assert out["summary"]["ewma_decay"] == 0.997
@@ -1320,7 +1324,7 @@ def test_var_waits_for_recent_bars_and_reports_missing_ones(monkeypatch) -> None
             return rows[:-9] if len(asked) <= answers_before_complete else rows[9:]
 
         gateway.copy_rates_from_pos = copy_rates
-        return run_trade_var_cvar_calculate(TradeVarCvarRequest(), gateway=gateway)
+        return run_trade_var_cvar_calculate(TradeVarCvarRequest(timeframe="H1"), gateway=gateway)
 
     loaded = late(1)
     assert loaded["summary"]["as_of"] == late(0)["summary"]["as_of"]
@@ -1352,12 +1356,12 @@ def test_both_risk_tools_agree_on_the_same_book() -> None:
             lambda gateway, symbol, timeframe, count: pd.DataFrame({"time": times, "close": closes}).tail(count),
         )
         decomposed = portfolio_risk.decompose_portfolio_risk(
-            PortfolioRiskDecomposeRequest(lookback=600, horizon_bars=[1, 5], confidence=[0.95]), gateway,
+            PortfolioRiskDecomposeRequest(timeframe="H1", lookback=600, horizon_bars=[1, 5], confidence=[0.95]), gateway,
         )
     assert decomposed["success"] is True, decomposed
     for row in decomposed["risk"]:
         out = run_trade_var_cvar_calculate(
-            TradeVarCvarRequest(lookback=601, horizon_bars=row["horizon_bars"]), gateway=gateway,
+            TradeVarCvarRequest(timeframe="H1", lookback=601, horizon_bars=row["horizon_bars"]), gateway=gateway,
         )
         assert out["summary"]["var"] == pytest.approx(row["var"], abs=0.006)
         assert out["summary"]["cvar"] == pytest.approx(row["cvar"], abs=0.006)

@@ -955,9 +955,9 @@ Peak-to-trough decline in account equity.
 ### VaR (Value at Risk)
 The loss your positions are not expected to exceed over a holding period at a given confidence level.
 
-**Example:** One-bar 95% VaR = $120 means that, 95% of the time, you should not lose more than $120 over the next bar.
+**Example:** A one-day 95% VaR of $120 means that you should lose more than $120 on only one day in twenty.
 
-**In mtdata:** Estimated for open positions by `trade_var_cvar_calculate`. By default it replays past moves at today's volatility (*filtered historical simulation*). See [TRADING_RISK.md](TRADING_RISK.md#choosing-a-method).
+**In mtdata:** Estimated for open positions by `trade_var_cvar_calculate`, for one day unless you ask for another period. By default it replays past moves at today's volatility (*filtered historical simulation*). See [TRADING_RISK.md](TRADING_RISK.md#choosing-a-method).
 
 ### CVaR (Conditional VaR / Expected Shortfall)
 The average loss in the worst cases beyond the VaR threshold — a measure of **tail severity**. Also called **Expected Shortfall (ES)**.

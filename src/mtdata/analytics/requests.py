@@ -470,7 +470,7 @@ class ProposedTrade(BaseModel):
 
 
 class PortfolioRiskDecomposeRequest(BaseModel):
-    timeframe: TimeframeLiteral = "H1"
+    timeframe: TimeframeLiteral = "D1"  # as in trade_var_cvar_calculate
     lookback: Optional[Annotated[int, Field(ge=100, le=MAX_LOOKBACK), BeforeValidator(exact_integer)]] = Field(
         None,
         description=(

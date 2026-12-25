@@ -822,7 +822,7 @@ def test_portfolio_risk_marks_empty_position_book() -> None:
         "account_snapshot_no_position_marks"
     )
     assert result["risk"] == []
-    assert result["timeframe"] == "H1"
+    assert result["timeframe"] == "D1"
     assert result["model_context"]["random_seed"] == 42
 
 
@@ -843,6 +843,7 @@ def test_portfolio_risk_rejects_invalid_proposed_broker_volume_before_history(
 
     result = decompose_portfolio_risk(
         PortfolioRiskDecomposeRequest(
+            timeframe="H1",
             proposed_trade={
                 "symbol": "EURUSD",
                 "side": "buy",
@@ -870,6 +871,7 @@ def test_portfolio_risk_resolves_and_accepts_valid_proposed_broker_volume() -> N
 
     result = decompose_portfolio_risk(
         PortfolioRiskDecomposeRequest(
+            timeframe="H1",
             lookback=300,
             horizon_bars=[1],
             confidence=[0.95],
@@ -920,11 +922,12 @@ def test_portfolio_risk_same_symbol_proposal_keeps_base_exposure() -> None:
     }
 
     baseline = decompose_portfolio_risk(
-        PortfolioRiskDecomposeRequest(**common),
+        PortfolioRiskDecomposeRequest(timeframe="H1", **common),
         gateway,
     )["risk"][0]
     proposed = decompose_portfolio_risk(
         PortfolioRiskDecomposeRequest(
+            timeframe="H1",
             **common,
             proposed_trade={
                 "symbol": "EURUSD",
@@ -956,6 +959,7 @@ def test_portfolio_risk_unmodeled_proposal_omits_incremental_cvar() -> None:
 
     result = decompose_portfolio_risk(
         PortfolioRiskDecomposeRequest(
+            timeframe="H1",
             lookback=300,
             horizon_bars=[1],
             confidence=[0.95],
@@ -1001,6 +1005,7 @@ def test_portfolio_risk_rejects_unknown_position_side() -> None:
 
     result = decompose_portfolio_risk(
         PortfolioRiskDecomposeRequest(
+            timeframe="H1",
             lookback=300,
             horizon_bars=[1],
             confidence=[0.95],
@@ -1104,6 +1109,7 @@ def test_portfolio_risk_compact_keeps_quote_conflict_warning() -> None:
 
     result = decompose_portfolio_risk(
         PortfolioRiskDecomposeRequest(
+            timeframe="H1",
             lookback=300,
             horizon_bars=[1],
             confidence=[0.95],
@@ -1128,6 +1134,7 @@ def test_portfolio_risk_accepts_long_short_proposed_side() -> None:
 
     result = decompose_portfolio_risk(
         PortfolioRiskDecomposeRequest(
+            timeframe="H1",
             lookback=300,
             horizon_bars=[1],
             confidence=[0.95],
@@ -1154,6 +1161,7 @@ def test_portfolio_risk_bootstrap_historical_omits_unused_ewma_half_life() -> No
 
     result = decompose_portfolio_risk(
         PortfolioRiskDecomposeRequest(
+            timeframe="H1",
             lookback=300,
             horizon_bars=[1],
             confidence=[0.95],
@@ -1173,6 +1181,7 @@ def test_portfolio_risk_bootstrap_historical_omits_unused_ewma_half_life() -> No
 def test_portfolio_risk_bootstrap_historical_rejects_non_default_ewma_half_life() -> None:
     with pytest.raises(ValidationError, match="filtered_historical"):
         PortfolioRiskDecomposeRequest(
+            timeframe="H1",
             method="bootstrap_historical",
             ewma_half_life=90.0,
         )
@@ -1186,7 +1195,7 @@ def test_portfolio_risk_reconciles_component_expected_shortfall() -> None:
         {"ticket": 2, "symbol": "GBPUSD", "type": 1, "volume": 0.5, "price_current": 1.1},
     ]
     result = decompose_portfolio_risk(
-        PortfolioRiskDecomposeRequest(lookback=300, horizon_bars=[1], confidence=[0.95], simulations=500),
+        PortfolioRiskDecomposeRequest(timeframe="H1", lookback=300, horizon_bars=[1], confidence=[0.95], simulations=500),
         gateway,
     )
     assert result["success"] is True
@@ -1259,6 +1268,7 @@ def test_portfolio_risk_fails_closed_on_unusable_material_mark() -> None:
 
     result = decompose_portfolio_risk(
         PortfolioRiskDecomposeRequest(
+            timeframe="H1",
             lookback=300,
             horizon_bars=[1],
             confidence=[0.95],
@@ -1318,6 +1328,7 @@ def test_portfolio_risk_partial_mode_omits_unusable_mark() -> None:
 
     result = decompose_portfolio_risk(
         PortfolioRiskDecomposeRequest(
+            timeframe="H1",
             lookback=300,
             horizon_bars=[1],
             confidence=[0.95],
@@ -1349,11 +1360,11 @@ def test_portfolio_risk_horizons_share_one_stable_calibration_window() -> None:
         seed=7,
     )
     short = decompose_portfolio_risk(
-        PortfolioRiskDecomposeRequest(horizon_bars=[1, 5], **common),
+        PortfolioRiskDecomposeRequest(timeframe="H1", horizon_bars=[1, 5], **common),
         gateway,
     )
     long = decompose_portfolio_risk(
-        PortfolioRiskDecomposeRequest(horizon_bars=[1, 50], **common),
+        PortfolioRiskDecomposeRequest(timeframe="H1", horizon_bars=[1, 50], **common),
         gateway,
     )
 
@@ -1389,6 +1400,7 @@ def test_portfolio_risk_converts_log_scenarios_to_simple_return_pnl() -> None:
 
     result = decompose_portfolio_risk(
         PortfolioRiskDecomposeRequest(
+            timeframe="H1",
             lookback=120,
             horizon_bars=[2],
             confidence=[0.95],
@@ -1418,6 +1430,7 @@ def test_portfolio_risk_fails_closed_when_symbol_history_is_missing() -> None:
 
     result = decompose_portfolio_risk(
         PortfolioRiskDecomposeRequest(
+            timeframe="H1",
             lookback=300,
             horizon_bars=[1],
             confidence=[0.95],
@@ -1447,6 +1460,7 @@ def test_portfolio_risk_rejects_unknown_proposed_symbol() -> None:
 
     result = decompose_portfolio_risk(
         PortfolioRiskDecomposeRequest(
+            timeframe="H1",
             proposed_trade={
                 "symbol": "NOPE",
                 "side": "buy",
@@ -1476,6 +1490,7 @@ def test_portfolio_risk_fails_closed_when_pricing_unavailable() -> None:
 
     result = decompose_portfolio_risk(
         PortfolioRiskDecomposeRequest(
+            timeframe="H1",
             lookback=300,
             horizon_bars=[1],
             confidence=[0.95],
@@ -1516,6 +1531,7 @@ def test_portfolio_risk_fails_closed_when_aligned_history_is_short() -> None:
 
     result = decompose_portfolio_risk(
         PortfolioRiskDecomposeRequest(
+            timeframe="H1",
             lookback=300,
             horizon_bars=[1],
             confidence=[0.95],
@@ -1545,6 +1561,7 @@ def test_portfolio_risk_fails_closed_when_partial_history_leaves_no_series() -> 
 
     result = decompose_portfolio_risk(
         PortfolioRiskDecomposeRequest(
+            timeframe="H1",
             lookback=300,
             horizon_bars=[1],
             confidence=[0.95],
@@ -1569,6 +1586,7 @@ def test_portfolio_risk_discloses_history_omissions_in_partial_mode() -> None:
 
     result = decompose_portfolio_risk(
         PortfolioRiskDecomposeRequest(
+            timeframe="H1",
             lookback=300,
             horizon_bars=[1],
             confidence=[0.95],

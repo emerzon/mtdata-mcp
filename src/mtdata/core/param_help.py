@@ -903,7 +903,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Most symbols to compare. If more match, open markets come first."
     ),
     ("portfolio_risk_decompose", "horizon_bars"): (
-        "Forecast horizons expressed in bars of the requested timeframe."
+        "Holding periods in bars of the timeframe. By default one and five daily bars, which is a day and a week."
     ),
     ("portfolio_risk_decompose", "ewma_half_life"): (
         "EWMA volatility half-life in bars of the requested timeframe. "

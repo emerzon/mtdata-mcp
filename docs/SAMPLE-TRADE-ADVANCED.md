@@ -28,6 +28,7 @@ and only continue when your own thresholds (calibrated via backtests) say so.
 
 - Skip high-impact news windows (for example ±60 minutes around CPI, NFP, FOMC).
 - Enforce a daily loss cap (for example 1–2× average daily VaR) and a per-trade risk cap (for example 0.25–1.0% of equity).
+  `mtdata-cli trade_var_cvar_calculate --json` gives the daily VaR of your open positions as `summary.var`.
 - Consider a spread/liquidity filter (for example spread under 1.5× median) before entry.
 
 ---
@@ -73,6 +74,7 @@ mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 12 --met
 - `expected_move` is the usual size of the move over these 12 hours, in units of the price.
 - Compare it with the default method (omit `--method`). If the two differ by much, use the larger one for stops.
 - Risk budget: set per‑trade risk ≤ min(0.7× daily VaR, fixed cap). Use `expected_move` to set realistic TP/SL and lot size.
+  To see the daily VaR with a trade that you only plan, add it to `portfolio_risk_decompose` as `--proposed-trade`.
 
 ---
 

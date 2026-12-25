@@ -61,14 +61,11 @@ def trade_risk_analyze(request: TradeRiskAnalyzeRequest) -> dict:
 
 @mcp.tool()
 def trade_var_cvar_calculate(request: TradeVarCvarRequest) -> dict:
-    """Estimate VaR/CVaR for current open MT5 positions.
+    """Estimate how much the open positions can lose in a day (VaR and CVaR).
 
-    By default this performs account-level tail-risk analysis over the full
-    current portfolio. Pass `symbol` to scope the calculation to open positions
-    in one instrument; the response identifies that narrower scope.
-    The risk horizon defaults to one bar of the requested timeframe.
-    Pass ``horizon_bars`` to request a multi-bar overlapping holding period
-    comparable with ``portfolio_risk_decompose``.
+    By default this covers all open positions until the end of the next daily bar.
+    Pass `symbol` for the positions in one symbol, and `timeframe` with
+    `horizon_bars` for another holding period. Stop losses are not considered.
     For stop-loss exposure and new-trade lot sizing rather than statistical
     return-distribution risk, use `trade_risk_analyze`. For a lightweight
     execution snapshot that includes account, quote, open positions, and pending

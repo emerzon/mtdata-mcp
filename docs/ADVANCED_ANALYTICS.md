@@ -189,9 +189,9 @@ number from one to the other:
 ## Portfolio risk decomposition
 
 `portfolio_risk_decompose` shows which positions drive your portfolio's risk. It
-returns VaR/CVaR for several holding periods, each symbol's share of CVaR,
-concentration, prescribed stresses, and optional proposed-trade incremental CVaR
-and margin.
+returns VaR/CVaR for several holding periods, by default a day and a week (one and
+five daily bars), each symbol's share of CVaR, concentration, prescribed stresses,
+and optional proposed-trade incremental CVaR and margin.
 
 It uses the same scenarios as
 [`trade_var_cvar_calculate`](TRADING_RISK.md#trade_var_cvar_calculate). Both tools
@@ -244,7 +244,7 @@ lacks sufficient returns is `unmodeled` with
 not reported as zero.
 
 ```bash
-mtdata-cli portfolio_risk_decompose --timeframe H1 --horizon-bars 1,5 --confidence 0.95,0.99 --json
+mtdata-cli portfolio_risk_decompose --horizon-bars 1,5 --confidence 0.95,0.99 --json
 ```
 
 The default fails closed if a material position cannot be priced safely. Use
