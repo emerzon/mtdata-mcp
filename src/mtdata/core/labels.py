@@ -56,6 +56,7 @@ logger = logging.getLogger(__name__)
 # Fifty labels in a row had a target rate from 0 to 92%, whatever the market. 2,000 cover some hundred separate outcomes.
 _DEFAULT_LABELS = 2_000
 _ROWS = {"compact": 10, "standard": 50, "full": 200}
+_LOWEST_SPREAD = "after the lowest spread of each bar"  # MetaTrader keeps no other one.
 _FEWEST_OUTCOMES = 30
 
 
@@ -122,20 +123,23 @@ def _nothing_labeled(barrier: Optional[BarrierPairSpec], closes: np.ndarray, spr
     )
 
 
-def _verdict(summary: Dict[str, Any]) -> str:
+def _verdict(summary: Dict[str, Any], charged: str) -> str:
     """Say what the labels brought, and whether that is more than costs and chance explain."""
     average, expected = summary["avg_result_pct"], summary["avg_result_without_direction_pct"]
-    found = f"The average trade brought {_percent(average)} after the spread"
+    found = f"The average trade brought {_percent(average)} {charged}"
     if summary["avg_result_range_pct"] is None:
         return f"{found}. These are too few labels to say more."
     low, high = summary["avg_result_range_pct"]
-    found += f" (95% range {_percent(low)} to {_percent(high)}). Without a direction, it would be {_percent(expected)}, so "
+    found += f" (95% range {_percent(low)} to {_percent(high)})."
+    if charged == _LOWEST_SPREAD:
+        found += " Real costs are higher."
+    found += f" Without a direction, it would be {_percent(expected)}, so "
     if low <= expected <= high:
         return found + "this shows no direction beyond chance."
     return found + f"the price moved {'with' if average > expected else 'against'} these trades in this period."
 
 
-def _cautions(summary: Dict[str, Any]) -> List[str]:
+def _cautions(summary: Dict[str, Any], charged: str) -> List[str]:
     """Reasons to trust the numbers less, with what to do about them."""
     found = []
     usual, outcomes = summary["usual_move_pct"], summary["independent_outcomes"]
@@ -152,8 +156,8 @@ def _cautions(summary: Dict[str, Any]) -> List[str]:
         )
     if (share := summary["avg_spread_pct"] / summary["avg_stop_loss_pct"]) > 0.1:
         found.append(
-            f"The spread is {share:.0%} of the distance to the stop, and costs much of each trade. Bars hold only their "
-            "lowest spread, so real costs are higher."
+            f"The spread is {share:.0%} of the distance to the stop, and costs much of each trade."
+            + (" Bars hold only their lowest spread, so real costs are higher." if charged == _LOWEST_SPREAD else "")
         )
     return found
 
@@ -209,7 +213,8 @@ def labels_triple_barrier(
     without direction. It covers all bars, not only those with a signal, and shows what your own entries have to beat.
 
     Without barrier, both levels lie at 0.75 times the move that is usual over the horizon, learned from the bars before
-    each entry. A trade enters at the close of its bar, with the spread that the bar holds.
+    each entry. A trade enters at the close of its bar, with the spread that the bar holds. That is its lowest one, so
+    real costs are higher.
 
     Each label looks at the bars after its entry. So it is a target to learn, and never a feature. Features may use what
     was known at entry_price_available_at.
@@ -274,8 +279,9 @@ def labels_triple_barrier(
         elif start and end and wanted:
             warnings.append("lookback has no effect together with start and end: all bars between them are labeled.")
         spreads = _spreads(bars, symbol_price_point(info), spread_bps)
+        charged = _LOWEST_SPREAD if spread_bps is None else "after your spread"
         if spreads is None:
-            spreads = np.zeros(len(bars))
+            spreads, charged = np.zeros(len(bars)), "without a spread"
             warnings.append("The bars hold no spread, so none is charged. Set spread_bps to charge one.")
         closes, times = bars["close"].to_numpy(dtype=float), bars["time"].to_numpy(dtype=float)
         moves = usual_moves(closes, bars_ahead)
@@ -306,7 +312,10 @@ def labels_triple_barrier(
             )
 
         summary = summarize_labels(labels, bars, moves, **settings)
-        warnings += _cautions(summary)
+        warnings += _cautions(summary, charged)
+        average_spread = summary.pop("avg_spread_pct")
+        if charged == _LOWEST_SPREAD:
+            summary["avg_lowest_spread_pct"] = average_spread
         if pair is not None and pair.unit == "pct":  # barrier names these distances already.
             del summary["avg_take_profit_pct"], summary["avg_stop_loss_pct"]
         shown = labels.tail(0 if level == "summary" else most_rows or _ROWS[level])
@@ -320,7 +329,7 @@ def labels_triple_barrier(
             "barrier": pair.model_dump(exclude={"kind"}) if pair else {
                 "unit": "usual_move", "take_profit": DEFAULT_DISTANCE, "stop_loss": DEFAULT_DISTANCE,
             },
-            "verdict": _verdict(summary),
+            "verdict": _verdict(summary, charged),
             "summary": _rounded(summary),
             "first_entry": format_epoch_utc(times[labels["bar"].iloc[0]], timespec="minutes"),
             "last_entry": format_epoch_utc(times[labels["bar"].iloc[-1]], timespec="minutes"),
