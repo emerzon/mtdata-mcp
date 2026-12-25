@@ -145,12 +145,12 @@ with the explicit unit `contract_size_times_price`; it must not be compared with
 account equity or summed across unlike instruments.
 
 `trade_get_open` uses the same distinction on each position row.
-`notional_account` is comparable with account balance/equity and names its
-currency in `notional_account_currency`; `notional_quote` is the raw contract
-price product in `notional_quote_currency`. If broker tick economics are not
-available for a cross-currency conversion, `notional_account` is `null` and
-`notional_account_unavailable_reason` explains why. Never sum `notional_quote`
-across instruments with different quote currencies.
+`notional_account` is in the currency of the account, so you can compare it with
+balance and equity. If broker tick economics are not available for a cross-currency
+conversion, it is `null`. `--detail full` adds the reason in
+`notional_account_unavailable_reason`, and `notional_quote`, the raw contract price
+product in `notional_quote_currency`. Never sum `notional_quote` across instruments
+with different quote currencies.
 
 ---
 

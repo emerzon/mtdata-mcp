@@ -318,18 +318,19 @@ def test_trade_session_context_compacts_nested_sections_by_default() -> None:
             {
                 "symbol": "EURUSD",
                 "ticket": 123456,
-                "time": "2023-11-14 22:13",
-                "type": "BUY",
+                "open_time": "2023-11-14T22:13:20Z",
+                "side": "BUY",
                 "volume": 0.1,
-                "price_open": 1.1,
+                "notional_account": 11004.0,
+                "entry_price": 1.1,
                 "price_current": 1.1004,
-                "price_current_basis": "bid",
                 "sl": 1.095,
                 "tp": 1.11,
+                "swap": 0.0,
                 "profit": 4.2,
+                "net_profit": 4.2,
                 "comment": "agent-open",
                 "magic": 77,
-                "timezone": "UTC",
             }
         ],
     }
@@ -406,18 +407,16 @@ def test_trade_session_context_compacts_nested_sections_by_default() -> None:
         {
             "symbol": "EURUSD",
             "ticket": 123456,
-            "time": "2023-11-14 22:13",
-            "type": "BUY",
+            "open_time": "2023-11-14T22:13:20Z",
+            "side": "BUY",
             "volume": 0.1,
-            "price_open": 1.1,
+            "entry_price": 1.1,
             "price_current": 1.1004,
-            "price_current_basis": "bid",
             "sl": 1.095,
             "tp": 1.11,
             "profit": 4.2,
             "comment": "agent-open",
             "magic": 77,
-            "timezone": "UTC",
         }
     ]
     assert out["open_positions_count"] == 1
@@ -716,13 +715,14 @@ def test_trade_session_context_compact_keeps_order_attribution_fields() -> None:
             "count": 1,
             "items": [
                 {
-                    "Symbol": "EURUSD",
-                    "Ticket": 123,
-                    "Type": "BUY",
-                    "Volume": 0.1,
-                    "Open Price": 1.1,
-                    "Comments": "open-agent",
-                    "Magic": 7001,
+                    "symbol": "EURUSD",
+                    "ticket": 123,
+                    "side": "BUY",
+                    "volume": 0.1,
+                    "entry_price": 1.1,
+                    "tp": None,
+                    "comment": "open-agent",
+                    "magic": 7001,
                 }
             ],
         },
@@ -733,14 +733,14 @@ def test_trade_session_context_compact_keeps_order_attribution_fields() -> None:
             "count": 1,
             "items": [
                 {
-                    "Symbol": "EURUSD",
-                    "Ticket": 456,
-                    "Type": "BUY_LIMIT",
-                    "Side": "BUY",
-                    "Volume": 0.1,
-                    "Open Price": 1.095,
-                    "Comments": "pending-agent",
-                    "Magic": 7002,
+                    "symbol": "EURUSD",
+                    "ticket": 456,
+                    "order_type": "BUY_LIMIT",
+                    "side": "BUY",
+                    "volume": 0.1,
+                    "trigger_price": 1.095,
+                    "comment": "pending-agent",
+                    "magic": 7002,
                 }
             ],
         },
@@ -752,9 +752,9 @@ def test_trade_session_context_compact_keeps_order_attribution_fields() -> None:
         {
             "symbol": "EURUSD",
             "ticket": 123,
-            "type": "BUY",
+            "side": "BUY",
             "volume": 0.1,
-            "price_open": 1.1,
+            "entry_price": 1.1,
             "comment": "open-agent",
             "magic": 7001,
         }
@@ -763,13 +763,10 @@ def test_trade_session_context_compact_keeps_order_attribution_fields() -> None:
         {
             "symbol": "EURUSD",
             "ticket": 456,
-            "type": "BUY_LIMIT",
             "order_type": "BUY_LIMIT",
             "side": "BUY",
             "volume": 0.1,
-            "price_open": 1.095,
             "trigger_price": 1.095,
-            "entry_price": 1.095,
             "comment": "pending-agent",
             "magic": 7002,
         }

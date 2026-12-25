@@ -1313,7 +1313,8 @@ def trade_history(request: TradeHistoryRequest) -> Dict[str, Any]:
     events for audit and reconciliation.
     Rows expose three distinct identifiers: `deal_ticket` (the unique executed
     fill), `order_ticket` (the order that produced the fill), and
-    `position_ticket` (the lifecycle ID; matches `trade_get_open.position_identifier`).
+    `position_ticket` (the lifecycle ID; the `ticket` in trade_get_open, or its
+    `position_identifier` if a row has one).
     A close-by row may also identify the opposing leg as `counter_position_ticket`.
     Deals use `fill_time` and `fill_side`; orders use `placed_time` and
     `done_time` at every detail level. Full rows add native MT5 attributes

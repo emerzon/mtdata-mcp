@@ -557,6 +557,15 @@ mtdata-cli trade_journal_analyze --magic 3001 --minutes-back 10080 --json
 mtdata-cli trade_session_context EURUSD --json
 ```
 
+`trade_get_open` lists your positions in the order in which they were opened.
+`open_time` says when that was, and `last_volume_change` when a part was closed or
+added later, if ever. `net_profit` is the floating profit with swap.
+`protection_summary` counts the positions without a stop or a target, on all pages
+and not only on the first. A row describes the quote only if it is not good for an
+order, for example because it is old. If a broker gives a position another ticket, the
+row also has the number that stays, `position_identifier`; `trade_history` calls it
+`position_ticket`. `--detail full` shows all columns.
+
 `trade_history` and `trade_journal_analyze` default to the last 7 days when you
 omit a window.
 `trade_history` returns 20 rows by default (max 500 per page). If more rows exist, pass its opaque

@@ -31,6 +31,7 @@ from mtdata.utils.continuation import (
 )
 from mtdata.utils.mt5 import MT5ConnectionError
 from mtdata.utils.mt5_enums import mt5_enum_code, trade_direction
+from mtdata.utils.quote import positive_quote_value
 from mtdata.utils.time import _format_datetime_second_explicit
 
 _TRADE_QUERY_CURSOR_MAX_AGE_SECONDS = 3_600
@@ -38,71 +39,37 @@ _TRADE_QUERY_MAX_LIMIT = 500
 
 
 def run_trade_get_open(
-    request: TradeGetOpenRequest,
-    *,
-    gateway: Any,
-    use_client_tz: Any,
-    format_time_minimal: Any,
-    format_time_minimal_local: Any,
-    mt5_epoch_to_utc: Any,
-    normalize_limit: Any,
-    comment_row_metadata: Any,
-) -> List[Dict[str, Any]]:
-    import pandas as pd
-
-    result = run_logged_operation(
-        logger,
-        operation="trade_get_open",
-        symbol=request.symbol,
-        ticket=request.ticket,
-        limit=request.limit,
-        func=lambda: _run_trade_get_open_impl(
-            request=request,
-            gateway=gateway,
-            use_client_tz=use_client_tz,
-            format_time_minimal=format_time_minimal,
-            format_time_minimal_local=format_time_minimal_local,
-            mt5_epoch_to_utc=mt5_epoch_to_utc,
-            normalize_limit=normalize_limit,
-            comment_row_metadata=comment_row_metadata,
-            pd_module=pd,
+    request: TradeGetOpenRequest, *, gateway: Any, format_time_minimal: Any, normalize_limit: Any, comment_row_metadata: Any,
+) -> Any:
+    """The open positions in the order in which they were opened, or by close_priority."""
+    return run_logged_operation(
+        logger, operation="trade_get_open", symbol=request.symbol, ticket=request.ticket, limit=request.limit,
+        func=lambda: _run_trade_query_impl(
+            request=request, gateway=gateway, format_time_minimal=format_time_minimal, normalize_limit=normalize_limit,
+            comment_row_metadata=comment_row_metadata, snapshot="positions", fetch_rows=gateway.positions_get,
+            no_ticket_message=lambda ticket: f"No position found with ID {ticket}",
+            no_symbol_message=lambda symbol: f"No open positions for {symbol}",
+            no_rows_message="No open positions", time_source_fields=("time",), build_output=_build_trade_get_open_output,
         ),
     )
-    return result
 
 
 def run_trade_get_pending(
-    request: TradeGetPendingRequest,
-    *,
-    gateway: Any,
-    use_client_tz: Any,
-    format_time_minimal: Any,
-    format_time_minimal_local: Any,
-    mt5_epoch_to_utc: Any,
-    normalize_limit: Any,
+    request: TradeGetPendingRequest, *, gateway: Any, format_time_minimal: Any, normalize_limit: Any,
     comment_row_metadata: Any,
-) -> List[Dict[str, Any]]:
-    import pandas as pd
-
-    result = run_logged_operation(
-        logger,
-        operation="trade_get_pending",
-        symbol=request.symbol,
-        ticket=request.ticket,
-        limit=request.limit,
-        func=lambda: _run_trade_get_pending_impl(
-            request=request,
-            gateway=gateway,
-            use_client_tz=use_client_tz,
-            format_time_minimal=format_time_minimal,
-            format_time_minimal_local=format_time_minimal_local,
-            mt5_epoch_to_utc=mt5_epoch_to_utc,
-            normalize_limit=normalize_limit,
-            comment_row_metadata=comment_row_metadata,
-            pd_module=pd,
+) -> Any:
+    """The pending orders in the order in which they were placed."""
+    return run_logged_operation(
+        logger, operation="trade_get_pending", symbol=request.symbol, ticket=request.ticket, limit=request.limit,
+        func=lambda: _run_trade_query_impl(
+            request=request, gateway=gateway, format_time_minimal=format_time_minimal, normalize_limit=normalize_limit,
+            comment_row_metadata=comment_row_metadata, snapshot="orders", fetch_rows=gateway.orders_get,
+            no_ticket_message=lambda ticket: f"No pending order found with ID {ticket}",
+            no_symbol_message=lambda symbol: f"No pending orders for {symbol}",
+            no_rows_message="No pending orders", time_source_fields=("time_setup", "time"),
+            build_output=_build_trade_get_pending_output,
         ),
     )
-    return result
 
 
 def _query_trade_types(values: Any, gateway: Any, pd_module: Any, *, pending: bool) -> Any:
@@ -369,13 +336,12 @@ def _build_trade_time_columns(
     *,
     time_source_fields: tuple[str, ...],
     pd_module: Any,
-    mt5_epoch_to_utc: Any,
     fmt_time: Any,
 ) -> tuple[Any, Any]:
     return _epoch_series_to_utc_and_text(
         _trade_event_seconds(df, *time_source_fields, pd_module=pd_module),
         pd_module=pd_module,
-        mt5_epoch_to_utc=mt5_epoch_to_utc,
+        mt5_epoch_to_utc=float,  # MT5Adapter already returned UTC.
         fmt_time=fmt_time,
     )
 
@@ -399,6 +365,18 @@ def _append_trade_comment_metadata(
     out_df["comment_visible_length"] = comment_lengths
     out_df["comment_max_length"] = comment_limits
     out_df["comment_may_be_truncated"] = comment_truncation
+
+
+def protection_summary(positions: List[Dict[str, Any]]) -> Dict[str, int]:
+    """How many positions have no stop loss or no take profit."""
+    bare = [(positive_quote_value(row.get("sl")) is None, positive_quote_value(row.get("tp")) is None) for row in positions]
+    return {
+        "positions": len(bare),
+        "positions_without_stop_loss": sum(no_stop for no_stop, _ in bare),
+        "positions_without_take_profit": sum(no_target for _, no_target in bare),
+        "positions_missing_any_protection": sum(any(row) for row in bare),
+        "fully_unprotected_positions": sum(all(row) for row in bare),
+    }
 
 
 def _priority_prefix(frame: Any, length: int) -> str:
@@ -435,40 +413,25 @@ def _trade_query_tail(
     ]]
 
 
-def _apply_trade_query_limit(
-    out_df: Any,
-    *,
-    time_utc: Any,
-    limit: Any,
-    normalize_limit: Any,
-    preserve_order: bool = False,
-) -> Any:
-    limit_value = normalize_limit(limit)
-    if not limit_value or len(out_df) <= limit_value:
-        return out_df
-    if preserve_order:
-        return out_df.head(limit_value).copy()
-    sorted_index = sorted(
-        out_df.index,
-        key=lambda idx: _trade_query_row_key(time_utc.at[idx], out_df.at[idx, "ticket"]),
-    )
-    return out_df.loc[sorted_index[-limit_value:]].copy()
-
-
 def _doubtful_times(df: Any) -> Dict[str, Any]:
     """Pass on the mark of rows whose time may be an hour off, because the broker changed its clock."""
     return {"time_ambiguous": df["time_ambiguous"].eq(True)} if "time_ambiguous" in df.columns else {}
+
+
+def _last_volume_change(df: Any, opened: Any, pd_module: Any, fmt_time: Any) -> Dict[str, Any]:
+    """When a part of a position was closed or added. MetaTrader calls it the time of the last change."""
+    changed = _build_trade_time_columns(df, time_source_fields=("time_update",), pd_module=pd_module, fmt_time=fmt_time)[1]
+    later = [None if text == first else text for text, first in zip(changed, opened)]
+    return {"last_volume_change": pd_module.Series(later, index=df.index, dtype=object)} if any(later) else {}
 
 
 def _build_trade_get_open_output(
     *,
     df: Any,
     gateway: Any,
-    request: Any,
     time_txt: Any,
     pd_module: Any,
-    timezone_label: str = "UTC",
-    **_kwargs: Any,
+    fmt_time: Any,
 ) -> Any:
     open_df = df.drop(
         columns=[
@@ -492,7 +455,8 @@ def _build_trade_get_open_output(
             "symbol": _pick_trade_series(open_df, pd_module, "symbol"),
             "ticket": _pick_trade_series(open_df, pd_module, "ticket"),
             **identity,
-            "time": time_txt,
+            "open_time": time_txt,
+            **_last_volume_change(df, time_txt, pd_module, fmt_time),
             **_doubtful_times(df),
             "side": _pick_trade_series(open_df, pd_module, "side"),
             "volume": _pick_trade_series(open_df, pd_module, "volume"),
@@ -505,7 +469,6 @@ def _build_trade_get_open_output(
             "net_profit": _net_profit(open_df, pd_module),
             "comment": _pick_trade_series(open_df, pd_module, "comment"),
             "magic": _pick_trade_series(open_df, pd_module, "magic"),
-            "timezone": timezone_label,
         }
     )
 
@@ -514,13 +477,9 @@ def _build_trade_get_pending_output(
     *,
     df: Any,
     gateway: Any,
-    request: Any,
     time_txt: Any,
     pd_module: Any,
     fmt_time: Any,
-    mt5_epoch_to_utc: Any,
-    timezone_label: str = "UTC",
-    **_kwargs: Any,
 ) -> Any:
     pending_df = df.copy()
     gtc = validation._safe_int_attr(gateway, "ORDER_TIME_GTC", 0)
@@ -538,9 +497,7 @@ def _build_trade_get_pending_output(
                     return "GTC"
                 return "DAY" if code == day or label == "DAY" else None
             if 0 < epoch < 253402300800:
-                utc = float(mt5_epoch_to_utc(float(epoch)))
-                if 0 < utc < 253402300800:
-                    return fmt_time(utc)
+                return fmt_time(float(epoch))
         except (ValueError, TypeError, OverflowError, OSError):
             pass
         return None
@@ -577,7 +534,7 @@ def _build_trade_get_pending_output(
         {
             "symbol": _pick_trade_series(pending_df, pd_module, "symbol"),
             "ticket": _pick_trade_series(pending_df, pd_module, "ticket"),
-            "time": time_txt,
+            "placed_time": time_txt,
             **_doubtful_times(df),
             "expiration": _text_column(expiration, pending_df.index, pd_module),
             "side": _pick_trade_series(pending_df, pd_module, "side"),
@@ -600,7 +557,6 @@ def _build_trade_get_pending_output(
             "price_current": _pick_trade_series(pending_df, pd_module, "price_current"),
             "comment": _pick_trade_series(pending_df, pd_module, "comment"),
             "magic": _pick_trade_series(pending_df, pd_module, "magic"),
-            "timezone": timezone_label,
         }
     )
 
@@ -609,13 +565,9 @@ def _run_trade_query_impl(
     *,
     request: Any,
     gateway: Any,
-    use_client_tz: Any,
     format_time_minimal: Any,
-    format_time_minimal_local: Any,
-    mt5_epoch_to_utc: Any,
     normalize_limit: Any,
     comment_row_metadata: Any,
-    pd_module: Any,
     snapshot: str,
     fetch_rows: Any,
     no_ticket_message: Any,
@@ -624,6 +576,8 @@ def _run_trade_query_impl(
     time_source_fields: tuple[str, ...],
     build_output: Any,
 ) -> Any:
+    import pandas as pd_module
+
     try:
         gateway.ensure_connection()
     except MT5ConnectionError as exc:
@@ -662,9 +616,6 @@ def _run_trade_query_impl(
                         "with unchanged filters."
                     ),
                 }
-        use_client_tz_value = bool(use_client_tz())
-        fmt_time = format_time_minimal_local if use_client_tz_value else format_time_minimal
-        timezone_label = "client_local" if use_client_tz_value else "UTC"
         rows, empty_response = _fetch_trade_query_rows(
             request,
             gateway=gateway,
@@ -706,26 +657,22 @@ def _run_trade_query_impl(
             df,
             time_source_fields=time_source_fields,
             pd_module=pd_module,
-            mt5_epoch_to_utc=mt5_epoch_to_utc,
-            fmt_time=fmt_time,
+            fmt_time=format_time_minimal,
         )
         comment_series = _pick_trade_series(df, pd_module, "comment")
         out_df = build_output(
-            df=df,
-            gateway=gateway,
-            request=request,
-            time_txt=time_txt,
-            pd_module=pd_module,
-            fmt_time=fmt_time,
-            mt5_epoch_to_utc=mt5_epoch_to_utc,
-            timezone_label=timezone_label,
+            df=df, gateway=gateway, time_txt=time_txt, pd_module=pd_module, fmt_time=format_time_minimal,
         )
         out_df = _filter_trade_query_side_and_type(out_df, request)
         if out_df.empty:
             return _priority_changed_error() if continuing_priority else [{"message": _trade_query_empty_filter_message(request)}]
         if priority:
-            ordered = _sort_close_positions(list(out_df.itertuples()), priority, gateway)
-            out_df = out_df.loc[[row.Index for row in ordered]]
+            ordered = [row.Index for row in _sort_close_positions(list(out_df.itertuples()), priority, gateway)]
+        else:
+            ordered = sorted(
+                out_df.index, key=lambda idx: _trade_query_row_key(time_utc.at[idx], out_df.at[idx, "ticket"]),
+            )
+        out_df = out_df.loc[ordered]
         detail = str(getattr(request, "detail", "compact") or "compact").strip().lower()
         if detail == "full":
             _append_trade_comment_metadata(
@@ -747,13 +694,8 @@ def _run_trade_query_impl(
             if out_df is None:
                 return _priority_changed_error()
         remaining_count = len(out_df)
-        out_df = _apply_trade_query_limit(
-            out_df,
-            time_utc=time_utc,
-            limit=limit_value,
-            normalize_limit=normalize_limit,
-            preserve_order=preserve_order,
-        )
+        if limit_value:
+            out_df = out_df.head(limit_value) if preserve_order else out_df.tail(limit_value)
         records = out_df.to_dict(orient="records")
         has_more = bool(limit_value and remaining_count > len(records))
         if (
@@ -768,6 +710,8 @@ def _run_trade_query_impl(
                 "limit": int(limit_value) if limit_value else None,
                 "has_more": has_more,
             }
+            if snapshot == "positions":
+                pagination["protection_summary"] = protection_summary(ranked.to_dict(orient="records"))
             if has_more and records:
                 pagination["truncated"] = True
                 pagination["more_available"] = int(remaining_count - len(records))
@@ -809,67 +753,3 @@ def _run_trade_query_impl(
                 operation="trade_query",
             )
         ]
-
-
-def _run_trade_get_open_impl(
-    *,
-    request: TradeGetOpenRequest,
-    gateway: Any,
-    use_client_tz: Any,
-    format_time_minimal: Any,
-    format_time_minimal_local: Any,
-    mt5_epoch_to_utc: Any,
-    normalize_limit: Any,
-    comment_row_metadata: Any,
-    pd_module: Any,
-) -> Any:
-    return _run_trade_query_impl(
-        request=request,
-        gateway=gateway,
-        use_client_tz=use_client_tz,
-        format_time_minimal=format_time_minimal,
-        format_time_minimal_local=format_time_minimal_local,
-        mt5_epoch_to_utc=mt5_epoch_to_utc,
-        normalize_limit=normalize_limit,
-        comment_row_metadata=comment_row_metadata,
-        pd_module=pd_module,
-        snapshot="positions",
-        fetch_rows=gateway.positions_get,
-        no_ticket_message=lambda ticket: f"No position found with ID {ticket}",
-        no_symbol_message=lambda symbol: f"No open positions for {symbol}",
-        no_rows_message="No open positions",
-        time_source_fields=("time_update", "time"),
-        build_output=_build_trade_get_open_output,
-    )
-
-
-def _run_trade_get_pending_impl(
-    *,
-    request: TradeGetPendingRequest,
-    gateway: Any,
-    use_client_tz: Any,
-    format_time_minimal: Any,
-    format_time_minimal_local: Any,
-    mt5_epoch_to_utc: Any,
-    normalize_limit: Any,
-    comment_row_metadata: Any,
-    pd_module: Any,
-) -> Any:
-    return _run_trade_query_impl(
-        request=request,
-        gateway=gateway,
-        use_client_tz=use_client_tz,
-        format_time_minimal=format_time_minimal,
-        format_time_minimal_local=format_time_minimal_local,
-        mt5_epoch_to_utc=mt5_epoch_to_utc,
-        normalize_limit=normalize_limit,
-        comment_row_metadata=comment_row_metadata,
-        pd_module=pd_module,
-        snapshot="orders",
-        fetch_rows=gateway.orders_get,
-        no_ticket_message=lambda ticket: f"No pending order found with ID {ticket}",
-        no_symbol_message=lambda symbol: f"No pending orders for {symbol}",
-        no_rows_message="No pending orders",
-        time_source_fields=("time_setup", "time"),
-        build_output=_build_trade_get_pending_output,
-    )

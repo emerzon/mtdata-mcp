@@ -31,6 +31,7 @@ from .use_cases import (
 )
 from .use_cases.common import _linearized_account_currency_notional
 from .use_cases.history import _DEFAULT_TRADE_HISTORY_LOOKBACK_DAYS
+from .use_cases.query import protection_summary
 
 logger = logging.getLogger(__name__)
 
@@ -183,55 +184,36 @@ def _attach_open_position_quote_context(
             units["notional_quote"] = "quote_currency"
 
 
+_COMPACT_POSITION_FIELDS = (
+    "ticket", "symbol", "open_time", "last_volume_change", "time_ambiguous", "side", "volume", "contract_units",
+    "notional_account", "entry_price", "sl", "tp", "price_current", "swap", "profit", "net_profit", "magic", "comment",
+)
+
+
+def _compact_position(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Leave out what is the same in every row, and describe the quote only if it is not good for an order."""
+    out = {key: row[key] for key in _COMPACT_POSITION_FIELDS if key in row}
+    if row.get("position_identifier") not in (None, row.get("ticket")):
+        out["position_identifier"] = row["position_identifier"]
+    if row.get("usable_for_live_trading", True) is not True:
+        out.update({key: row[key] for key in ("quote_time", "quote_age_seconds") if key in row})
+        if row.get("quote_stale") is True:
+            out["quote_stale"] = True
+        elif row.get("send_path_tick_fresh") is False:
+            out["send_path_tick_fresh"] = False
+        if row.get("spread_valid") is False:
+            out["spread_quality"] = row.get("spread_quality")
+    return out
+
+
 def _project_open_position_rows(payload: Dict[str, Any], *, request: Any) -> None:
     """Keep the default blotter bounded while preserving full diagnostics."""
-    if _include_trade_read_request_metadata(request):
+    if _include_trade_read_request_metadata(request) or not isinstance(payload.get("items"), list):
         return
-    items = payload.get("items")
-    if not isinstance(items, list):
-        return
-    compact_fields = (
-        "ticket",
-        "position_identifier",
-        "symbol",
-        "time",
-        "time_ambiguous",
-        "side",
-        "volume",
-        "contract_size",
-        "contract_units",
-        "notional_account",
-        "notional_account_currency",
-        "entry_price",
-        "sl",
-        "tp",
-        "price_current",
-        "price_current_basis",
-        "quote_time",
-        "quote_stale",
-        "quote_age_seconds",
-        "data_age_seconds",
-        "data_stale",
-        "freshness_state",
-        "freshness_reason",
-        "quote_source",
-        "quote_source_state",
-        "send_path_tick_fresh",
-        "spread_valid",
-        "spread_quality",
-        "swap",
-        "profit",
-        "net_profit",
-        "usable_for_live_trading",
-        "magic",
-        "comment",
-    )
-    payload["items"] = [
-        {key: item[key] for key in compact_fields if key in item}
-        if isinstance(item, dict)
-        else item
-        for item in items
-    ]
+    payload["items"] = [_compact_position(item) if isinstance(item, dict) else item for item in payload["items"]]
+    if isinstance(payload.get("units"), dict):
+        payload["units"].pop("notional_quote", None)
+
 
 _TRADE_VOLUME_UNITS = {
     "volume": BROKER_VOLUME_UNIT,
@@ -240,14 +222,7 @@ _TRADE_VOLUME_UNITS = {
     "requested_volume": BROKER_VOLUME_UNIT,
     "unfilled_volume": BROKER_VOLUME_UNIT,
 }
-_TRADE_MONEY_FIELDS = {
-    "profit",
-    "net_profit",
-    "commission",
-    "swap",
-    "fee",
-    "net_pnl",
-}
+_TRADE_MONEY_FIELDS = ("profit", "net_profit", "commission", "swap", "fee", "net_pnl")
 
 
 def _trade_read_scope(request: Any) -> str:
@@ -336,7 +311,7 @@ def _include_trade_read_request_metadata(request: Any) -> bool:
     return contract.shape_detail == "full"
 
 
-def _mark_trade_read_empty(out: Dict[str, Any], message: Optional[str] = None) -> None:
+def _mark_trade_read_empty(out: Dict[str, Any]) -> None:
     out["empty"] = True
     out["no_action"] = True
 
@@ -348,20 +323,6 @@ def _trade_read_timezone_label(items: Any) -> Optional[str]:
         if isinstance(item, dict) and item.get("timezone"):
             return str(item["timezone"])
     return None
-
-
-def _strip_active_trade_row_metadata(items: List[Any], *, kind: str) -> List[Any]:
-    if kind not in {"open_positions", "pending_orders"}:
-        return items
-    out: List[Any] = []
-    for item in items:
-        if isinstance(item, dict):
-            row = dict(item)
-            row.pop("timezone", None)
-            out.append(row)
-        else:
-            out.append(item)
-    return out
 
 
 def _attach_trade_volume_units(out: Dict[str, Any]) -> None:
@@ -392,33 +353,14 @@ def _attach_trade_volume_units(out: Dict[str, Any]) -> None:
 
 
 def _attach_open_position_protection_summary(out: Dict[str, Any]) -> None:
+    """Count the positions without a stop or target. Of a page, the summary covers all pages already."""
     items = out.get("items")
     if not isinstance(items, list) or out.get("success") is False:
         return
-
-    def _missing(value: Any) -> bool:
-        return positive_quote_value(value) is None
-
-    rows = [item for item in items if isinstance(item, dict)]
-    without_sl = sum(1 for item in rows if _missing(item.get("sl")))
-    without_tp = sum(1 for item in rows if _missing(item.get("tp")))
-    without_either = sum(
-        1 for item in rows if _missing(item.get("sl")) or _missing(item.get("tp"))
-    )
-    fully_unprotected = sum(
-        1 for item in rows if _missing(item.get("sl")) and _missing(item.get("tp"))
-    )
-    out["protection_summary"] = {
-        "positions": len(rows),
-        "positions_without_stop_loss": without_sl,
-        "positions_without_take_profit": without_tp,
-        "positions_missing_any_protection": without_either,
-        "fully_unprotected_positions": fully_unprotected,
-    }
-    if without_either:
+    summary = out.setdefault("protection_summary", protection_summary([row for row in items if isinstance(row, dict)]))
+    if missing := summary["positions_missing_any_protection"]:
         out["protection_warning"] = (
-            f"{without_either} open position(s) are missing a stop-loss, "
-            "take-profit, or both."
+            f"{missing} of {summary['positions']} open position(s) are missing a stop-loss, take-profit, or both."
         )
 
 
@@ -438,7 +380,7 @@ def _normalize_trade_read_output(
         "row_key": "items",
     }
     if kind in ("open_positions", "pending_orders"):
-        out["as_of"] = format_datetime_utc(broker_now())
+        out.update(as_of=format_datetime_utc(broker_now()), timezone="UTC")
     if kind == "trade_history":
         filters_applied = _trade_history_filters_applied(request)
         if filters_applied:
@@ -471,10 +413,7 @@ def _normalize_trade_read_output(
                 for item in items
             ]
             timezone_label = _trade_read_timezone_label(normalized_items)
-            out["items"] = _strip_active_trade_row_metadata(
-                normalized_items,
-                kind=kind,
-            )
+            out["items"] = normalized_items
             out["count"] = len(items)
             if timezone_label:
                 out["timezone"] = timezone_label
@@ -497,19 +436,20 @@ def _normalize_trade_read_output(
                 "snapshot_start",
                 "snapshot_end",
                 "summary",
+                "protection_summary",
             ):
                 if key in rows:
                     out[key] = rows.get(key)
             if isinstance(rows.get("summary"), dict) and rows.get("total_count") is not None:
                 out["count"] = int(rows["total_count"])
             if len(items) == 0 and not isinstance(rows.get("summary"), dict):
-                _mark_trade_read_empty(out, message_text or None)
+                _mark_trade_read_empty(out)
             return _compact_trade_read_output(out, request=request)
 
         message_text = str(rows.get("message", "")).strip()
         if message_text:
             out["message"] = message_text
-            _mark_trade_read_empty(out, message_text)
+            _mark_trade_read_empty(out)
             return _compact_trade_read_output(out, request=request)
 
     if isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict):
@@ -523,7 +463,7 @@ def _normalize_trade_read_output(
         message_text = str(first.get("message", "")).strip()
         if message_text:
             out["message"] = message_text
-            _mark_trade_read_empty(out, message_text)
+            _mark_trade_read_empty(out)
             return _compact_trade_read_output(out, request=request)
 
     if not isinstance(rows, list):
@@ -535,10 +475,7 @@ def _normalize_trade_read_output(
         _round_trade_money_fields(row) if isinstance(row, dict) else row for row in rows
     ]
     timezone_label = _trade_read_timezone_label(normalized_items)
-    out["items"] = _strip_active_trade_row_metadata(
-        normalized_items,
-        kind=kind,
-    )
+    out["items"] = normalized_items
     out["count"] = len(rows)
     if timezone_label:
         out["timezone"] = timezone_label
@@ -1115,10 +1052,13 @@ def trade_get_open(
 ) -> Dict[str, Any]:
     """Get open positions. Compact output omits echoed request metadata by default.
 
-    Use `ticket` for the current open position. When available, join
-    `position_identifier` to `trade_history.position_ticket` for the position's
-    lifecycle. MT5 may change the current ticket during that lifecycle.
-    Pages use `limit` (max 500) and `pagination.next_cursor` when more rows remain.
+    - `open_time` is when a position was opened, and `last_volume_change` when a part of it was
+      closed or added, if ever. `net_profit` is `profit` plus `swap`.
+    - Rows describe the quote only if it is not good for an order.
+    - MT5 can give a position another `ticket`. Then the row also has its `position_identifier`,
+      which is the `position_ticket` in trade_history.
+    - `protection_summary` counts all matching positions, not only those of the page.
+    - Pages use `limit` (max 500) and `pagination.next_cursor`. The first has the newest positions.
     """
     def _run() -> Dict[str, Any]:
         gateway = create_trading_gateway()
@@ -1129,10 +1069,7 @@ def trade_get_open(
         raw = run_trade_get_open(
             resolved_request,
             gateway=gateway,
-            use_client_tz=lambda: False,
             format_time_minimal=format_epoch_utc,
-            format_time_minimal_local=format_epoch_utc,
-            mt5_epoch_to_utc=float,  # MT5Adapter already returned UTC.
             normalize_limit=_normalize_limit,
             comment_row_metadata=comments._comment_row_metadata,
         )
@@ -1193,10 +1130,7 @@ def trade_get_pending(
             run_trade_get_pending(
                 resolved_request,
                 gateway=gateway,
-                use_client_tz=lambda: False,
                 format_time_minimal=format_epoch_utc,
-                format_time_minimal_local=format_epoch_utc,
-                mt5_epoch_to_utc=float,  # MT5Adapter already returned UTC.
                 normalize_limit=_normalize_limit,
                 comment_row_metadata=comments._comment_row_metadata,
             ),

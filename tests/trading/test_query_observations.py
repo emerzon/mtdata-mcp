@@ -21,8 +21,8 @@ def _read(rows, *, pending=False, economics=None, **kwargs):
         (run_trade_get_pending, TradeGetPendingRequest) if pending else (run_trade_get_open, TradeGetOpenRequest)
     )
     return read(
-        request(**kwargs), gateway=gateway, use_client_tz=lambda: False,
-        format_time_minimal=str, format_time_minimal_local=str, mt5_epoch_to_utc=float,
+        request(**kwargs), gateway=gateway,
+        format_time_minimal=str,
         normalize_limit=lambda value: value, comment_row_metadata=lambda _: {},
     )
 

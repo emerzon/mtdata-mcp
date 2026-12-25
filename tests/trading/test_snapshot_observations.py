@@ -28,8 +28,8 @@ def _query(rows, *, pending=False, **options):
         else (run_trade_get_open, TradeGetOpenRequest)
     )
     return run(
-        request(**options), gateway=gateway, use_client_tz=lambda: False,
-        format_time_minimal=str, format_time_minimal_local=str, mt5_epoch_to_utc=float,
+        request(**options), gateway=gateway,
+        format_time_minimal=str,
         normalize_limit=lambda limit: limit,
         comment_row_metadata=lambda text: {"comment_visible_length": len(text or "")},
     )
@@ -37,12 +37,12 @@ def _query(rows, *, pending=False, **options):
 
 @pytest.mark.parametrize("pending", [True, False])
 def test_cursor_visits_tied_and_undated_tickets_once_despite_broker_order(pending):
-    field = "time_setup" if pending else "time_update"
+    field = "time_setup" if pending else "time"
     rows = [
         {"ticket": 9, field: 20, f"{field}_msc": 20100},
         {"ticket": 2, field: 20, f"{field}_msc": 20200},
         {"ticket": 3, field: 20, f"{field}_msc": 20200},
-        {"ticket": 4, field: 0, "time": 21},
+        {"ticket": 4, field: 0, "time": 21},  # An order without a time of its own
         {"ticket": 6, field: float("inf")},
         {"ticket": 1},
     ]

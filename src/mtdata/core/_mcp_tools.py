@@ -678,41 +678,16 @@ _DECLARED_OUTPUT_PATHS = {
         )
     ),
     "trade_get_open": frozenset(
-        f"items.{field}"
-        for field in (
-            "ticket",
-            "symbol",
-            "time",
-            "side",
-            "volume",
-            "entry_price",
-            "sl",
-            "tp",
-            "price_current",
-            "swap",
-            "profit",
-            "comment",
-            "magic",
-            "usable_for_live_trading",
+        f"items.{field}" for field in (
+            "ticket", "position_identifier", "symbol", "open_time", "last_volume_change", "side", "volume",
+            "contract_units", "notional_account", "entry_price", "sl", "tp", "price_current", "swap", "profit",
+            "net_profit", "comment", "magic",
         )
     ),
     "trade_get_pending": frozenset(
-        f"items.{field}"
-        for field in (
-            "ticket",
-            "symbol",
-            "time",
-            "expiration",
-            "side",
-            "order_type",
-            "volume",
-            "trigger_price",
-            "stop_limit_price",
-            "sl",
-            "tp",
-            "price_current",
-            "comment",
-            "magic",
+        f"items.{field}" for field in (
+            "ticket", "symbol", "placed_time", "expiration", "side", "order_type", "volume", "trigger_price",
+            "stop_limit_price", "sl", "tp", "price_current", "comment", "magic",
         )
     ),
     "trade_history": frozenset(

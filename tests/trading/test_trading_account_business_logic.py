@@ -423,10 +423,7 @@ def test_run_trade_get_open_logs_finish_event(caplog) -> None:
         out = run_trade_get_open(
             TradeGetOpenRequest(),
             gateway=gateway,
-            use_client_tz=lambda: False,
             format_time_minimal=lambda ts: f"t{int(ts)}",
-            format_time_minimal_local=lambda ts: f"lt{int(ts)}",
-            mt5_epoch_to_utc=lambda ts: ts,
             normalize_limit=lambda value: value,
             comment_row_metadata=lambda comment: {
                 "comment_visible_length": len(comment or ""),
@@ -440,52 +437,6 @@ def test_run_trade_get_open_logs_finish_event(caplog) -> None:
         "event=finish operation=trade_get_open success=True" in record.message
         for record in caplog.records
     )
-
-
-def test_run_trade_get_open_accepts_simplenamespace_rows() -> None:
-    rows = [
-        SimpleNamespace(
-            ticket=1,
-            symbol="EURUSD",
-            time_update=1700000000,
-            type=0,
-            volume=0.1,
-            price_open=1.1,
-            sl=1.0,
-            tp=1.2,
-            price_current=1.15,
-            swap=0.0,
-            profit=5.0,
-            comment="note",
-            magic=7,
-        )
-    ]
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        positions_get=lambda ticket=None, symbol=None: rows,
-        POSITION_TYPE_BUY=0,
-        POSITION_TYPE_SELL=1,
-    )
-
-    out = run_trade_get_open(
-        TradeGetOpenRequest(),
-        gateway=gateway,
-        use_client_tz=lambda: False,
-        format_time_minimal=lambda ts: f"t{int(ts)}",
-        format_time_minimal_local=lambda ts: f"lt{int(ts)}",
-        mt5_epoch_to_utc=lambda ts: ts,
-        normalize_limit=lambda value: value,
-        comment_row_metadata=lambda comment: {
-            "comment_visible_length": len(comment or ""),
-            "comment_max_length": 31,
-            "comment_may_be_truncated": False,
-        },
-    )
-
-    assert out[0]["ticket"] == 1
-    assert out[0]["time"] == "t1700000000"
-    assert out[0]["side"] == "BUY"
-    assert out[0]["profit"] == 5.0
 
 
 def test_run_trade_get_open_filters_by_magic() -> None:
@@ -531,10 +482,7 @@ def test_run_trade_get_open_filters_by_magic() -> None:
     out = run_trade_get_open(
         TradeGetOpenRequest(magic=9),
         gateway=gateway,
-        use_client_tz=lambda: False,
         format_time_minimal=lambda ts: f"t{int(ts)}",
-        format_time_minimal_local=lambda ts: f"lt{int(ts)}",
-        mt5_epoch_to_utc=lambda ts: ts,
         normalize_limit=lambda value: value,
         comment_row_metadata=lambda comment: {},
     )
@@ -601,10 +549,7 @@ def test_run_trade_get_open_filters_losses_and_orders_by_close_priority() -> Non
     out = run_trade_get_open(
         TradeGetOpenRequest(pnl_filter="loss", close_priority="loss_first"),
         gateway=gateway,
-        use_client_tz=lambda: False,
         format_time_minimal=lambda ts: f"t{int(ts)}",
-        format_time_minimal_local=lambda ts: f"lt{int(ts)}",
-        mt5_epoch_to_utc=lambda ts: ts,
         normalize_limit=lambda value: value,
         comment_row_metadata=lambda comment: {},
     )
@@ -655,10 +600,7 @@ def test_run_trade_get_pending_logs_finish_event(caplog) -> None:
         out = run_trade_get_pending(
             TradeGetPendingRequest(),
             gateway=gateway,
-            use_client_tz=lambda: False,
             format_time_minimal=lambda ts: f"t{int(ts)}",
-            format_time_minimal_local=lambda ts: f"lt{int(ts)}",
-            mt5_epoch_to_utc=lambda ts: ts,
             normalize_limit=lambda value: value,
             comment_row_metadata=lambda comment: {
                 "comment_visible_length": len(comment or ""),
@@ -672,120 +614,6 @@ def test_run_trade_get_pending_logs_finish_event(caplog) -> None:
         "event=finish operation=trade_get_pending success=True" in record.message
         for record in caplog.records
     )
-
-
-def test_run_trade_get_open_limit_prefers_latest_valid_timestamps() -> None:
-    Position = namedtuple(
-        "Position",
-        [
-            "ticket",
-            "symbol",
-            "time_update",
-            "type",
-            "volume",
-            "price_open",
-            "sl",
-            "tp",
-            "price_current",
-            "swap",
-            "profit",
-            "comment",
-            "magic",
-        ],
-    )
-    rows = [
-        Position(1, "EURUSD", 100, 0, 0.1, 1.1, 1.0, 1.2, 1.15, 0.0, 1.0, "old", 7),
-        Position(2, "EURUSD", None, 0, 0.1, 1.1, 1.0, 1.2, 1.15, 0.0, 2.0, "missing", 7),
-        Position(3, "EURUSD", 200, 0, 0.1, 1.1, 1.0, 1.2, 1.15, 0.0, 3.0, "mid", 7),
-        Position(4, "EURUSD", 300, 0, 0.1, 1.1, 1.0, 1.2, 1.15, 0.0, 4.0, "new", 7),
-    ]
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        positions_get=lambda ticket=None, symbol=None: rows,
-        POSITION_TYPE_BUY=0,
-        POSITION_TYPE_SELL=1,
-    )
-
-    out = run_trade_get_open(
-        TradeGetOpenRequest(limit=2),
-        gateway=gateway,
-        use_client_tz=lambda: False,
-        format_time_minimal=lambda ts: f"t{int(ts)}",
-        format_time_minimal_local=lambda ts: f"lt{int(ts)}",
-        mt5_epoch_to_utc=lambda ts: ts,
-        normalize_limit=lambda value: value,
-        comment_row_metadata=lambda comment: {
-            "comment_visible_length": len(comment or ""),
-            "comment_max_length": 31,
-            "comment_may_be_truncated": False,
-        },
-    )
-
-    rows = out["items"] if isinstance(out, dict) and "items" in out else out
-    assert [row["ticket"] for row in rows] == [3, 4]
-    assert [row["time"] for row in rows] == ["t200", "t300"]
-    if isinstance(out, dict) and "items" in out:
-        assert out["has_more"] is True
-        assert out["truncated"] is True
-
-
-def test_run_trade_get_pending_limit_prefers_latest_valid_timestamps() -> None:
-    Order = namedtuple(
-        "Order",
-        [
-            "ticket",
-            "symbol",
-            "time_setup",
-            "type",
-            "volume",
-            "price_open",
-            "sl",
-            "tp",
-            "price_current",
-            "comment",
-            "magic",
-        ],
-    )
-    rows = [
-        Order(11, "EURUSD", 100, 2, 0.1, 1.1, 1.0, 1.2, 1.15, "old", 7),
-        Order(12, "EURUSD", None, 2, 0.1, 1.1, 1.0, 1.2, 1.15, "missing", 7),
-        Order(13, "EURUSD", 200, 2, 0.1, 1.1, 1.0, 1.2, 1.15, "mid", 7),
-        Order(14, "EURUSD", 300, 2, 0.1, 1.1, 1.0, 1.2, 1.15, "new", 7),
-    ]
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        orders_get=lambda ticket=None, symbol=None: rows,
-        ORDER_TYPE_BUY=0,
-        ORDER_TYPE_SELL=1,
-        ORDER_TYPE_BUY_LIMIT=2,
-        ORDER_TYPE_SELL_LIMIT=3,
-        ORDER_TYPE_BUY_STOP=4,
-        ORDER_TYPE_SELL_STOP=5,
-        ORDER_TYPE_BUY_STOP_LIMIT=6,
-        ORDER_TYPE_SELL_STOP_LIMIT=7,
-    )
-
-    out = run_trade_get_pending(
-        TradeGetPendingRequest(limit=2),
-        gateway=gateway,
-        use_client_tz=lambda: False,
-        format_time_minimal=lambda ts: f"t{int(ts)}",
-        format_time_minimal_local=lambda ts: f"lt{int(ts)}",
-        mt5_epoch_to_utc=lambda ts: ts,
-        normalize_limit=lambda value: value,
-        comment_row_metadata=lambda comment: {
-            "comment_visible_length": len(comment or ""),
-            "comment_max_length": 31,
-            "comment_may_be_truncated": False,
-        },
-    )
-
-    rows = out["items"] if isinstance(out, dict) and "items" in out else out
-    assert [row["ticket"] for row in rows] == [13, 14]
-    assert [row["time"] for row in rows] == ["t200", "t300"]
-    if isinstance(out, dict) and "items" in out:
-        assert out["has_more"] is True
-        assert out["truncated"] is True
 
 
 def test_run_trade_get_open_walks_pages_with_cursor() -> None:
@@ -821,10 +649,7 @@ def test_run_trade_get_open_walks_pages_with_cursor() -> None:
     )
     kwargs = dict(
         gateway=gateway,
-        use_client_tz=lambda: False,
         format_time_minimal=lambda ts: f"t{int(ts)}",
-        format_time_minimal_local=lambda ts: f"lt{int(ts)}",
-        mt5_epoch_to_utc=lambda ts: ts,
         normalize_limit=lambda value: value,
         comment_row_metadata=lambda comment: {
             "comment_visible_length": len(comment or ""),
@@ -896,10 +721,7 @@ def test_run_trade_get_pending_walks_pages_with_cursor() -> None:
     )
     kwargs = dict(
         gateway=gateway,
-        use_client_tz=lambda: False,
         format_time_minimal=lambda ts: f"t{int(ts)}",
-        format_time_minimal_local=lambda ts: f"lt{int(ts)}",
-        mt5_epoch_to_utc=lambda ts: ts,
         normalize_limit=lambda value: value,
         comment_row_metadata=lambda comment: {
             "comment_visible_length": len(comment or ""),
@@ -917,62 +739,6 @@ def test_run_trade_get_pending_walks_pages_with_cursor() -> None:
     )
     assert [row["ticket"] for row in second["items"]] == [11, 12]
     assert second.get("has_more") is not True
-
-
-def test_run_trade_get_open_uses_snake_case_columns() -> None:
-    Position = namedtuple(
-        "Position",
-        [
-            "ticket",
-            "symbol",
-            "time",
-            "type",
-            "volume",
-            "price_open",
-            "sl",
-            "tp",
-            "price_current",
-            "swap",
-            "profit",
-            "comment",
-            "magic",
-        ],
-    )
-    rows = [
-        Position(21, "EURUSD", 1700000100, 0, 0.1, 1.1, 1.0, 1.2, 1.15, 0.0, 2.5, "note", 7),
-    ]
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        positions_get=lambda ticket=None, symbol=None: rows,
-        POSITION_TYPE_BUY=0,
-        POSITION_TYPE_SELL=1,
-    )
-
-    out = run_trade_get_open(
-        TradeGetOpenRequest(),
-        gateway=gateway,
-        use_client_tz=lambda: False,
-        format_time_minimal=lambda ts: f"t{int(ts)}",
-        format_time_minimal_local=lambda ts: f"lt{int(ts)}",
-        mt5_epoch_to_utc=lambda ts: ts,
-        normalize_limit=lambda value: value,
-        comment_row_metadata=lambda comment: {
-            "comment_visible_length": len(comment or ""),
-            "comment_max_length": 31,
-            "comment_may_be_truncated": False,
-        },
-    )
-
-    assert out[0]["ticket"] == 21
-    assert out[0]["time"] == "t1700000100"
-    assert out[0]["side"] == "BUY"
-    assert out[0]["entry_price"] == 1.1
-    assert out[0]["price_current"] == 1.15
-    assert out[0]["comment"] == "note"
-    assert out[0]["magic"] == 7
-    assert "Ticket" not in out[0]
-    assert "type" not in out[0]
-    assert "price_open" not in out[0]
 
 
 def test_run_trade_get_pending_uses_snake_case_columns() -> None:
@@ -1027,10 +793,7 @@ def test_run_trade_get_pending_uses_snake_case_columns() -> None:
     out = run_trade_get_pending(
         TradeGetPendingRequest(),
         gateway=gateway,
-        use_client_tz=lambda: False,
         format_time_minimal=lambda ts: f"t{int(ts)}",
-        format_time_minimal_local=lambda ts: f"lt{int(ts)}",
-        mt5_epoch_to_utc=lambda ts: ts,
         normalize_limit=lambda value: value,
         comment_row_metadata=lambda comment: {
             "comment_visible_length": len(comment or ""),
@@ -1040,7 +803,7 @@ def test_run_trade_get_pending_uses_snake_case_columns() -> None:
     )
 
     assert out[0]["ticket"] == 31
-    assert out[0]["time"] == "t1700000200"
+    assert out[0]["placed_time"] == "t1700000200"
     assert out[0]["expiration"] == "GTC"
     assert out[0]["order_type"] == "BUY_STOP_LIMIT"
     assert out[0]["side"] == "BUY"
@@ -1101,65 +864,13 @@ def test_run_trade_get_pending_filters_by_magic() -> None:
     out = run_trade_get_pending(
         TradeGetPendingRequest(magic=9),
         gateway=gateway,
-        use_client_tz=lambda: False,
         format_time_minimal=lambda ts: f"t{int(ts)}",
-        format_time_minimal_local=lambda ts: f"lt{int(ts)}",
-        mt5_epoch_to_utc=lambda ts: ts,
         normalize_limit=lambda value: value,
         comment_row_metadata=lambda comment: {},
     )
 
     assert [row["ticket"] for row in out] == [32]
     assert out[0]["magic"] == 9
-
-
-def test_run_trade_get_open_falls_back_to_time_column() -> None:
-    Position = namedtuple(
-        "Position",
-        [
-            "ticket",
-            "symbol",
-            "time",
-            "type",
-            "volume",
-            "price_open",
-            "sl",
-            "tp",
-            "price_current",
-            "swap",
-            "profit",
-            "comment",
-            "magic",
-        ],
-    )
-    rows = [
-        Position(21, "EURUSD", 1700000100, 0, 0.1, 1.1, 1.0, 1.2, 1.15, 0.0, 2.5, "note", 7),
-    ]
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        positions_get=lambda ticket=None, symbol=None: rows,
-        POSITION_TYPE_BUY=0,
-        POSITION_TYPE_SELL=1,
-    )
-
-    out = run_trade_get_open(
-        TradeGetOpenRequest(),
-        gateway=gateway,
-        use_client_tz=lambda: False,
-        format_time_minimal=lambda ts: f"t{int(ts)}",
-        format_time_minimal_local=lambda ts: f"lt{int(ts)}",
-        mt5_epoch_to_utc=lambda ts: ts,
-        normalize_limit=lambda value: value,
-        comment_row_metadata=lambda comment: {
-            "comment_visible_length": len(comment or ""),
-            "comment_max_length": 31,
-            "comment_may_be_truncated": False,
-        },
-    )
-
-    assert out[0]["ticket"] == 21
-    assert out[0]["time"] == "t1700000100"
-    assert out[0]["side"] == "BUY"
 
 
 def test_run_trade_get_pending_falls_back_to_volume_initial() -> None:
@@ -1199,10 +910,7 @@ def test_run_trade_get_pending_falls_back_to_volume_initial() -> None:
     out = run_trade_get_pending(
         TradeGetPendingRequest(),
         gateway=gateway,
-        use_client_tz=lambda: False,
         format_time_minimal=lambda ts: f"t{int(ts)}",
-        format_time_minimal_local=lambda ts: f"lt{int(ts)}",
-        mt5_epoch_to_utc=lambda ts: ts,
         normalize_limit=lambda value: value,
         comment_row_metadata=lambda comment: {
             "comment_visible_length": len(comment or ""),
@@ -1222,9 +930,7 @@ def test_trade_get_open_logs_finish_event(caplog) -> None:
     gateway = SimpleNamespace(account_info=lambda: SimpleNamespace(currency="USD"))
 
     def fake_run_trade_get_open(*args, **kwargs):
-        assert kwargs["use_client_tz"]() is False
-        assert kwargs["format_time_minimal_local"] is kwargs["format_time_minimal"]
-        return [{"ticket": 1, "symbol": "EURUSD", "timezone": "UTC"}]
+        return [{"ticket": 1, "symbol": "EURUSD"}]
 
     with patch.object(core_trading_positions, "create_trading_gateway", return_value=gateway), patch.object(
         core_trading_positions,
@@ -1249,9 +955,7 @@ def test_trade_get_pending_logs_finish_event(caplog) -> None:
     raw = _unwrap(core_trading_positions.trade_get_pending)
 
     def fake_run_trade_get_pending(*args, **kwargs):
-        assert kwargs["use_client_tz"]() is False
-        assert kwargs["format_time_minimal_local"] is kwargs["format_time_minimal"]
-        return [{"ticket": 2, "symbol": "EURUSD", "timezone": "UTC"}]
+        return [{"ticket": 2, "symbol": "EURUSD"}]
 
     with patch.object(core_trading_positions, "create_trading_gateway", return_value=object()), patch.object(
         core_trading_positions,
@@ -1520,77 +1224,6 @@ def test_open_position_quote_context_discloses_missing_conversion_metadata() -> 
     )
     assert row["notional_quote"] == 159_480.0
     assert row["notional_quote_currency"] == "JPY"
-
-
-def test_compact_open_position_projection_keeps_mark_context() -> None:
-    payload = {
-        "items": [
-            {
-                "ticket": 1,
-                "symbol": "EURUSD",
-                "side": "BUY",
-                "volume": 0.1,
-                "entry_price": 1.09,
-                "price_current": 1.1,
-                "sl": 1.08,
-                "tp": 1.12,
-                "profit": 10.0,
-                "usable_for_live_trading": True,
-                "price_current_basis": "broker_price_current",
-                "quote_time": "2026-07-14T20:00:00Z",
-                "data_age_seconds": 2.5,
-                "data_stale": False,
-                "freshness_state": "live",
-                "freshness_reason": "within_live_threshold",
-                "magic": 42,
-                "comment": "audit-cli",
-                "quote_source": "mt5.copy_ticks_range",
-                "stream_tick_time_epoch": 1_700_000_000.0,
-                "contract_size": 100_000.0,
-                "contract_units": 10_000.0,
-                "notional_account": 11_000.0,
-                "notional_account_currency": "USD",
-                "lot_definition": "1 broker lot = 100000 contract units",
-            }
-        ]
-    }
-
-    core_trading_positions._project_open_position_rows(
-        payload,
-        request=TradeGetOpenRequest(detail="compact"),
-    )
-
-    row = payload["items"][0]
-    assert set(row) == {
-        "ticket",
-        "symbol",
-        "side",
-        "volume",
-        "entry_price",
-        "price_current",
-        "price_current_basis",
-        "quote_time",
-        "data_age_seconds",
-        "data_stale",
-        "freshness_state",
-        "freshness_reason",
-        "quote_source",
-        "sl",
-        "tp",
-        "profit",
-        "usable_for_live_trading",
-        "magic",
-        "comment",
-        "contract_size",
-        "contract_units",
-        "notional_account",
-        "notional_account_currency",
-    }
-    assert row["magic"] == 42
-    assert row["comment"] == "audit-cli"
-    assert row["quote_source"] == "mt5.copy_ticks_range"
-    assert row["contract_units"] == 10_000.0
-    assert row["notional_account_currency"] == "USD"
 
 
 def test_full_open_position_projection_preserves_quote_diagnostics() -> None:

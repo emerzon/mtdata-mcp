@@ -120,7 +120,7 @@ def test_open_position_protection_summary_surfaces_missing_levels():
         "positions_missing_any_protection": 2,
         "fully_unprotected_positions": 1,
     }
-    assert "2 open position(s)" in out["protection_warning"]
+    assert "2 of 3 open position(s)" in out["protection_warning"]
 
 
 def test_normalize_trade_read_output_compact_empty_keeps_contract_shape():

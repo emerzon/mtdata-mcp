@@ -482,38 +482,23 @@ def _is_empty_trade_session_value(value: Any) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
 
 
-def _compact_trade_session_items(
-    section: Any,
-    *,
-    field_map: tuple[tuple[str, ...], ...],
-    is_empty=None,
-) -> Optional[list[Dict[str, Any]]]:
-    """Project trade-session list sections onto a compact field map.
+# What the compact answer shows of each row of trade_get_open and trade_get_pending. Nothing about the quote, because
+# the answer describes that once.
+_POSITION_FIELDS = (
+    "symbol", "ticket", "open_time", "last_volume_change", "time_ambiguous", "side", "volume", "entry_price",
+    "price_current", "sl", "tp", "profit", "comment", "magic",
+)
+_ORDER_FIELDS = (
+    "symbol", "ticket", "placed_time", "time_ambiguous", "expiration", "side", "order_type", "volume", "trigger_price",
+    "price_current", "sl", "tp", "comment", "magic",
+)
 
-    ``is_empty`` defaults to rejecting ``None`` and blank strings. CLI callers
-    may pass a stricter emptiness check.
-    """
-    if is_empty is None:
-        is_empty = _is_empty_trade_session_value
-    if not isinstance(section, dict):
-        return None
-    items = section.get("items")
-    if not isinstance(items, list) or not items:
-        return None
 
-    rows: list[Dict[str, Any]] = []
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        compact: Dict[str, Any] = {}
-        for out_key, *input_keys in field_map:
-            for input_key in input_keys:
-                if input_key in item and not is_empty(item.get(input_key)):
-                    compact[out_key] = item.get(input_key)
-                    break
-        if compact:
-            rows.append(compact)
-    return rows or None
+def _compact_trade_session_items(section: Dict[str, Any], fields: tuple[str, ...]) -> list[Dict[str, Any]]:
+    return [
+        {name: row[name] for name in fields if not _is_empty_trade_session_value(row.get(name))}
+        for row in section.get("items") or () if isinstance(row, dict)
+    ]
 
 
 def _compact_trade_session_context_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -640,35 +625,7 @@ def _compact_trade_session_context_payload(payload: Dict[str, Any]) -> Dict[str,
                 open_error["count"] = open_positions.get("count")
             compact["open_positions"] = open_error
         else:
-            compact_rows = _compact_trade_session_items(
-                open_positions,
-                field_map=(
-                    ("symbol", "symbol", "Symbol"),
-                    ("ticket", "ticket", "Ticket"),
-                    ("time", "time", "Time"),
-                    ("time_ambiguous", "time_ambiguous"),
-                    ("type", "type", "Type"),
-                    ("volume", "volume", "Volume"),
-                    ("price_open", "price_open", "open_price", "Open Price"),
-                    (
-                        "price_current",
-                        "price_current",
-                        "current_price",
-                        "Current Price",
-                    ),
-                    ("price_current_basis", "price_current_basis"),
-                    ("sl", "sl", "SL"),
-                    ("tp", "tp", "TP"),
-                    ("profit", "profit", "Profit"),
-                    ("comment", "comment", "Comments"),
-                    ("magic", "magic", "Magic"),
-                    ("timezone", "timezone", "Timezone"),
-                ),
-            )
-            if compact_rows:
-                compact["open_positions"] = compact_rows
-            else:
-                compact["open_positions"] = []
+            compact["open_positions"] = _compact_trade_session_items(open_positions, _POSITION_FIELDS)
             compact["open_positions_count"] = int(open_positions.get("total_count", open_positions["count"]))
             if compact["open_positions_count"] > 0:
                 volume_units["volume"] = BROKER_VOLUME_UNIT
@@ -681,51 +638,7 @@ def _compact_trade_session_context_payload(payload: Dict[str, Any]) -> Dict[str,
                 pending_error["count"] = pending_orders.get("count")
             compact["pending_orders"] = pending_error
         else:
-            compact_rows = _compact_trade_session_items(
-                pending_orders,
-                field_map=(
-                    ("symbol", "symbol", "Symbol"),
-                    ("ticket", "ticket", "Ticket"),
-                    ("time", "time", "Time"),
-                    ("time_ambiguous", "time_ambiguous"),
-                    ("expiration", "expiration", "Expiration"),
-                    ("type", "type", "Type"),
-                    ("order_type", "order_type", "type", "Type"),
-                    ("side", "side", "Side"),
-                    ("volume", "volume", "Volume"),
-                    ("price_open", "price_open", "open_price", "Open Price"),
-                    (
-                        "trigger_price",
-                        "trigger_price",
-                        "price_open",
-                        "open_price",
-                        "Open Price",
-                    ),
-                    (
-                        "entry_price",
-                        "entry_price",
-                        "price_open",
-                        "open_price",
-                        "Open Price",
-                    ),
-                    (
-                        "price_current",
-                        "price_current",
-                        "current_price",
-                        "Current Price",
-                    ),
-                    ("price_current_basis", "price_current_basis"),
-                    ("sl", "sl", "SL"),
-                    ("tp", "tp", "TP"),
-                    ("comment", "comment", "Comments"),
-                    ("magic", "magic", "Magic"),
-                    ("timezone", "timezone", "Timezone"),
-                ),
-            )
-            if compact_rows:
-                compact["pending_orders"] = compact_rows
-            else:
-                compact["pending_orders"] = []
+            compact["pending_orders"] = _compact_trade_session_items(pending_orders, _ORDER_FIELDS)
             compact["pending_orders_count"] = int(pending_orders.get("total_count", pending_orders["count"]))
             if compact["pending_orders_count"] > 0:
                 volume_units["volume"] = BROKER_VOLUME_UNIT
