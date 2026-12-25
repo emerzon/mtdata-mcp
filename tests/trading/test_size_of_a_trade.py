@@ -126,6 +126,12 @@ def test_if_no_volume_passes_a_limit_it_is_named(broker, limits):
     assert f"Position {ticket} (EURUSD) has no stop loss" in answer["error"]
     assert answer["position_sizing"]["suggested_volume"] == 0
 
+    broker.positions.clear()
+    broker.open(BUY, 0.14, sl=1.095)  # That is all of the 0.7%, and the smallest trade risks 0.05% more.
+    answer = analyze(direction="long", stop_loss=1.095)
+    assert "would lose 0.75% of the equity" in answer["error"] and "MAX_RISK_PCT_OF_EQUITY allows 0.7%" in answer["error"]
+    assert "does not help to risk less" in answer["remediation"]
+
 
 def test_an_order_that_waits_does_not_count_as_a_reduction(monkeypatch, limits):
     """On a netting account, a sale at the market reduces the position. A waiting one can be filled when that is gone."""

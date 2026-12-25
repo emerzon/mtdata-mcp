@@ -926,16 +926,17 @@ def _size_trade(  # noqa: C901
 
         limit = limit_against(volume)
         if limit:
-            reason = " ".join(limit["violations"])
             fitting = largest_volume(lambda lots: limit_against(lots) is None, volume, step=step, minimum=smallest)
             if fitting is None:
+                limit = limit_against(smallest) or limit
                 return blocked(
-                    "guardrail_volume_block", reason, "Risk less, or change this limit.",
+                    "guardrail_volume_block", " ".join(limit["violations"]),
+                    "That is so for the smallest volume already, so it does not help to risk less.",
                     unconstrained_volume=volume, guardrail_rule=limit["guardrail_rule"],
                 )
             sizing.update(unconstrained_volume=volume, guardrail_rule=limit["guardrail_rule"])
             volume, rounding = fitting, "clamped_to_guardrail_max_volume"
-            notes.append(reason)
+            notes.append(" ".join(limit["violations"]))
 
     def status_with(lots: float) -> str:
         return _margin_status_after(account, _margin(gateway, side, request.symbol, lots, entry), lots * loss)
