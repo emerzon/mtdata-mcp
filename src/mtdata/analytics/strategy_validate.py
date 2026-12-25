@@ -154,7 +154,8 @@ def _forecast_signal(  # noqa: C901
                 timeframe=timeframe,
                 method=method,
                 horizon=candidate.horizon,
-                lookback=model_lookback,
+                # Only if one is given: the methods of an ensemble have different ones.
+                lookback=candidate.params.get("lookback"),
                 as_of=format_epoch_utc(bar_close_epoch(history["time"].iloc[-1], timeframe)),
                 params=params,
                 quantity="price",

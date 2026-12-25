@@ -66,6 +66,15 @@ def test_training_history_defaults_to_that_of_a_live_forecast(monkeypatch, metho
     assert bars[-1] == 1_000
 
 
+def test_each_method_of_an_ensemble_learns_from_as_much_as_in_a_live_forecast():
+    # analog looks for matches in 5,000 bars. drift, which learns from 1,000, got all of them here, but not live.
+    rises, falls = np.linspace(100, 200, 4_500), np.linspace(200, 160, 1_000)
+    noise = np.random.default_rng(2).normal(0, 0.01, 5_500)
+    candidate = _candidate("ensemble", horizon=HORIZON, params={"methods": "analog,drift", "weights": "0,1"})
+    signal = _forecast_signal(bars_from(np.r_[rises, falls] + noise), candidate, "TEST", "H1", first_signal=5_480)
+    assert signal.dropna().tolist() == [-1.0]
+
+
 @pytest.mark.parametrize("path", [[101], [np.nan, 101], [[101, 102]], [100, 101, 102]])
 def test_an_incomplete_price_path_gives_no_signal(monkeypatch, path):
     execute = _forecasting(monkeypatch, lambda **_: {"forecast_price": path, "expected_return": 0.05})
