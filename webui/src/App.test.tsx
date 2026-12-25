@@ -89,6 +89,19 @@ describe('menus and panels', () => {
   })
 })
 
+describe('an answer that a panel cannot draw', () => {
+  it('leaves the rest of the page usable', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {}) // where React reports it
+    const { press, bars } = await openWorkspace({ methods: { methods: [null] } })
+    await press('Forecast')
+    expect(await screen.findByText('The forecast panel cannot be shown.')).toBeTruthy()
+    expect(bars()).toBe(121)
+    await press('Watch')
+    expect(screen.queryByText('The forecast panel cannot be shown.')).toBeNull()
+    expect(screen.getByRole('dialog', { name: 'Watchlist radar' })).toBeTruthy()
+  })
+})
+
 describe('symbol search', () => {
   async function openSearch(search: (text: unknown) => unknown) {
     const page = await openWorkspace({ instruments: ({ params }: SentRequest) => search(params.search) })

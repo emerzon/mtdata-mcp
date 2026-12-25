@@ -2,8 +2,8 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { answers } from './test/answers'
-import { Failure, sentTo, type SentRequest } from './test/page'
-import { openWorkspace } from './test/workspace'
+import { Failure, sentTo, serve, type SentRequest } from './test/page'
+import { API, openWorkspace } from './test/workspace'
 
 vi.mock('./components/OHLCChart')
 
@@ -55,9 +55,7 @@ describe('a live order', () => {
     let answer = (_order: unknown) => {}
     const form = await openOrderForm(() => new Promise((resolve) => { answer = resolve }))
     await form.press('Close tools panel')
-    await form.press('Levels')
-    await form.user.click(screen.getByRole('switch', { name: 'Open exposure' }))
-    await form.user.keyboard('{Escape}')
+    await form.toggleLevel('Open exposure')
     await waitFor(() => expect(sentTo(form.sent, 'exposure')).toHaveLength(1))
     await form.press('Tools')
     await form.sendLive()
@@ -74,6 +72,21 @@ describe('a live order', () => {
     expect(screen.getByLabelText<HTMLInputElement>(/^Dry Run/).value).toBe('true')
     await form.press('I have seen this')
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('keeps its outcome on the page even if the rest breaks', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {}) // where React reports it
+    const form = await openOrderForm(() => {
+      serve({ ...API, exposure: { positions: 5 } })
+      return answers.order_filled
+    })
+    await form.press('Close tools panel')
+    await form.toggleLevel('Open exposure')
+    await form.press('Tools')
+    await form.sendLive()
+    expect(await screen.findByText('This page cannot be shown.')).toBeTruthy()
+    expect(screen.getByText('trade_place EURUSD BUY 0.1')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'I have seen this' })).toBeTruthy()
   })
 
   it('sends no second order before the outcome of the first was seen, and then only after another preview', async () => {

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ChartMessages } from './components/ChartMessages'
 import { ChartToolbar, type PanelName } from './components/ChartToolbar'
 import { ChartWorkspaceStatusView } from './components/ChartWorkspaceStatus'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { ForecastPanel } from './components/ForecastPanel'
 import { IdeaPanel } from './components/IdeaPanel'
 import { LiveRunNotice } from './components/LiveRunNotice'
@@ -9,16 +10,29 @@ import { OHLCChart } from './components/OHLCChart'
 import { RadarPanel } from './components/RadarPanel'
 import { ToolsRunnerPanel } from './components/ToolsRunnerPanel'
 import { useChartWorkspace } from './features/chart-workspace/useChartWorkspace'
-import { useLiveRun } from './hooks/useLiveRun'
+import { useLiveRun, type LiveRun } from './hooks/useLiveRun'
 import { useViewportBreakpoint } from './hooks/useViewportBreakpoint'
 import { resolveChartWorkspaceStatus } from './lib/workspaceStatus'
 
 export default function App() {
+  // Above the rest: whatever breaks there, the outcome of an order stays on the screen.
+  const liveRun = useLiveRun()
+  return (
+    <>
+      <ErrorBoundary name="This page">
+        <Workspace liveRun={liveRun} />
+      </ErrorBoundary>
+      <LiveRunNotice run={liveRun} />
+    </>
+  )
+}
+
+function Workspace({ liveRun }: { liveRun: LiveRun }) {
   const [openPanel, setOpenPanel] = useState<PanelName | null>(null)
   const workspace = useChartWorkspace()
   const layoutBreakpoint = useViewportBreakpoint()
-  const liveRun = useLiveRun()
   const { symbol, timeframe, bars } = workspace
+  const chart = `${symbol} ${timeframe}`
 
   const status = resolveChartWorkspaceStatus({
     symbol,
@@ -38,34 +52,38 @@ export default function App() {
       />
 
       <main className="relative flex min-h-0 flex-1">
-        <RadarPanel
-          {...panel('radar')}
-          symbol={symbol}
-          onSelectSymbol={workspace.openSymbol}
-          onComposeIdea={(name) => {
-            workspace.openSymbol(name)
-            workspace.idea.compose(name)
-            setOpenPanel('idea')
-          }}
-        />
+        <ErrorBoundary name="The watchlist" retryOn={openPanel}>
+          <RadarPanel
+            {...panel('radar')}
+            symbol={symbol}
+            onSelectSymbol={workspace.openSymbol}
+            onComposeIdea={(name) => {
+              workspace.openSymbol(name)
+              workspace.idea.compose(name)
+              setOpenPanel('idea')
+            }}
+          />
+        </ErrorBoundary>
 
         <section className="relative min-w-0 flex-1" aria-label="Chart" data-chart-surface>
-          <OHLCChart
-            chart={`${symbol} ${timeframe}`}
-            data={bars}
-            decimals={workspace.decimals}
-            onAnchor={workspace.setAnchor}
-            onStartReached={workspace.loadOlder}
-            startNote={
-              workspace.isLoadingOlder
-                ? 'Loading older bars…'
-                : workspace.isComplete ? 'Start of the available history' : undefined
-            }
-            anchorTime={workspace.anchor}
-            overlays={workspace.chartOverlays}
-            priceLines={workspace.priceLines}
-            clock={workspace.clock}
-          />
+          <ErrorBoundary name="The chart" retryOn={chart}>
+            <OHLCChart
+              chart={chart}
+              data={bars}
+              decimals={workspace.decimals}
+              onAnchor={workspace.setAnchor}
+              onStartReached={workspace.loadOlder}
+              startNote={
+                workspace.isLoadingOlder
+                  ? 'Loading older bars…'
+                  : workspace.isComplete ? 'Start of the available history' : undefined
+              }
+              anchorTime={workspace.anchor}
+              overlays={workspace.chartOverlays}
+              priceLines={workspace.priceLines}
+              clock={workspace.clock}
+            />
+          </ErrorBoundary>
           {status.kind === 'ready' && (
             <ChartMessages
               errors={workspace.workspaceErrors}
@@ -81,11 +99,16 @@ export default function App() {
           <ChartWorkspaceStatusView status={status} onReload={workspace.reload} />
         </section>
 
-        <ForecastPanel {...panel('forecast')} workspace={workspace} />
-        <IdeaPanel {...panel('idea')} workspace={workspace} />
-        <ToolsRunnerPanel {...panel('tools')} symbol={symbol} timeframe={timeframe} live={liveRun} />
+        <ErrorBoundary name="The forecast panel" retryOn={openPanel}>
+          <ForecastPanel {...panel('forecast')} workspace={workspace} />
+        </ErrorBoundary>
+        <ErrorBoundary name="The idea panel" retryOn={openPanel}>
+          <IdeaPanel {...panel('idea')} workspace={workspace} />
+        </ErrorBoundary>
+        <ErrorBoundary name="The tools panel" retryOn={openPanel}>
+          <ToolsRunnerPanel {...panel('tools')} symbol={symbol} timeframe={timeframe} live={liveRun} />
+        </ErrorBoundary>
       </main>
-      <LiveRunNotice run={liveRun} />
     </div>
   )
 }
