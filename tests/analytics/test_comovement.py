@@ -45,8 +45,9 @@ def test_a_price_of_zero_gives_no_infinite_move(transform, values):
     ([0, 4, 24, 28, 48, 52, 72, 76], 4 * HOUR, [1] * 7),  # And two H4 bars, whether the first day is whole or not.
     ([4, 24, 28, 48, 52, 72, 76], 4 * HOUR, [1] * 6),
     ([0, 4, 24, 28], 4 * HOUR, [1, 5, 1]),
+    ([0, 1, 24, 25, 48], HOUR, [1, 23, 1, 23]),  # Two stocks that share two hours a day: tomorrow is no hour away.
 ])
-def test_moves_over_gaps_span_several_bars_if_most_do_not(hours, seconds, spans):
+def test_moves_over_gaps_span_several_bars_unless_all_bars_are_so_long(hours, seconds, spans):
     prices = _prices(range(1, len(hours) + 1), range(1, len(hours) + 1))
     pair = compare(np.array(hours) * float(HOUR), prices, "diff", seconds)
     assert pair.spans.tolist() == spans

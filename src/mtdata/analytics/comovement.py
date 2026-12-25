@@ -19,7 +19,7 @@ from ..utils.statistics import Correlation, correlation_test
 
 LEVELS = ("level", "log_level")
 CONFIDENCE = 0.95  # that all intervals of an answer are right at the same time
-_DAY = 86_400
+_FOUR_HOURS, _DAY = 14_400, 86_400
 # Moves over gaps are mentioned if they hold more of the variance than this. In 1,663 stored windows of 500 bars,
 # leaving them out changed the correlation by 0.19 at the median then, and by 0.007 otherwise.
 _MUCH_OF_THE_VARIANCE = 0.3
@@ -38,11 +38,10 @@ def compare(times: np.ndarray, prices: np.ndarray, transform: str, seconds: int)
     """Match prices before taking their changes, so that both changes of a row cover the same time.
 
     A move over a night, a weekend or a missing bar spans more than one bar. From a day on, every move contains a night,
-    so all of them count as one bar. So they do if about half of them or more are longer than a bar, like those of a
-    stock on H4, which has two bars a day, or on H8.
+    so all of them count as one bar. So do those of a stock from H4 on, where it has one or two bars a day.
     """
     spans = np.maximum(1, np.rint(np.diff(times) / seconds)).astype(int)
-    if seconds >= _DAY or np.mean(spans == 1) < 0.6:
+    if seconds >= _DAY or seconds >= _FOUR_HOURS and np.mean(spans == 1) < 0.6:
         spans = np.ones_like(spans)
     if transform in LEVELS:
         logs = transform == "log_level"
