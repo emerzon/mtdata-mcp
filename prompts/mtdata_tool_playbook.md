@@ -208,6 +208,10 @@ is the baseline risk warning for leveraged short-horizon operation.
   `order_queued` or `order_send_ambiguous` the order may still be filled. After
   `protection_not_applied`, `protection_not_verified`, or `position_levels_lost`,
   make sure at once that the position has its stop, or is closed.
+- `trade_modify` shows the old and the new value of everything that changes. The
+  warnings `stop_widened` and `stop_removed` mean that more can be lost than
+  before. After a live change, `verification_status=pending` means accepted but
+  not visible yet: look again, and do not send it twice.
 - `trade_close` closes positions, and cancels pending orders only with
   `target=pending`. `target=all_exposure` does both and reports success only if
   nothing in the scope is left; `positions_left` and `pending_orders_left` name
@@ -219,6 +223,8 @@ is the baseline risk warning for leveraged short-horizon operation.
 - `ticket_changed` names the new ticket of a position. After a reversal it has
   the other direction, so check it before you close it. `net_pnl` leaves out the
   commission for opening; `trade_journal_analyze` includes it.
+- Count the bars of a time stop from `open_time` in `trade_get_open`. A partial
+  close does not change it, only `last_volume_change`.
 - `error_code=cancelled_before_send` means that nothing reached the broker: the
   call was cancelled, or had to wait too long for MetaTrader. Refresh the quote
   and check the setup before you send it again; its idempotency key is free.
