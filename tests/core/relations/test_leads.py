@@ -58,6 +58,18 @@ def test_markets_that_move_in_the_same_bar_have_no_leader(market, pair):
     )
 
 
+def test_the_answer_shows_the_correlation_at_the_best_lag(market):
+    """best_lag had the largest correlation, and best_nonzero the clearest one. In 23% of answers, they differed."""
+    market, lags = market(), []
+    for seed in range(10):
+        market.draw(dict(zip("AB", np.random.default_rng(seed).normal(size=(2, 520)))))
+        answer = lead("A", "B", max_lag=5)
+        both = {row["lag"]: abs(row["correlation"]) for row in (answer["zero_lag"], answer["best_nonzero"])}
+        assert both[answer["best_lag"]] == max(both.values())
+        lags.append(answer["best_lag"])
+    assert 0 in lags and len(set(lags)) > 3
+
+
 @pytest.mark.parametrize("transform", ["level", "log_level"])
 def test_prices_have_no_leader_because_nothing_is_tested(market, transform):
     """The answer said that nothing was tested, and still named a leader in every fourth call with unrelated prices."""

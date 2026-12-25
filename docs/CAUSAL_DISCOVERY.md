@@ -182,11 +182,12 @@ markets often look related, because both wander. So these tools test nothing the
 |-------|---------|
 | `samples` | How many bars or moves were compared |
 | `gap_moves`, `gap_variance_pct` | How many moves went over a night, a weekend or a missing bar, and which share of the movement they held, in the market where it was larger. Shown above 30% |
-| `best_lag` | At which lag the correlation is strongest. With a positive one, the first symbol moves first |
 | `zero_lag`, `best_nonzero` | The correlation in the same bar, and the clearest one at another lag. It is `significant` if its interval leaves out 0 |
+| `best_lag` | The lag of the stronger one of these two. With a positive lag, the first symbol moves first |
 | `cause`, `effect`, `lag` | The past `lag` moves of the cause help to predict the next one of the effect |
 | `p_value` | How likely chance alone gives such a result. It is corrected for everything that the call has tested |
 | `log_price_beta` | By how many percent the `dependent` price changed when the `hedge` price changed by 1%. With `--transform level`, `hedge_ratio` tells it in units of price. Neither is a ratio of lots: contract sizes and currencies come on top |
+| `spread_zscore` | How far the last spread is from its mean, in standard deviations. Above 0, the `dependent` price is high compared with the `hedge` |
 | `cointegration_rank`, `cointegrating_vectors` | How many relations `johansen` found, and the weights of the prices in each. The sum weighted like that kept returning to a mean |
 | `data_quality` | Only if symbols or pairs are missing: how many |
 
@@ -202,9 +203,9 @@ spread by the `spread_formula` of `cointegration_test`.
   call. The more you test at once, the stronger a relation has to be.
 - **Some leads are echoes.** Two markets that move together, and give back a part of each move in the next bar, seem to
   lead each other. So a lead counts only if it says more than the follower's own past.
-- **A lag is a distance in time.** With bars below D1, the last move of a day is not compared with the first one of the
-  next day. Hourly bars of a stock therefore have only a few lags, and a warning names the others. From D1 on, Monday
-  follows Friday.
+- **A lag is a distance in time.** Below D1, the last move of a day is not compared with the first one of the next day.
+  Hourly bars of a stock therefore have only a few lags, and a warning names the others. From D1 on, Monday follows
+  Friday. On H4 and H8, a stock has only one or two bars a day, so there, too, each bar follows the one before.
 - **A price that returns to a mean by itself is cointegrated with nothing.** Each price is checked for that first, with
   the trend that you chose (ADF test, level 1%), and left out then.
 - **It matters which price is explained by the other.** `engle_granger` tests both ways, takes the better one, and
@@ -218,7 +219,7 @@ spread by the `spread_formula` of `cointegration_test`.
 - Pairs that cannot be compared are named in a warning, for example because they share too few bars, or because one
   price did not move.
 - One call compares up to 2,000 pairs, which 63 symbols have, and loads up to 1,000,000 bars. `cointegration_test` takes
-  longest: about 7 seconds for 28 symbols with 500 bars, but 2 minutes with 5,000.
+  longest: less than 10 seconds for 28 symbols with 500 bars, but about 2 minutes with 5,000.
 
 ## See also
 

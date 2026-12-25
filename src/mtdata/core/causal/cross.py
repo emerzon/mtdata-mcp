@@ -65,6 +65,7 @@ def _find_lead(request: CrossCorrelationRequest, basket: Basket) -> Dict[str, An
             f"min_overlap={request.min_overlap}.", code="insufficient_overlap", remediation="Raise window_bars.",
         )
     tested = request.transform not in LEVELS
+    same_bar = next((row for row in rows if row.lag == 0), None)
     others = [row for row in rows if row.lag]
     best = min(others, key=lambda row: (row.found.p_value, -abs(row.found.value)), default=None)
     warnings, leader, follower = [], None, None
@@ -101,7 +102,8 @@ def _find_lead(request: CrossCorrelationRequest, basket: Basket) -> Dict[str, An
         verdict = "No other lag than 0 was tested."
     if untested := _untested([row.lag for row in rows], request.max_lag):
         warnings.append(untested)
-    strongest = max(rows, key=lambda row: abs(row.found.value))
+    # Of these two, so that the interval of best_lag is always in the answer.
+    strongest = max(filter(None, (same_bar, best)), key=lambda row: abs(row.found.value))
     context = {
         "method": request.method,
         "transform": request.transform,
@@ -116,7 +118,7 @@ def _find_lead(request: CrossCorrelationRequest, basket: Basket) -> Dict[str, An
         "leader": leader,
         "follower": follower if leader else None,
         "best_lag": strongest.lag,
-        "zero_lag": next((_shown(row, tested=tested) for row in rows if row.lag == 0), None),
+        "zero_lag": same_bar and _shown(same_bar, tested=tested),
         "best_nonzero": best and {**_shown(best, tested=tested), **({"significant": significant} if tested else {})},
         "lag_convention": f"With a positive lag, {names[0]} moves first.",
         **({"items": [_shown(row, tested=tested) for row in rows]} if request.is_full else {}),
