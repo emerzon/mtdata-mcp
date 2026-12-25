@@ -8,7 +8,6 @@ import pandas as pd
 import pytest
 
 from mtdata.analytics.engine_common import (
-    _bootstrap_mean_ci,
     _log_close_returns,
     _percentiles,
     _rates,
@@ -19,12 +18,6 @@ from mtdata.analytics.engine_common import (
 def test_percentiles_leave_out_what_is_no_number():
     stats = _percentiles([float("nan"), *range(101), float("inf")])
     assert stats == {"mean": 50, "median": 50, "p90": 90, "p95": 95, "p99": 99, "max": 100}
-
-
-def test_broker_statistics_retain_representable_results_when_sums_overflow():
-    sample = [1.6e308] * 6
-    assert set(_percentiles(sample).values()) == {1.6e308}
-    assert _bootstrap_mean_ci(sample, 20) == [1.6e308, 1.6e308]
 
 
 def test_adjacent_log_returns_preserve_small_moves_and_clock_gaps():

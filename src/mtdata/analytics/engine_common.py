@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from datetime import datetime, timedelta, timezone
 from functools import partial
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -148,36 +148,6 @@ def _percentiles(values: Iterable[float]) -> Dict[str, Optional[float]]:
         "max": float(np.max(arr)),
     }
 
-
-
-def _circular_block_bootstrap_means(
-    values: Sequence[float],
-    samples: int,
-    seed: int = 42,
-    *,
-    min_block_size: int = 1,
-) -> Optional[np.ndarray]:
-    arr = np.asarray(values, dtype=float)
-    arr = arr[np.isfinite(arr)]
-    if len(arr) < 5:
-        return None
-    rng = np.random.default_rng(seed)
-    block = max(int(min_block_size), int(round(math.sqrt(len(arr)))))
-    means = []
-    for _ in range(int(samples)):
-        starts = rng.integers(0, len(arr), size=math.ceil(len(arr) / block))
-        draw = np.concatenate([arr[(start + np.arange(block)) % len(arr)] for start in starts])[: len(arr)]
-        with np.errstate(over="ignore", invalid="ignore"):
-            average = float(np.mean(draw))
-        means.append(average if math.isfinite(average) else sample_mean(draw))
-    return np.asarray(means, dtype=float)
-
-
-def _bootstrap_mean_ci(values: Sequence[float], samples: int, seed: int = 42) -> Optional[List[float]]:
-    means = _circular_block_bootstrap_means(values, samples, seed)
-    if means is None:
-        return None
-    return np.quantile(means, (0.025, 0.975)).tolist()
 
 
 def _log_price_returns(prices: pd.Series) -> pd.Series:

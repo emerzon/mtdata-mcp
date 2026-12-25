@@ -240,15 +240,8 @@ def compact_metrics(metrics: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     if not isinstance(metrics, dict):
         return {}
     out = dict(metrics)
-    sample_warning = out.pop("sample_warning", None)
-    notice = out.get("sample_notice")
-    if sample_warning and not isinstance(notice, dict):
-        notice = out["sample_notice"] = {
-            "code": "annualization_suppressed_low_sample",
-            "trades_observed": out.get("trades_observed"),
-            "minimum_trades": out.get("min_trades_for_annualization"),
-        }
-    if isinstance(notice, dict) and notice.get("code") == "annualization_suppressed_low_sample":
+    out.pop("sample_warning", None)
+    if (out.get("sample_notice") or {}).get("code") == "annualization_suppressed_low_sample":
         out["metrics_reliability"] = "low"
         out["metrics_reliability_reason"] = "low_sample"
         for key in _LOW_SAMPLE_METRICS:
