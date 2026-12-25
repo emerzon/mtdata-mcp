@@ -33,9 +33,6 @@ class Broker(Terminal):
         self.depth = float("inf")  # Lots that the market can take at once.
         self.lag = 0.0  # Seconds until the lists of positions, orders and deals show what the broker has done.
         self.refuses: Callable[[dict], int] = lambda _request: 0  # A standing reason to refuse some requests.
-        self.first_quote_after = 0.0  # Seconds that a symbol needs after it was switched on.
-        self.error = (1, "Success")
-        self._selected: dict[str, float] = {}
         self._late: list[tuple[float, int, float, float]] = []
         self._shown: list[tuple[float, dict[str, list]]] = []
         self._number = 1000
@@ -86,9 +83,6 @@ class Broker(Terminal):
 
     # --- the MetaTrader5 package
 
-    def last_error(self):
-        return self.error if self.answers else (-10004, "No IPC connection")
-
     def terminal_info(self):
         self.error = (1, "Success")
         return SimpleNamespace(
@@ -109,58 +103,35 @@ class Broker(Terminal):
             margin_so_call=100.0, margin_so_so=50.0,
         )
 
-    def symbol_select(self, name, enable=True):
-        if enable and name in self.symbols and not self.symbols[name].visible:
-            self._selected[name] = self.now
-        return super().symbol_select(name, enable)
-
     def _info(self, name):
         info = super()._info(name)
         info.spread = round((info.ask - info.bid) / info.point)
         return info
 
-    def symbol_info_tick(self, name):
-        tick = super().symbol_info_tick(name)
-        info = self.symbols.get(name)
-        if tick is not None and self.first_quote_after and (
-            not info.visible or self.now - self._selected.get(name, 0.0) < self.first_quote_after
-        ):
-            return tick._replace(time=0, time_msc=0, bid=0.0, ask=0.0)
-        return tick
-
     def _ticks(self, name, epochs):
-        info, rows = self.symbols[name], super()._ticks(name, epochs)
-        rows["ask"] = getattr(info, "ask", info.price + info.spread_points * info.point)
+        rows = super()._ticks(name, epochs)
+        rows["ask"] = self._market(name)[1]
         return rows
 
-    def positions_get(self, **filters):
-        if not self.answers:
-            return None
+    def _market(self, name: str) -> tuple[float, float]:
+        """Bid and ask at the server, whether the terminal shows the symbol or not."""
+        info = self.symbols[name]
+        return info.price, getattr(info, "ask", info.price + info.spread_points * info.point)
+
+    def _listed(self, name: str) -> list:
+        """What the terminal shows at this moment. With a ``lag`` that is older than what the broker knows."""
         due = [late for late in self._late if late[0] <= self.now]
         self._late = [late for late in self._late if late[0] > self.now]
         for _at, ticket, sl, tp in due:
             self._change(ticket, sl=sl, tp=tp)
-        return tuple(self._valued(row) for row in self._filtered(self._listed("positions"), filters))
-
-    def orders_get(self, **filters):
-        return self._filtered(self._listed("orders"), filters) if self.answers else None
-
-    def history_deals_get(self, *window, **selector):
-        actual, self.deals = self.deals, self._listed("deals")
-        try:
-            return super().history_deals_get(*window, **selector)
-        finally:
-            self.deals = actual
-
-    def _listed(self, name: str) -> list:
-        """What the terminal shows at this moment. With a ``lag`` that is older than what the broker knows."""
         self._shown = [(until, lists) for until, lists in self._shown if until > self.now]
-        return self._shown[0][1][name] if self._shown else getattr(self, name)
+        rows = self._shown[0][1].get(name) if self._shown else None
+        rows = getattr(self, name) if rows is None else rows
+        return [self._valued(row) for row in rows] if name == "positions" else rows
 
     def _valued(self, row):
-        """A position at the current price."""
-        tick = self.symbol_info_tick(row.symbol)
-        price = (tick.bid if row.type == BUY else tick.ask) or row.price_open
+        """A position at the current price: the bid for a long one (0), the ask for a short one (1)."""
+        price = self._market(row.symbol)[row.type] or row.price_open
         profit = self.order_calc_profit(row.type, row.symbol, row.volume, row.price_open, price)
         return row._replace(price_current=price, profit=round(profit, 2))
 
@@ -393,7 +364,7 @@ class Broker(Terminal):
     def _end_order(self, order: Any, state: int) -> None:
         """Move a pending order to the history: 2 is cancelled, 4 filled."""
         self.old_orders.append(self.row("HistoryOrder", **{
-            **order._asdict(), "state": state, "time": order.time_setup, "time_done": int(self.now),
+            **order._asdict(), "state": state, "time_done": int(self.now),
         }))
 
     def fill(self, ticket: int) -> None:

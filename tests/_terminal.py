@@ -73,8 +73,18 @@ def _epoch(value) -> float:
     return value.timestamp() if hasattr(value, "timestamp") else float(value)
 
 
+class Served(SimpleNamespace):
+    """A deal, order or position as the package hands it out: with ``_asdict``, but without ``_replace``."""
+
+    def _asdict(self) -> dict:
+        return dict(vars(self))
+
+
 class Terminal(ModuleType):
-    """``offset`` gives the broker's clock minus UTC, ``pc_error`` what the PC clock shows minus the truth."""
+    """``offset`` gives the broker's clock minus UTC, ``pc_error`` what the PC clock shows minus the truth.
+
+    Deals and orders carry the broker's time. With a PC clock that is slow, a new one lies in the future of the PC.
+    """
 
     def __init__(self, now: str, *, offset=new_york_plus_7, pc_error: float = 0.0):
         super().__init__("MetaTrader5")
@@ -90,6 +100,7 @@ class Terminal(ModuleType):
         self.calls: list[str] = []
         self.lookups: list[int | None] = []  # reads of the history: the ticket that was asked for, or None for a period
         self.error = (1, "Success")
+        self.first_quote_after = 0.043  # Seconds from switching a hidden symbol on to its first quote. Until then: zeros.
 
     # --- what tests set up
 
@@ -97,14 +108,15 @@ class Terminal(ModuleType):
         return epoch + self.offset(epoch)
 
     def add(self, name: str, *, price: float = 1.1, last_quote: str | None = None, every: float = 1.0, **info):
-        """Add a symbol that is quoted every ``every`` seconds, until ``last_quote`` if that is given."""
+        """Add a symbol with a quote every ``every`` seconds (0.37, for example), until ``last_quote`` if that is given."""
         self.symbols[name] = SimpleNamespace(**{
             "name": name, "path": "Forex\\Majors", "description": "", "exchange": "", "visible": True,
             "select": True, "digits": 5, "point": 1e-5, "trade_mode": 4, "chart_mode": 0, "trade_calc_mode": 0,
             "trade_tick_size": 1e-5, "trade_tick_value": 1.0, "trade_contract_size": 100_000.0,
             "volume_min": 0.01, "volume_max": 100.0, "volume_step": 0.01, "currency_base": name[:3],
             "currency_profit": "USD", "currency_margin": "USD",
-            "price": price, "last_quote": utc(last_quote) if last_quote else None, "every": every, **info,
+            "price": price, "last_quote": utc(last_quote) if last_quote else None, "every": every, "shown_since": 0.0,
+            **info,
         })
         return self
 
@@ -124,7 +136,7 @@ class Terminal(ModuleType):
     @staticmethod
     def row(kind: str = "Deal", **fields) -> tuple:
         """A deal, order or position with times in UTC."""
-        for field in [name for name in fields if name.startswith("time") and not name.endswith("_msc")]:
+        for field in [name for name in ("time", "time_update", "time_setup", "time_done") if name in fields]:
             fields.setdefault(f"{field}_msc", int(fields[field] * 1000))
         return namedtuple(kind, fields)(**fields)
 
@@ -162,10 +174,15 @@ class Terminal(ModuleType):
         return None
 
     def last_error(self):
-        return self.error
+        return self.error if self.answers else (-10004, "No IPC connection")
+
+    def _hand_out(self, result, error=(1, "Success")):
+        """Each call leaves its error behind for last_error, also if there was none."""
+        self.error = error
+        return result
 
     def terminal_info(self):
-        return SimpleNamespace(connected=self.connected, trade_allowed=True, tradeapi_disabled=False)
+        return self._hand_out(SimpleNamespace(connected=self.connected, trade_allowed=True, tradeapi_disabled=False))
 
     def account_info(self):
         return self.account
@@ -184,19 +201,29 @@ class Terminal(ModuleType):
         return self._info(name) if self.answers and name in self.symbols else None
 
     def _info(self, name):
-        tick = self.symbol_info_tick(name)
-        return SimpleNamespace(**{**vars(self.symbols[name]), "time": tick.time, "bid": tick.bid, "ask": tick.ask})
+        """The settings of a symbol and its quote, with a time in whole seconds."""
+        tick = self.symbol_info_tick(name) or Served(time=0, bid=0.0, ask=0.0)
+        return self._hand_out(
+            SimpleNamespace(**{**vars(self.symbols[name]), "time": tick.time, "bid": tick.bid, "ask": tick.ask})
+        )
 
     def symbol_select(self, name, enable=True):
-        if name in self.symbols:
-            self.symbols[name].visible = bool(enable)
-        return name in self.symbols
+        info = self.symbols.get(name)
+        if info is not None:
+            if enable and not info.visible:
+                info.shown_since = self.now
+            info.visible = bool(enable)
+        return info is not None
 
     def symbol_info_tick(self, name):
-        if name not in self.symbols or not self.answers:
+        if not self.answers:
             return None
-        ticks = self._ticks(name, [self._quoted(name)])
-        return namedtuple("Tick", TICKS.names)(*ticks[0].tolist())
+        info = self.symbols.get(name)
+        if info is None or not info.visible:
+            return self._hand_out(None, (-4, "Terminal: Not found"))
+        is_late = self.now - info.shown_since < self.first_quote_after
+        ticks = np.zeros(1, TICKS) if is_late else self._ticks(name, [self._quoted(name)])
+        return self._hand_out(namedtuple("Tick", TICKS.names)(*ticks[0].tolist()))
 
     def _ticks(self, name, epochs) -> np.ndarray:
         info = self.symbols[name]
@@ -239,47 +266,57 @@ class Terminal(ModuleType):
         """The rows with times on the terminal's clock, as far as they have happened."""
         served = []
         for row in rows:
+            fields = row._asdict()
             times = {
                 field: int(self.raw(value / 1000) * 1000) if field.endswith("_msc") else int(self.raw(value))
-                for field, value in row._asdict().items() if field.startswith("time") and value
+                for field, value in fields.items() if field.startswith("time") and value
             }
-            if getattr(row, "time", getattr(row, "time_setup", 0)) <= self.now:
-                served.append(row._replace(**times))
+            if (fields.get("time") or fields.get("time_done") or fields.get("time_setup") or 0) <= self.now:
+                served.append(Served(**{**fields, **times}))
         return tuple(served)
 
+    def _listed(self, name: str) -> list:
+        """The positions, orders, deals or old_orders that the terminal knows at this moment."""
+        return getattr(self, name)
+
     def positions_get(self, **filters):
-        return self._filtered(self.positions, filters)
+        return self._filtered("positions", filters)
 
     def orders_get(self, **filters):
-        return self._filtered(self.orders, filters)
+        return self._filtered("orders", filters)
 
-    def _filtered(self, rows, filters):
-        return tuple(row for row in self._served(rows) if all(getattr(row, key) == value for key, value in filters.items()))
-
-    def _past(self, rows, window, position, ticket, order_field):
-        """MetaTrader looks up a position, or an order by its ticket, without dates.
-
-        It answers None if it knows no such order among those that have ended.
-        """
-        self.error = (1, "Success")
-        self.lookups.append(position or ticket)
-        served = self._served(rows)
-        if position is not None:
-            return tuple(row for row in served if row.position_id == position)
-        if ticket is not None:
-            found = tuple(row for row in served if getattr(row, order_field) == ticket)
-            if found or any(order.ticket == ticket for order in self.old_orders):
-                return found
-            self.error = (-2, "Terminal: Invalid params")
+    def _filtered(self, name, filters):
+        if not self.answers:
             return None
-        start, end = map(_epoch, window)
-        return tuple(row for row in served if start <= row.time <= end)
+        if "symbol" in filters and filters["symbol"] not in self.symbols:
+            return self._hand_out(None, (-4, "Terminal: Not found"))
+        rows = self._served(self._listed(name))
+        return self._hand_out(tuple(
+            row for row in rows if all(getattr(row, field) == value for field, value in filters.items())
+        ))
+
+    def _past(self, name, window, position, ticket, order_field, time_field):
+        """MetaTrader looks up a position, or an order by its ticket, without dates. In a period, an order's end counts."""
+        if not self.answers:
+            return None
+        self.lookups.append(position or ticket)
+        rows = self._served(self._listed(name))
+        if position is not None:
+            rows = tuple(row for row in rows if row.position_id == position)
+        elif ticket is not None:
+            rows = tuple(row for row in rows if getattr(row, order_field) == ticket)
+            if not rows and all(order.ticket != ticket for order in self._listed("old_orders")):
+                return self._hand_out(None, (-2, "Terminal: Invalid params"))  # No order of this number has ended.
+        else:
+            start, end = map(_epoch, window)
+            rows = tuple(row for row in rows if start <= getattr(row, time_field) <= end)
+        return self._hand_out(rows)
 
     def history_deals_get(self, *window, position=None, ticket=None):
-        return self._past(self.deals, window, position, ticket, "order")
+        return self._past("deals", window, position, ticket, "order", "time")
 
     def history_orders_get(self, *window, position=None, ticket=None):
-        return self._past(self.old_orders, window, position, ticket, "ticket")
+        return self._past("old_orders", window, position, ticket, "ticket", "time_done")
 
     def order_send(self, request):
         self.sent.append(dict(request))
