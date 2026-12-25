@@ -8,16 +8,16 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 
 | File | Lines | Purpose |
 |------|-------|---------|
-| `forecast_engine.py` | 2060 | Main orchestrator: prep → run → post-process |
+| `forecast_engine.py` | 2055 | Main orchestrator: prep → run → post-process |
 | `price_range.py` | 71 | Range around price and return forecasts, from recent volatility |
 | `range_check.py` | 64 | Tests that range on past forecasts and corrects its width (`forecast_conformal_intervals`) |
 | `forecast_preprocessing.py` | 601 | Data cleaning, normalization, feature extraction |
-| `forecast_validation.py` | 611 | Input validation and sanity checks |
+| `forecast_validation.py` | 595 | Input validation and sanity checks |
 | `lookback.py` | — | How much history a method learns from, unless the request says so |
 | `forecast_methods.py` | 208 | Method dispatch helpers |
-| `forecast.py` | 190 | High-level forecast convenience functions |
+| `forecast.py` | 185 | High-level forecast convenience functions |
 | `use_cases/` | — | Forecast use-case orchestration (`compact`, `generate`, `barriers`, `barrier_answers`, `sktime_index`) |
-| `requests.py` | 1069 | Forecast request models |
+| `requests.py` | 1073 | Forecast request models |
 
 ### Method Registry
 
@@ -48,21 +48,21 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 
 | File | Lines | Purpose |
 |------|-------|---------|
-| `volatility.py` | 1627 | Volatility forecasts: requests, history, answers, ensembles |
+| `volatility.py` | 1631 | Volatility forecasts: requests, history, answers, ensembles |
 | `volatility_models.py` | 269 | Volatility estimators without data access (weights, ranges, HAR, GARCH fits) |
-| `volatility_catalog.py` | 310 | Volatility methods, their parameters and the defaults in use |
+| `volatility_catalog.py` | 314 | Volatility methods, their parameters and the defaults in use |
 | `volatility_evidence.py` | 519 | Fingerprints of the numbers behind a volatility forecast, GARCH fit checks |
 | `monte_carlo.py` | 892 | Monte Carlo price simulation |
-| `backtest.py` | 238 | Forecast backtest: request and answer. Trading rules are tested in `analytics/strategy_backtest.py` |
-| `backtest_engine.py` | 513 | Settings, history and repeated forecasts at past points in time, for the backtest and for tuning |
+| `backtest.py` | 236 | Forecast backtest: request and answer. Trading rules are tested in `analytics/strategy_backtest.py` |
+| `backtest_engine.py` | 511 | Settings, history and repeated forecasts at past points in time, for the backtest and for tuning |
 | `backtest_anchors.py` | 206 | Which past points in time are tested |
 | `backtest_runs.py` | 240 | One forecast per method and test point, with the prices that followed |
-| `backtest_scores.py` | 209 | Errors, comparison with the benchmark, verdicts, recommendation |
+| `backtest_scores.py` | 198 | Errors, comparison with the benchmark, verdicts, recommendation |
 | `backtest_trades.py` | 133 | The trades that the forecasts would have led to, at real costs |
-| `backtest_report.py` | 102 | Table of methods and units |
-| `tune.py` | 282 | Search for better settings: finds them at earlier test points, checks them at later ones |
-| `tuning_space.py` | 299 | Settings to try per method, own search spaces, search algorithms (Optuna) |
-| `tuning_report.py` | 346 | Choice between default and tuned settings, answers of the three tools |
+| `backtest_report.py` | 108 | Table of methods and units |
+| `tune.py` | 333 | Search for better settings: finds them at earlier test points, checks them at later ones |
+| `tuning_space.py` | 380 | Settings to try per method, own search spaces, search algorithms (Optuna) |
+| `tuning_report.py` | 376 | Choice between default and tuned settings, answers of the three tools |
 | `quantlib_tools.py` | 645 | Prices and Greeks of barrier options from QuantLib |
 | `option_smile.py` | — | Forward price, volatilities and Greeks that follow from the quotes of a chain |
 | `heston_calibration.py` | — | Heston's model fitted to one expiration |
