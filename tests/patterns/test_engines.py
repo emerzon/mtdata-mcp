@@ -164,10 +164,12 @@ def test_rows_with_turning_points_are_one_shape_if_most_of_them_agree(bars, coun
     assert len(merge_classic_ensemble({"0.8": [first], "1": [second]})) == count
 
 
-def test_a_shape_that_both_engines_find_keeps_its_prices():
-    """The rows of stock_pattern have none and always end at the newest bar, so that they once took the place of ours."""
+@pytest.mark.parametrize("status", ["forming", "completed"])
+def test_a_shape_that_both_engines_find_keeps_its_prices(status):
+    """The rows of stock_pattern have none and end at the newest bar, so that they once took the place of ours. By
+    "completed" it means that the last peak is some bars old, not that anything broke."""
     ours = _shape(10, 90, trigger_price=1.1, points=[{"date": bar, "price": 1.0} for bar in (10, 50, 90)])
-    pattern, = merge_classic_ensemble({"native": [ours], "stock_pattern": [_shape(8, 120)]})
+    pattern, = merge_classic_ensemble({"native": [ours], "stock_pattern": [_shape(8, 120, status)]})
     assert pattern == {**ours, "source_engines": ["native", "stock_pattern"]}
 
 
