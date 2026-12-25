@@ -929,19 +929,11 @@ def _projection_safety_fields(value: dict) -> dict:
                     "ranking_complete"):
             if key in value:
                 out[key] = value[key]
-    for parent in (value, value.get("idea")):
-        if not isinstance(parent, dict):
-            continue
-        flags = {}
-        if "preview_ok" in parent:
-            flags["preview_ok"] = parent["preview_ok"]
-        preview = parent.get("preview")
-        if isinstance(preview, dict) and "preview_ok" in preview:
-            flags["preview"] = {"preview_ok": preview["preview_ok"]}
-        if parent is value:
-            out.update(flags)
-        elif flags:
-            out["idea"] = flags
+    if "preview_ok" in value:
+        out["preview_ok"] = value["preview_ok"]
+    preview = value.get("preview")
+    if isinstance(preview, dict) and "preview_ok" in preview:
+        out["preview"] = {"preview_ok": preview["preview_ok"]}
     return out
 
 

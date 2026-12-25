@@ -56,11 +56,9 @@ def test_partial_failure_survives_row_selection():
     assert complete == {"data": data}
 
 
-@pytest.mark.parametrize("wrapped", [True, False])
 @pytest.mark.parametrize("eligible", [True, False])
-def test_preview_projection_preserves_cli_exit_status(wrapped, eligible):
-    preview = {"preview": {"preview_ok": eligible, "other": 10}}
-    payload = {"success": True, "symbol": "EURUSD", **({"idea": preview} if wrapped else preview)}
+def test_preview_projection_preserves_cli_exit_status(eligible):
+    payload = {"success": True, "symbol": "EURUSD", "preview": {"preview_ok": eligible, "other": 10}}
     projected = _select_output_fields(payload, "symbol")
     assert _result_has_tool_error(projected) is (not eligible)
-    assert (projected["idea"] if wrapped else projected)["preview"] == {"preview_ok": eligible}
+    assert projected["preview"] == {"preview_ok": eligible}
