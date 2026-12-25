@@ -63,23 +63,24 @@ class Event:
     side: Optional[str] = None
     magic: Optional[int] = None
     order: Optional[int] = None
-    positions: FrozenSet[int] = frozenset()  # ticket and identifier of a position
+    positions: FrozenSet[int] = frozenset()  # Ticket and identifier. The identifier is the number of the opening order.
 
     def fits(self, spec: Any) -> bool:
+        orders = {None, self.order} if self.type in _ORDER_EVENTS else {None, self.order, *self.positions}
         return (
             self.type == spec.type
             and str(spec.symbol or self.symbol).upper() == self.symbol.upper()
             and spec.side in (None, self.side)
             and spec.magic in (None, self.magic)
-            and spec.order_ticket in (None, self.order)
-            and (spec.position_ticket is None or spec.position_ticket in self.positions)
+            and spec.order_ticket in orders
+            and spec.position_ticket in {None, *self.positions}
         )
 
 
 def tickets_of(spec: Any) -> Tuple[Optional[int], Optional[int]]:
     """Return the numbers of the order and of the position that a watcher names."""
     order, position = (getattr(spec, name, None) for name in ("order_ticket", "position_ticket"))
-    return (order, position) if spec.type in _ORDER_EVENTS else (None, position)
+    return (order, position) if spec.type in _ORDER_EVENTS else (None, position or order)
 
 
 def _moment(row: Any, name: str) -> Optional[float]:

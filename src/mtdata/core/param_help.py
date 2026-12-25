@@ -1050,7 +1050,7 @@ COMMAND_LINE_FORMS: Dict[tuple[str, str], str] = {
         "Give event names or JSON objects. Supported types (required fields): "
         "order_created/order_filled/order_cancelled (optional symbol, order_ticket, "
         "magic, side=buy|sell); position_opened/position_closed/position_reduced/tp_hit/sl_hit "
-        "(optional symbol, position_ticket, magic, side of the position); pending_near_fill/"
+        "(optional symbol, position_ticket or the order_ticket that opens it, magic, side of the position); pending_near_fill/"
         "stop_threat (distance in price units, optional symbol/ticket/magic/"
         "price_source=auto|bid|ask|mid|last); price_change (threshold_value and "
         "threshold_mode=fixed_pct|ratio_to_baseline|zscore; optional direction=up|down|either; "

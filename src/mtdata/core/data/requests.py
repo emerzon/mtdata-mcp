@@ -588,7 +588,9 @@ class AccountEventSpec(_WatchSpec):
         "order_created", "order_filled", "order_cancelled", "position_opened", "position_closed", "position_reduced",
         "tp_hit", "sl_hit",
     ]
-    order_ticket: Optional[int] = None
+    order_ticket: Optional[int] = Field(
+        None, description="Number of an order. For events of positions, that of the order that opens the position."
+    )
     position_ticket: Optional[int] = None
     magic: Optional[int] = Field(None, description="Magic number, which marks the orders and positions of a strategy.")
     side: Optional[Literal["buy", "sell"]] = Field(

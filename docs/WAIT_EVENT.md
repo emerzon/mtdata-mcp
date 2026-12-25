@@ -135,8 +135,10 @@ MCP assistant instead. See [WEBUI.md](WEBUI.md#do-not-run-these-from-the-browser
 is only for candle-close boundaries and requires top-level `--timeframe`; it
 cannot be used with `--max-wait-seconds`.
 
-Account events (optional `symbol`, `order_ticket`/`position_ticket`, `magic`,
-`side=buy|sell`). If neither they nor the wait have a symbol, the whole account counts:
+Account events (optional `symbol`, `magic`, `side=buy|sell`, and a ticket). Events of
+orders take an `order_ticket`. Events of positions take a `position_ticket`, or the
+`order_ticket` of the order that opens the position, which can still be waiting. If
+neither they nor the wait have a symbol, the whole account counts:
 
 | type | Extra required fields | Example |
 |------|-----------------------|---------|

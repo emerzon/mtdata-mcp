@@ -170,15 +170,41 @@ def test_an_old_fill_counts_on_demand(broker):
     assert (answer["price"], answer["volume"], answer["position_ticket"]) == (1.09, 0.3, 700)
 
 
-@pytest.mark.parametrize("event", ["position_opened", "position_closed", "sl_hit"])
-def test_the_position_of_an_order_that_still_waits_can_be_named_before_it_is_there(broker, event):
+@pytest.mark.parametrize("name", ["position_ticket", "order_ticket"])
+@pytest.mark.parametrize("event, passed", [("position_opened", 5.0), ("position_reduced", 7.0), ("position_closed", 9.0), ("sl_hit", 9.0)])
+def test_the_position_of_an_order_that_still_waits_can_be_named_before_it_is_there(broker, name, event, passed):
+    """Its number is that of the order. As order_ticket it was accepted, but never matched."""
     broker.order(700, sl=1.08)
-    broker.fill(700, after=5)
-    broker.close(700, after=9, reason="SL")
+    broker.order(701, sl=1.08)
+    for ticket, at in ((701, 1), (700, 5)):
+        broker.fill(ticket, after=at)
+        broker.close(ticket, after=at + 2, volume=0.4)
+        broker.close(ticket, after=at + 4, reason="SL")
 
-    answer = broker.watch(*on(700, event))
+    answer = broker.watch({"type": event, name: 700})
 
-    assert (answer["event"], answer["position_ticket"]) == (event, 700)
+    assert (answer["event"], answer["position_ticket"], broker.passed) == (event, 700, passed)
+
+
+def test_the_stop_of_a_position_can_be_watched_by_its_order(broker):
+    broker.position(600, sl=1.0999)
+    broker.position(601, sl=1.0998)
+
+    answer = broker.watch({"type": "stop_threat", "order_ticket": 600, "distance": 0.001}, symbol=None)
+
+    assert (answer["event"], answer["position_ticket"]) == ("stop_threat", 600)
+
+
+def test_an_order_that_will_close_a_position_can_be_named(broker):
+    """On a netting account a pending order closes a position, which has another number."""
+    broker.position(600)
+    broker.order(700, "SELL_LIMIT", price=1.2)
+    broker.fill(700, after=5, entry="OUT", position=600)
+    broker.happen(5, broker.positions.clear)
+
+    answer = broker.watch({"type": "position_closed", "order_ticket": 700})
+
+    assert (answer["event"], answer["position_ticket"]) == ("position_closed", 600)
 
 
 def test_the_position_of_an_order_that_is_cancelled_never_comes(broker):

@@ -306,7 +306,7 @@ def test_attach_schemas_to_tools_patches_wait_event_with_discriminated_watch_spe
     assert order_filled["required"] == ["type"]
     assert "order_filled" in order_filled["properties"]["type"]["enum"]
     assert "default" not in order_filled["properties"]["type"]
-    assert order_filled["properties"]["order_ticket"] == {"type": "integer"}
+    assert order_filled["properties"]["order_ticket"]["type"] == "integer"
     candle_close = tool_obj.schema["$defs"]["CandleCloseEventSpec"]
     assert "type" in candle_close["required"]
     assert "default" not in candle_close["properties"]["type"]
