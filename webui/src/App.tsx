@@ -67,6 +67,7 @@ export default function App() {
 
         <section className="relative min-w-0 flex-1" aria-label="Chart" data-chart-surface>
           <OHLCChart
+            chart={`${workspace.symbol} ${workspace.timeframe}`}
             data={workspace.bars}
             decimals={workspace.decimals}
             onAnchor={workspace.handleAnchorSelect}

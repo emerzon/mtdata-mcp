@@ -559,10 +559,10 @@ export type ChartOverlayPane = 'price' | 'rsi' | 'macd' | 'volume'
 export type ChartOverlay = {
   name: string
   points: { time: number; value: number; color?: string }[]
-  color?: string
-  lineWidth?: number
+  color: string
+  lineWidth?: 1 | 2 | 3 | 4
   lineStyle?: 'solid' | 'dashed' | 'dotted'
-  priceScaleId?: string
+  /** Stands at the last value on the axis. */
   label?: string
   pane?: ChartOverlayPane
   kind?: 'line' | 'histogram'

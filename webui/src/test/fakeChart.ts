@@ -41,17 +41,22 @@ export class FakeChart {
   }))
   removePane = (index: number) => { this.stretch.splice(index, 1) }
   subscribeClick = (handler: Handler) => { this.click = handler }
-  unsubscribeClick = () => {}
   subscribeCrosshairMove = (handler: Handler) => { this.crosshair = handler }
   remove = () => {}
   timeScale = () => ({
     subscribeVisibleTimeRangeChange: (handler: FakeChart['showRange']) => { this.showRange = handler },
-    unsubscribeVisibleTimeRangeChange: () => {},
     subscribeVisibleLogicalRangeChange: (handler: () => void) => { this.scrolled.push(handler) },
     scrollPosition: () => this.position,
     scrollToPosition: (position: number) => { this.position = position },
-    applyOptions: () => {},
+    scrollToRealTime: () => { this.position = 0 },
   })
+  autoScale = false
+  priceScale = () => ({ applyOptions: (options: { autoScale: boolean }) => { this.autoScale = options.autoScale } })
+  /** Move the newest bar this many bars away from the right edge. */
+  scroll = (position: number) => {
+    this.position = position
+    this.scrolled.forEach((handler) => handler())
+  }
   curve = (name: string) => this.series.find((series) => series.options.title === name)
 }
 
