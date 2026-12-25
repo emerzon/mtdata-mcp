@@ -531,7 +531,9 @@ def prepare_features(
     dr_method = fcfg.get("dimred_method") or dimred_method
 
     if dr_method and not selected_cols:
-        raise ValueError("dimred reduces the columns of include and indicators, and there are none. Add some, or leave dimred out.")
+        raise ValueError(
+            "dimred reduces the columns of include and indicators, and there are none. Add some, or leave dimred out."
+        )
     if selected_cols:
         known, newest, warnings = _observed_features(df[selected_cols], train_index)
         if dr_method:
@@ -554,7 +556,7 @@ def prepare_features(
         feat_info.update(observed_feature_lag_bars=1, observed_future_policy=HOLD_LATEST)
         if int(horizon) > 1 and not fcfg.get("observed_future_policy"):
             warnings.append(
-                f"{', '.join(selected_cols)}: unknown for the bars to forecast, so their latest values stand in for all of them."
+                f"{', '.join(selected_cols)}: unknown for the bars to forecast, so their latest values stand in for all."
             )
         if warnings:
             feat_info["warnings"] = warnings

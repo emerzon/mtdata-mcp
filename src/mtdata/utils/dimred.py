@@ -35,9 +35,10 @@ _METHODS = {
     "isomap": _Method("Distances along a curved surface through neighbouring rows (Isomap).", "manifold.Isomap", {
         "n_components": (2, _COUNT), "n_neighbors": (5, "Rows that count as neighbours."),
     }),
-    "selectkbest": _Method("Keeps the features that say most about the target (mutual information).", "feature_selection.SelectKBest", {
-        "k": (5, "Number of features to keep."),
-    }),
+    "selectkbest": _Method(
+        "Keeps the features that say most about the target (mutual information).", "feature_selection.SelectKBest",
+        {"k": (5, "Number of features to keep.")},
+    ),
 }
 
 
@@ -52,7 +53,9 @@ def dimred_settings(method: Any, params: Optional[Dict[str, Any]] = None) -> Tup
     return name, {**{key: default for key, (default, _meaning) in known.items()}, **(params or {})}
 
 
-def fit_reducer(method: Any, params: Optional[Dict[str, Any]], features: pd.DataFrame, target: pd.Series) -> Tuple[Any, Dict[str, Any]]:
+def fit_reducer(
+    method: Any, params: Optional[Dict[str, Any]], features: pd.DataFrame, target: pd.Series,
+) -> Tuple[Any, Dict[str, Any]]:
     """Learn a reduction from complete rows. Returns what transforms such rows, and the settings.
 
     All features count in units of their usual deviation. In their own units, one that counts ticks in thousands was
@@ -86,7 +89,10 @@ def list_dimred_methods() -> Dict[str, Dict[str, Any]]:
     return {
         name: {
             "available": True, "description": method.description,
-            "params": [{"name": key, "default": default, "description": meaning} for key, (default, meaning) in method.settings.items()],
+            "params": [
+                {"name": key, "default": default, "description": meaning}
+                for key, (default, meaning) in method.settings.items()
+            ],
         }
         for name, method in _METHODS.items()
     }

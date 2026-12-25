@@ -234,7 +234,7 @@ def _zigzag(df: pd.DataFrame, spec: Dict[str, Any]) -> Result:
     else:
         prices = [_values(df, spec, complete=True)] * 4
     if min(column.min() for column in prices) <= 0:
-        raise ValueError(f"simplify.mode=segment measures percent, so {named or 'the price'} has to be above zero on every row.")
+        raise ValueError(f"simplify.mode=segment measures percent, so {named or 'the price'} has to be above zero.")
     percent = spec.get("threshold_pct") or float(f"{100 * DEFAULT_SWING_ATR * median_atr_share(*prices[1:]):.3g}")
     _, high, low, _ = prices
     swings = find_swings(*prices, percent / 100)

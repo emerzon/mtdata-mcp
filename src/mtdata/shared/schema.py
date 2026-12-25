@@ -523,7 +523,7 @@ class SimplifySpec(TypedDict, total=False):
     max_error: Annotated[float, _Above0, Field(description="pla and apca: how far a price may be from its line or level.")]
     segments: Annotated[int, Field(ge=2, description="pla and apca: number of lines or levels.")]
     bucket_seconds: Annotated[int, Field(ge=1, description="resample: seconds that each merged row covers.")]
-    threshold_pct: Annotated[float, _Above0, Field(description="segment: smallest swing, in percent. Default: 3 usual candle ranges.")]
+    threshold_pct: Annotated[float, _Above0, Field(description="segment: smallest swing in percent. Default: 3 usual candles.")]
     schema: Annotated[Literal["delta", "envelope"], Field(
         description="encode: delta (default) writes every change, envelope only start, end, min and max.",
     )]

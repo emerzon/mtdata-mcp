@@ -21,7 +21,7 @@ def _custom_target_contract(df: pd.DataFrame, base: str, transform: str) -> Dict
         quantity, units = "price", "price"
     elif base in {"volume", "tick_volume", "real_volume"}:
         quantity = "volume"
-        units = TICK_VOLUME_UNIT if source == "tick_volume" else "broker_traded_volume" if source == "real_volume" else "broker_volume_unspecified"
+        units = {"tick_volume": TICK_VOLUME_UNIT, "real_volume": "broker_traded_volume"}.get(source, "broker_volume_unspecified")
     else:
         quantity, units = "indicator", "indicator_units"
     base_units = units

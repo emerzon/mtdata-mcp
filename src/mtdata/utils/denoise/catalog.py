@@ -24,6 +24,16 @@ class Filter(NamedTuple):
         return {name: deepcopy(default) for name, (default, _meaning) in self.settings.items()}
 
 
+_VARIANCES = {
+    "process_var": (0.01, "How far the true price moves per bar, against measurement_var. 0.01 is like an ema of 20 bars."),
+    "measurement_var": (1.0, "How noisy a single price is. More noise gives a smoother and later result."),
+}
+_THRESHOLDS = {
+    "wavelet": ("db4", "Form of the wave, a name from PyWavelets such as db4 or sym5."),
+    "level": (None, "Number of scales. The default is as many as the data allow."),
+    "threshold": ("auto", "Details smaller than this are removed, in the unit of the data. auto estimates it from the finest ones."),
+    "mode": ("soft", "soft also shrinks the larger details, hard keeps them as they are."),
+}
 FILTERS: Dict[str, Filter] = {
     "none": Filter("Leaves the data as they are.", {}),
     "beta": Filter("Robust average: between the mean and the median of a window.", {
@@ -65,12 +75,10 @@ FILTERS: Dict[str, Filter] = {
         "lamb": (100.0, "Smoothness. 100 keeps waves of more than 20 bars, and 16 times as much doubles that."),
     }, causal=False),
     "kalman": Filter("Kalman filter for a price that wanders. It is an ema whose length follows from two variances.", {
-        "process_var": (0.01, "How far the true price moves per bar, against measurement_var. 0.01 to 1 is like an ema of 20 bars."),
-        "measurement_var": (1.0, "How noisy a single price is. More noise gives a smoother and later result."),
+        **_VARIANCES,
     }),
     "kalman_robust": Filter("Kalman filter that trusts surprising prices less.", {
-        "process_var": (0.01, "How far the true price moves per bar, against measurement_var. 0.01 to 1 is like an ema of 20 bars."),
-        "measurement_var": (1.0, "How noisy a single price is. More noise gives a smoother and later result."),
+        **_VARIANCES,
         "nu": (4.0, "Trust in surprising prices. The lower, the less they count."),
     }),
     "kama": Filter("Kaufman's adaptive average: fast in a straight move, slow when the price goes nowhere.", {
@@ -122,17 +130,10 @@ FILTERS: Dict[str, Filter] = {
         "n_iter": (50, _ROUNDS),
         "tol": (1e-4, "The calculation ends when a round changes less than this share."),
     }, causal=False, library="scikit-image"),
-    "wavelet": Filter("Wavelet transform: removes small details at every scale.", {
-        "wavelet": ("db4", "Form of the wave, a name from PyWavelets such as db4 or sym5."),
-        "level": (None, "Number of scales. The default is as many as the data allow."),
-        "threshold": ("auto", "Smaller details are removed, in the unit of the data. auto estimates it from the finest details."),
-        "mode": ("soft", "soft also shrinks the larger details, hard keeps them as they are."),
-    }, causal=False, library="PyWavelets"),
+    "wavelet": Filter("Wavelet transform: removes small details at every scale.", _THRESHOLDS, causal=False, library="PyWavelets"),
     "wavelet_packet": Filter("Wavelet packets: like wavelet, but fast waves are split further, too.", {
-        "wavelet": ("db4", "Form of the wave, a name from PyWavelets such as db4 or sym5."),
+        **_THRESHOLDS,
         "level": (None, "Number of splits. The default is 3, or fewer if there are few bars."),
-        "threshold": ("auto", "Smaller details are removed, in the unit of the data. auto estimates it from the finest details."),
-        "mode": ("soft", "soft also shrinks the larger details, hard keeps them as they are."),
         "threshold_scale": ("auto", "Factor for the threshold. auto takes 1.2 to 2, more for noisy data."),
     }, causal=False, library="PyWavelets"),
     "whittaker": Filter("Whittaker smoother: like hp, with a choice of the order.", {

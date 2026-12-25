@@ -171,7 +171,8 @@ def infer_defaults_from_doc(doc_text: str, params: List[Dict[str, Any]]) -> None
                 continue
             after = lines[index + 1:]
             # The text goes on until the next parameter or heading.
-            end = next((i for i, text in enumerate(after) if header.match(text) or re.fullmatch(r"[A-Za-z][A-Za-z ]*:", text)), len(after))
+            ends = (i for i, text in enumerate(after) if header.match(text) or re.fullmatch(r"[A-Za-z][A-Za-z ]*:", text))
+            end = next(ends, len(after))
             default = re.search(rf"\bdefault\s*:?\s*({_DEFAULT_TOKEN_RE})", " ".join([line, *after[:end]]), re.IGNORECASE)
             if default and (value := _parse_doc_default_value(default.group(1))) not in (_DEFAULT_MISSING, None):
                 parameter["default"] = value
