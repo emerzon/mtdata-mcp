@@ -153,9 +153,10 @@ class _Key:
         first = used.get("original_outcome")
         first = first if isinstance(first, dict) else {"ambiguous": True}
         created = used.get("created_at")
-        # The store has the time of the PC clock, which can be wrong. The answers have that of the broker.
+        # The store has the time of the PC clock, which can be wrong. The answers have that of the broker, which is only known
+        # to a second if no quote has just come. So this one repeats the time that the first answer has named, if it has.
         began = round(created + broker_now_epoch() - time.time(), 3) if created else None
-        since = format_epoch_utc(began)
+        since = first.get("sent_at") or format_epoch_utc(began)
         story = f"The first request{f' ({since})' if since else ''}"
         if conflict := self._conflict(used, first, since, story):
             return conflict
