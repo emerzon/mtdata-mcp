@@ -50,6 +50,23 @@ def bar_slots(previous: Any, times: Any, seconds: int) -> np.ndarray:
     return (kinds * _HOURS + opened % _DAY // max(3_600, seconds)).astype(int)
 
 
+def limit_extremes(squares: np.ndarray, previous: Any, times: Any, seconds: int) -> np.ndarray:
+    """Cut squared returns that are more than 80 times the average of the smaller 99% of their kind.
+
+    A stock split or a wrong price would otherwise raise estimates for years. Bars after a night or weekend are compared
+    with each other, because their price gaps are large by nature. That has to happen before the hours are learned: a
+    weekend is so rare that one split would seem to be usual for it.
+    """
+    kinds, limited = bar_slots(previous, times, seconds) // _HOURS, squares.copy()
+    for kind in np.unique(kinds):
+        alike = kinds == kind
+        moves = np.sort(squares[alike & (squares > 0)])
+        smaller = moves[:int(0.99 * len(moves))]
+        if len(smaller) >= 3:  # Fewer say little about what is usual.
+            limited[alike] = np.minimum(squares[alike], 80 * smaller.mean())
+    return limited
+
+
 def full_week(times: np.ndarray, start: float) -> Optional[tuple[slice, int]]:
     """The past bars that show what comes after ``start``, and how many weeks before it they begin.
 

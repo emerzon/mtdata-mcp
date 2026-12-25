@@ -10,7 +10,12 @@ from mtdata.analytics.return_scenarios import filter_history
 from mtdata.bootstrap.settings import NEW_YORK_PLUS_7, load_timezone, mt5_config
 from mtdata.forecast.barrier_calibration import BarHistory
 from mtdata.forecast.price_range import expected_moves
-from mtdata.utils.time_of_day import broker_clock, full_week, usual_sizes
+from mtdata.utils.time_of_day import (
+    broker_clock,
+    full_week,
+    limit_extremes,
+    usual_sizes,
+)
 
 MINUTE, HOUR, DAY, WEEK = 60, 3_600, 86_400, 7 * 86_400
 MONDAY = 1_788_134_400  # 2026-08-31, midnight UTC
@@ -162,6 +167,35 @@ def test_the_brokers_clock(monkeypatch):
     assert broker_clock([winter, summer]).tolist() == [winter, summer]
     monkeypatch.setattr(mt5_config, "server_tz_name", NEW_YORK_PLUS_7)
     assert (broker_clock([winter, summer]) % DAY).tolist() == [0, 0]
+
+
+def _limited(times, squares, seconds=HOUR):
+    return limit_extremes(squares, times[:-1], times[1:], seconds)
+
+
+def test_a_split_is_cut_even_if_it_came_over_a_weekend():
+    times = _bars(12, _index)
+    squares = np.random.default_rng(3).standard_t(6, len(times) - 1) ** 2 * _sizes(times) ** 2
+    np.testing.assert_array_equal(_limited(times, squares), squares)
+    # The gap of a weekend is no extreme, although it is 100 times the average of all bars.
+    monday, tuesday = (np.flatnonzero(np.diff(times) > pause)[-1] for pause in (DAY, HOUR))
+    for bar in (monday, tuesday, tuesday + 5):
+        split = squares.copy()
+        split[bar] = 1e6
+        limited = _limited(times, split)
+        assert limited[bar] < 1e5 and (np.delete(limited, bar) == np.delete(squares, bar)).all()
+
+
+def test_rare_moves_are_not_extremes():
+    """In a market whose price hardly ever moves, each move is large compared with the average."""
+    times = _bars(8, _always)
+    squares = np.where(np.random.default_rng(3).random(len(times) - 1) < 0.02, 1.0, 0.0)
+    np.testing.assert_array_equal(_limited(times, squares), squares)
+    # Two weekends say little about the third one.
+    times = _bars(4, _index, until=3 * WEEK + DAY)
+    squares = _sizes(times) ** 2
+    squares[np.flatnonzero(np.diff(times) > DAY)] = (0.01, 0.01, 100)
+    np.testing.assert_array_equal(_limited(times, squares), squares)
 
 
 def test_the_average_bar_has_the_average_size():

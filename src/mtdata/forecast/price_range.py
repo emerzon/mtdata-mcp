@@ -8,12 +8,12 @@ also kept its promise: the price ended inside the 90% range in 91% of the cases.
 """
 
 import math
+from typing import Optional
 
 import numpy as np
 from scipy.stats import t as student_t
 
-from ..utils.time_of_day import usual_sizes
-from .volatility_models import recency_weights
+from .volatility_models import recency_weights, usual_variances
 
 # With 20 bars, a 90% range held in 86% of the cases, with 100 bars in 88%.
 FEWEST_BARS = 20
@@ -23,17 +23,17 @@ _DEGREES_OF_FREEDOM = 6
 
 def expected_moves(
     closes: np.ndarray, times: np.ndarray, horizon: int, seconds: int,
-) -> tuple[np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, Optional[str]]:
     """Typical log move from the last close to each coming bar, and of each coming bar alone.
 
-    ``times`` are the opening times of the past bars, and ``seconds`` is their length.
+    The third part is a warning if one past move would have dominated both. ``times`` are the opening times of the past
+    bars, and ``seconds`` is their length.
     """
-    squared = np.diff(np.log(closes)) ** 2
-    usual = usual_sizes(squared, times[:-1], times[1:], horizon, seconds)
-    past, ahead = usual or (np.ones(len(squared)), np.ones(horizon))
-    typical = squared / past
+    returns = np.diff(np.log(closes))
+    past, ahead, _, warning = usual_variances(returns, times, horizon, seconds)
+    typical = returns**2 / past
     level = np.array([recency_weights(len(typical), bars) @ typical for bars in range(1, horizon + 1)])
-    return np.sqrt(level * np.cumsum(ahead)), np.sqrt(level * ahead)
+    return np.sqrt(level * np.cumsum(ahead)), np.sqrt(level * ahead), warning
 
 
 def half_width(moves: np.ndarray, predicted: np.ndarray, alpha: float) -> np.ndarray:

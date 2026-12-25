@@ -13,22 +13,60 @@ on forex, index, crypto and stock bars from M1 to D1:
 """
 
 import math
-from typing import Any, Callable, NamedTuple
+from typing import Any, Callable, NamedTuple, Optional
 
 import numpy as np
 
-from ..utils.time_of_day import broker_clock, full_week
+from ..utils.time import _format_time_minimal
+from ..utils.time_of_day import broker_clock, full_week, limit_extremes, usual_sizes
 
 _DAY = 86_400
 _WEEK = 7 * _DAY
 # The ARCH optimizer often fails on returns as small as those of a forex bar.
 _GARCH_SPREAD = 10.0
 _HAR_MIN_ROWS = 40
+# Extreme returns are mentioned if they would make the forecast this many times as high.
+_WORTH_A_WARNING = 1.25
 
 
 def history_bars(seconds: int) -> int:
     """Bars to load: four weeks, which show every hour often enough, and at least 2,000."""
     return max(2_000, 28 * _DAY // seconds)
+
+
+class UsualVariances(NamedTuple):
+    """Usual variance of each past and each coming bar, relative to the average bar."""
+
+    past: np.ndarray
+    ahead: np.ndarray
+    adjusted: bool  # for the time of day
+    warning: Optional[str]
+
+
+def usual_variances(
+    returns: np.ndarray, times: np.ndarray, horizon: int, seconds: int, *, time_of_day: bool = True,
+) -> UsualVariances:
+    """Learn how much the price usually moves in each bar. ``times`` starts with the bar before the first return.
+
+    An extreme return, such as a stock split, gets a usual variance so large that it counts only in part. ``warning``
+    says so if it would otherwise raise the default forecast noticeably.
+    """
+    squares, previous, opened = returns**2, times[:-1], times[1:]
+    limited = limit_extremes(squares, previous, opened, seconds)
+    usual = usual_sizes(limited, previous, opened, horizon, seconds) if time_of_day else None
+    past, ahead = usual or (np.ones(len(returns)), np.ones(horizon))
+    cut, warning = squares > limited, None
+    if cut.any():
+        weights = recency_weights(len(returns), horizon) / past
+        if weights @ squares > _WORTH_A_WARNING**2 * (weights @ limited):
+            worst = int(np.argmax(weights * (squares - limited)))
+            warning = (
+                f"The price moved by {100 * np.expm1(returns[worst]):+.3g}% at {_format_time_minimal(opened[worst])}, far more "
+                "than usual. Only a part of that counts here, because this one move would dominate the result. If it was "
+                "a stock split or a wrong price, set start to a later time."
+            )
+        past = past * np.where(cut, squares / np.where(cut, limited, 1), 1)
+    return UsualVariances(past, ahead, usual is not None, warning)
 
 
 def finer_bars_ahead(

@@ -33,7 +33,6 @@ from ..utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
 from ..utils.freshness import completed_bar_freshness_fields
 from ..utils.mt5 import broker_now_epoch
 from ..utils.time import _format_time_minimal, bar_close_epoch, lies_in_the_future
-from ..utils.time_of_day import usual_sizes
 from ..utils.utils import _parse_end_datetime, _parse_start_datetime, parse_kv_or_json
 from .common import (
     _normalize_weights,
@@ -90,6 +89,7 @@ from .volatility_models import (
     range_variances,
     realized_kernel_variance,
     recency_weights,
+    usual_variances,
     variance_left,
     yang_zhang_inputs,
     yang_zhang_variance,
@@ -233,12 +233,17 @@ class _Inputs:
 
     @property
     def typical_returns(self) -> np.ndarray:
-        """Returns as they would be if every hour were an average one."""
+        """Returns as they would be if every hour were an average one, without extremes."""
         return self.returns / np.sqrt(self.usual)
 
+    @property
+    def scaled(self) -> bool:
+        """Whether returns are divided by a usual size, which is learned from all bars."""
+        return bool((self.usual != 1).any())
+
     def first_used(self, returns: int) -> int:
-        """First bar behind an estimate. The time-of-day adjustment learns from all of them."""
-        return 0 if self.adjusted else len(self.returns) - returns
+        """First bar behind an estimate."""
+        return 0 if self.scaled else len(self.returns) - returns
 
     def prices(self) -> List[np.ndarray]:
         return [self.frame[column].to_numpy(dtype=float) for column in self.columns.values()]
@@ -607,15 +612,15 @@ def _load(request: _Request) -> _Inputs:
     if not returns.any() and request.method not in RANGE_METHODS:
         raise _no_movement(request, len(frame))
 
-    usual = None
-    if request.settings["time_of_day"]:
-        usual = usual_sizes(returns**2, times[:-1], times[1:], request.horizon, seconds)
-        if usual is None and request.seconds < _DAY:
-            warnings.append("With less than a week of history, the forecast ignores the time of day.")
-    past, ahead = usual or (np.ones(len(returns)), np.ones(request.horizon))
+    clock = request.settings["time_of_day"]
+    usual = usual_variances(returns, times, request.horizon, seconds, time_of_day=clock)
+    if usual.warning:
+        warnings.append(usual.warning)
+    if clock and not usual.adjusted and request.seconds < _DAY:
+        warnings.append("With less than a week of history, the forecast ignores the time of day.")
     inputs = _Inputs(
         frame=frame, timeframe=timeframe, columns=columns, raw_columns=raw_columns, times=times, returns=returns,
-        usual=past, ahead=ahead, adjusted=usual is not None, warnings=warnings, last_open=float(times[-1]),
+        usual=usual.past, ahead=usual.ahead, adjusted=usual.adjusted, warnings=warnings, last_open=float(times[-1]),
     )
     if har:
         _look_ahead_in_short_bars(request, inputs)
@@ -657,8 +662,8 @@ def _describe_inputs(
     if request.detail != "full":
         return {}
     first = inputs.first_used(used)
-    # Without an adjustment for the time of day, range estimators read only the prices.
-    reads_returns = inputs.adjusted or request.method not in RANGE_METHODS
+    # Without a usual size, range estimators read only the prices.
+    reads_returns = inputs.scaled or request.method not in RANGE_METHODS
     returns = inputs.returns[first:] if reads_returns else inputs.returns[:0]
     return build_volatility_input_evidence(
         inputs.frame,
@@ -676,7 +681,7 @@ def _describe_inputs(
         return_timestamp_policy="price_gaps_between_bars_included",
         transformed_input=model_input,
         transformed_fields=fields,
-        transformed_operation=transformation + ("_after_dividing_by_usual_size_at_that_hour" if inputs.adjusted else ""),
+        transformed_operation=transformation + ("_after_dividing_by_usual_size_at_that_hour" if inputs.scaled else ""),
     )
 
 
@@ -764,7 +769,7 @@ def _estimate_har(request: _Request, inputs: _Inputs) -> _Estimate:
         )
     forecast = har_forecast(inputs.typical_returns**2, ahead, per_day, settings["window_w"], settings["window_m"])
     hour = max(1, min(3_600, request.seconds) // int(TIMEFRAME_SECONDS[inputs.timeframe]))
-    left = variance_left(inputs.returns, hour)
+    left = variance_left(inputs.typical_returns, hour)
     averages = [*(f"latest_{span}_bars" for span in forecast.spans), "all_bars"]
     evidence = _describe_inputs(
         request, inputs, count, operation="non_negative_regression_of_future_on_past_average_variances",

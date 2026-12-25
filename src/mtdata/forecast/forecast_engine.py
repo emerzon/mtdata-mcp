@@ -535,7 +535,9 @@ def _range_from_volatility(
             f"The price did not move in the last {len(closes)} bars, so its usual moves are unknown."
         )
         return None, None
-    until, single = expected_moves(closes, times, len(prices), seconds)
+    until, single, warning = expected_moves(closes, times, len(prices), seconds)
+    if warning:
+        metadata["warnings"] = [*(metadata.get("warnings") or []), warning]
     half = half_width(until, np.log(prices / closes[-1]), alpha)
     price_bounds = prices * np.exp(-half), prices * np.exp(half)
     if returns is None:

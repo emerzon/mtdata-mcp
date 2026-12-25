@@ -1,10 +1,14 @@
 """Which bars a volatility forecast is made from."""
 
+import re
+from datetime import datetime, timezone
+
 import numpy as np
 import pandas as pd
 import pytest
 
 from mtdata.forecast import volatility as vol
+from mtdata.forecast.volatility_models import recency_weights
 
 from ._helpers import (
     DAY,
@@ -153,11 +157,45 @@ def test_missing_price_columns_are_named():
 
 def test_a_missing_bar_does_not_hide_the_move_across_it():
     frame = PriceHistory(4).bars("H1")
-    frame.loc[60:, ["open", "high", "low", "close"]] *= 1.05
+    frame.loc[60:, ["open", "high", "low", "close"]] *= 1.02
     complete = frame_forecast(frame)
     without = frame_forecast(frame.drop(index=60))
     assert without["volatility_per_bar"] == pytest.approx(complete["volatility_per_bar"], rel=0.05)
     assert without["data_window"]["returns_used"] == len(frame) - 2
+
+
+@pytest.mark.parametrize("method", [
+    "adaptive", "ewma", "rolling_std", "realized_kernel", "parkinson", "yang_zhang", "har_rv", "garch", "theta",
+])
+@pytest.mark.parametrize(("timeframe", "bars_ago"), [("D1", 20), ("H1", 100)])
+def test_a_stock_split_does_not_count_as_a_real_move(method, timeframe, bars_ago):
+    """The day after a split of five for one, the forecast was nine times too high, and still twice after months."""
+    if method == "garch":
+        pytest.importorskip("arch")
+    history = PriceHistory(300, session=(14, 21), weekends=False)
+    before = history.forecast(timeframe, 5, method, symbol="TSLA.NAS")
+    opened = history.bars(timeframe)["time"]
+    split = opened[opened % DAY == opened.iloc[0] % DAY].iloc[-bars_ago // (1 if timeframe == "D1" else 7)]
+    history.frame.loc[history.frame["time"] < split, "open":] *= 5
+    after = history.forecast(timeframe, 5, method, symbol="TSLA.NAS")
+    assert after["volatility_horizon"] < 2 * before["volatility_horizon"]
+    (warning,) = after["warnings"]
+    size, day = re.search(r"moved by (\S+)% at (\S+)T", warning).groups()
+    assert float(size) == pytest.approx(-80, abs=2)
+    assert day == f"{datetime.fromtimestamp(split, timezone.utc):%Y-%m-%d}"
+    assert "set start to a later time" in warning
+    assert "warnings" not in before
+
+
+def test_a_large_move_that_markets_really_make_counts_fully():
+    """Seven times the usual size, as after a central bank decision."""
+    frame = PriceHistory(400, weekends=False).bars("D1")
+    size = np.log(frame["close"]).diff().std()
+    frame.loc[frame.index[-5]:, "open":] *= np.exp(7 * size)
+    result = frame_forecast(frame, "D1")
+    squares = np.log(frame["close"]).diff().dropna().to_numpy() ** 2
+    assert result["volatility_per_bar"] == pytest.approx(np.sqrt(recency_weights(len(squares), 1) @ squares), rel=0.02)
+    assert "warnings" not in result
 
 
 def test_denoised_prices_are_disclosed():

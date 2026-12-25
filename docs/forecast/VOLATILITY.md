@@ -201,6 +201,11 @@ bars but forecasts bars of the timeframe that you asked for.
 Every return between neighbouring bars counts, including the jump over a night, a
 weekend or a missing bar. Such jumps are part of the risk, so they are not left out.
 
+A move of more than about nine times the usual size counts only in part, compared with
+bars after a similar pause. It may be a stock split that the broker has not removed from
+its history, or a wrong price, and would otherwise raise forecasts for months. If it would
+have made this forecast at least a quarter higher, `warnings` names the move and its time.
+
 ### The time of day
 
 Each past bar is compared with others that opened at the same hour. The first bar after a

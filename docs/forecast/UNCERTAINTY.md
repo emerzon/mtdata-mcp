@@ -46,6 +46,8 @@ It is built from how much the price moved lately, for every method alike:
 - On charts below D1, the time of day counts as well. A range that reaches from a quiet night
   into a busy session widens there, and so does one that reaches over a weekend.
 - Large moves are more frequent than in a bell curve, and the range allows for that.
+- A single extreme move, such as a stock split, counts only in part. If it matters, a warning
+  names it.
 - A forecast far from the last price gets a wider range, because it claims more.
 
 Many methods come with a range of their own. We compared them on past prices of 15 markets

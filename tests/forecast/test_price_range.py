@@ -41,7 +41,7 @@ def test_the_price_ends_inside_the_range_as_often_as_promised(alpha):
     inside = []
     for end in range(600, len(price) - bars, bars * 8):
         times = START + np.arange(end - 600, end) * 86_400.0
-        until, _ = expected_moves(price[end - 600:end], times, bars, 86_400)
+        until, _, _ = expected_moves(price[end - 600:end], times, bars, 86_400)
         inside.append(np.abs(np.log(price[end:end + bars] / price[end - 1])) <= half_width(until, np.zeros(bars), alpha))
     assert np.mean(inside) == pytest.approx(1 - alpha, abs=0.04)
 
@@ -62,6 +62,16 @@ def test_recent_moves_count_most():
     wild[-30:] *= 5
     width = [np.ptp([answer["lower_price"][0], answer["upper_price"][0]]) for answer in map(_forecast, map(_frame, (calm, wild)))]
     assert 2.5 < width[1] / width[0] < 5
+
+
+def test_a_stock_split_does_not_widen_the_range():
+    frame = _frame(_noise(300))
+    usual = _forecast(frame)
+    frame.loc[:270, "close"] *= 4
+    split = _forecast(frame)
+    assert split["upper_price"][0] - split["lower_price"][0] < 2 * (usual["upper_price"][0] - usual["lower_price"][0])
+    assert any("moved by -75" in text and "stock split" in text for text in split["warnings"])
+    assert not any("stock split" in text for text in usual.get("warnings", ()))
 
 
 def test_the_range_knows_the_quiet_and_busy_hours():
