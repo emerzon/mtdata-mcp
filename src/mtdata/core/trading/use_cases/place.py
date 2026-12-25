@@ -142,6 +142,7 @@ def _describe(plan: OrderPlan, request: TradePlaceRequest) -> Dict[str, Any]:
         "margin_required": shown.get("margin_required"),
         "margin_free": shown.get("margin_free"),
         "margin_level_after_pct": shown.get("margin_level_after_pct"),
+        "deviation": order.get("deviation") if not plan.pending and shown.get("deviation_enforced") is not False else None,
     }
     if plan.netting:
         preview.update(position_effect=plan.effect, position_volume_after=plan.volume_after() if not plan.pending else None)

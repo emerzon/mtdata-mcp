@@ -160,6 +160,15 @@ def test_a_new_price_next_to_the_first_stop_minds_the_switch_and_the_symbol(unpr
     assert answer["success"] is not refused, answer
 
 
+@pytest.mark.parametrize("currency", ["EUR", "USD"])
+def test_a_loss_is_named_in_the_currency_of_the_account(broker, limits, monkeypatch, currency):
+    limits(MAX_FLOATING_LOSS="500")
+    monkeypatch.setattr(broker, "account_info", lambda info=broker.account_info: SimpleNamespace(
+        **{**vars(info()), "profit": -1_800.0, "currency": currency},
+    ))
+    assert f"Floating loss of 1,800.00 {currency} exceeds the limit of 500.00 {currency}." in preview(stop_loss=1.095)["error"]
+
+
 def _codes_of(answer):
     return [warning["code"] for warning in answer.get("warnings", ())]
 

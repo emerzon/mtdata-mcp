@@ -201,14 +201,15 @@ def test_the_usual_allowance_follows_the_spread(monkeypatch, limits, spread, lim
     broker = Broker().add(spread=spread, trade_exemode=1).install(monkeypatch)
     if limit:
         limits(SAFETY_MAX_DEVIATION=limit)
-    place(**LEVELS)
-    assert broker.sent[0]["deviation"] == allowed
+    shown, answer = preview(**LEVELS), place(**LEVELS)
+    assert shown["deviation"] == answer["deviation"] == broker.sent[0]["deviation"] == allowed
 
 
 def test_a_broker_that_ignores_the_allowance_is_named(monkeypatch):
     Broker().add(trade_exemode=2).install(monkeypatch)
     assert "deviation_has_no_effect" in codes(preview(**LEVELS, deviation=5))
-    assert "deviation_has_no_effect" not in codes(preview(**LEVELS))
+    usual = preview(**LEVELS)
+    assert "deviation_has_no_effect" not in codes(usual) and "deviation" not in usual
 
 
 @pytest.mark.parametrize("dry_run", [True, False])

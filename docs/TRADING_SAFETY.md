@@ -226,9 +226,10 @@ Without `--deviation`, an order allows twice the current spread, and at least 20
 points. The limit counts from the quote before the order, also if the broker asks for
 a new price in between. A close without `--deviation` allows as much, but counts from the
 newest quote each time, because getting out matters more than the price. A configured
-[`MTDATA_TRADE_SAFETY_MAX_DEVIATION`](ENV_VARS.md#trade-guardrails) caps it. Many brokers fill at
-their own price, whatever you allow ("market execution"). The preview says so if you
-set `--deviation` for such a symbol.
+[`MTDATA_TRADE_SAFETY_MAX_DEVIATION`](ENV_VARS.md#trade-guardrails) caps it. `deviation` in the
+preview and in the answer to an order shows how many points were allowed. Many brokers fill at
+their own price, whatever you allow ("market execution"). For their symbols the field is
+missing, and the preview says so if you set `--deviation`.
 
 ### When a pending order ends
 

@@ -600,9 +600,9 @@ def _evaluate_account_risk_gate(
             )
             snapshot_error_code = "account_snapshot_incomplete"
         elif profit < 0 and abs(profit) > limits.max_floating_loss:
+            unit = f" {currency}" if (currency := getattr(account_info, "currency", None)) else ""
             violations.append(
-                f"Floating loss ${abs(profit):.2f} exceeds the "
-                f"limit of ${limits.max_floating_loss:.2f}."
+                f"Floating loss of {-profit:,.2f}{unit} exceeds the limit of {limits.max_floating_loss:,.2f}{unit}."
             )
 
     if limits.max_total_exposure_lots is not None:
