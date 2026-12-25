@@ -57,8 +57,9 @@ So it is really finished, even if the PC clock is a few seconds fast. If the can
 is missing, `candle_failures` says why: MetaTrader had not loaded it yet, or the
 symbol was not quoted in that time.
 
-Omitting `--watch-for` waits for the candle, too. Without a symbol, the wait goes by
-the clock of your PC and returns no candle.
+Omitting `--watch-for` waits for the candle, too. Without a symbol, no candle is
+returned. If nothing is watched either, the wait goes by the clock of your PC and does
+not need MetaTrader.
 
 If the market of the symbol is closed until after the end of the wait, for example
 on a weekend, the wait ends at once with `error_code=market_closed` and the time when
@@ -161,7 +162,8 @@ mtdata-cli wait_event EURUSD --timeframe H1 --end-on '[{"type":"candle_close","t
 For a level or a zone, `auto` is the price that the candles are made of: the bid, or the
 last trade for symbols of an exchange. Levels from charts, pivots, and support tools are
 such prices. Use `ask` to learn when a buy order at this price would be filled. The
-answer names the price that was used (`price_source`).
+answer names the price that was used (`price_source`). For `pending_near_fill` and
+`stop_threat`, `auto` is the side at which the order or the stop would be filled.
 
 - A level is touched when the price reaches it or jumps over it, or comes within
   `tolerance` of it.
