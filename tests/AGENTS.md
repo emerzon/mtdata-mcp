@@ -51,7 +51,8 @@ Large modules use subdirectories for organization:
 | `tests/patterns/coverage/` | 5 focused files on the pattern tool | `test_patterns_core_coverage.py` (2,461 lines) |
 | `tests/patterns/` | Pattern tests by detector; `_bars.py` draws bars through given turning points | `test_patterns_business_logic.py` (3,736 lines) |
 | `tests/trading/coverage/` | 5 focused trading test files | `test_trading_coverage.py` (2,837 lines) |
-| `tests/services/wait_event/` | 4 focused wait event files | `test_wait_event_use_cases.py` (2,744 lines) |
+| `tests/services/wait_event/` | Waits through the public tool on a made-up broker (`_broker.py`) behind the real adapter. Tests script its quotes (`tape`, `path`) and what happens to orders and positions (`order`, `fill`, `finish`, `position`, `close`). News can arrive late (`delay`), reads can fail (`fail`), and the PC clock can be wrong | `test_wait_event_use_cases.py` (2,744 lines) |
+| `tests/services/ticks/` | `data_fetch_ticks` on the same broker: how much the terminal has to read, pages that add up, and what the answers say | parts of `tests/services/coverage/test_fetch_ticks.py` |
 | `tests/services/finviz/` | Finviz tools on a stand-in site (`_site.py`) below the `finvizfinance` library, so that its parsers run too | `test_finviz_service_hardening.py` and parts of `test_finviz.py` |
 | `tests/services/news/` | Ranked news on made-up providers with a fixed clock (`_feed.py`), labelled headlines (`_labelled.py`) and built `news.dat` files (`_file.py`) | `test_unified_news_business_logic.py` and `test_news_observations.py` |
 | `tests/services/candles/` | Candle requests through the public tool on a made-up market with weekends, nights, pauses and a moving clock (`_market.py`). `market.ask(...)` is a request, `market.reads` what the terminal had to load | new; checks properties, such as "the pages add up to the period" |

@@ -125,7 +125,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `patterns_use_cases.py` | Pattern detection orchestration |
 | `data/requests.py` | Data request models |
 | `data/use_cases.py` | Data fetch orchestration |
-| `data/wait_events/` | Wait-event engine (compile, loop, account, market, boundary, ticks) |
+| `data/wait_events/` | Waits: `loop.py` looks and answers, `account.py` follows orders and positions, `market.py` watches prices in the ticks that `ticks.py` keeps, `boundary.py` reads the finished candle |
 | `mt5_gateway.py` | MT5 access for tools: connection check, and every function and constant of the package |
 
 ## CONVENTIONS

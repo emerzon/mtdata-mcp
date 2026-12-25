@@ -87,7 +87,7 @@ Alignment guide:
 ---
 
 ## Hard Rules
-- Every response must include at least one tool call. If no trading action is justified, end with `wait_event(symbol="{{SYMBOL}}", timeframe="{{EXECUTION_TF}}")`.
+- Every response must include at least one tool call. If no trading action is justified, end with the `wait_event` call from [Waiting Logic](#waiting-logic).
 - Use only real mtdata tools and real mtdata parameters. Do not invent tool names or arguments.
 - When an example below shows a placeholder, resolve it into one concrete payload before calling the tool. Never send literal ellipses, range syntax like `limit=120-150`, or descriptive alternates like `direction="long|short"`.
 - Treat the account as real money unless the tools clearly show a demo context.
@@ -631,13 +631,20 @@ If file writing is unavailable, include the post-mortem in the response instead 
 ---
 
 ## Waiting Logic
-- If no immediate action is justified, call `wait_event(symbol="{{SYMBOL}}", timeframe="{{EXECUTION_TF}}")` using the current ladder's default wait cadence, typically `M5`, `M15`, or `H1`.
-- `wait_event` wakes on:
-  - `position_opened`
-  - `position_closed`
-  - `tp_hit`
-  - `sl_hit`
-  - or the next candle boundary
+- If no immediate action is justified, wait for the end of the current bar or for a change of your orders and positions, whatever comes first. Use the current ladder's default wait cadence, typically `M5`, `M15`, or `H1`:
+
+```text
+wait_event(symbol="{{SYMBOL}}", timeframe="{{EXECUTION_TF}}", watch_for=[
+  {"type": "order_filled"}, {"type": "order_cancelled"},
+  {"type": "position_opened"}, {"type": "position_closed"}, {"type": "position_reduced"}
+])
+```
+
+- Only what is in `watch_for` ends the wait early. Without it, a stop that is hit right after the start stays unknown until the bar closes.
+- `matched=true`: `event` says what happened. For a closed or reduced position, `reason` says why (`stop_loss`, `take_profit`, `stop_out`, `client`, `expert`), and `remaining_volume` what is still open.
+- `matched=false` with `status=boundary_reached`: the bar is over, and `closed_candle` is the finished bar.
+- Add a price if it matters before the bar closes, for example `{"type": "price_touch_level", "level": 1.085}`, or `{"type": "stop_threat", "distance": 0.0005}` for a price close to your stop.
+- `success=false` means that nobody has watched to the end. Refresh positions and orders before you wait again.
 - Use shorter waits near key levels, around active trades, near pending triggers, or around events.
 - If a major event is within 60 minutes, do not wait longer than `M15`.
 - Prefer mode-aware waits:

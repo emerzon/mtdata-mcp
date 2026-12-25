@@ -81,6 +81,16 @@ def test_a_timer_says_only_that_the_time_is_over(broker):
     assert answer == {"success": True, "status": "completed", "waited_seconds": 5.0}
 
 
+def test_without_a_symbol_the_whole_account_is_watched(broker):
+    broker.add("GBPUSD")
+    broker.position(601, symbol="GBPUSD")
+    broker.close(601, after=5, reason="SL")
+
+    answer = broker.ask(None, timeframe="M5", watch_for=["position_closed"])
+
+    assert (answer["symbol"], answer["reason"], broker.passed) == ("GBPUSD", "stop_loss", 5.0)
+
+
 def test_a_wait_for_the_clock_needs_no_symbol(broker):
     answer = broker.ask(None, timeframe="M5")
     assert answer == {

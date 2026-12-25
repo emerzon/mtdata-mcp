@@ -162,8 +162,10 @@ Do not immediately fade the first break back toward the old range.
   cooldown after losses; do not re-fade the same broken boundary.
 - Flat before the symbol's session close unless continuous trading and explicit
   user permission make the hold acceptable.
-- When no management or entry action is justified, call
-  `wait_event(symbol=SYMBOL, timeframe="M5")`.
+- When no management or entry action is justified, wait for the end of the bar or for an
+  event of your orders and positions, whatever comes first. Only what is in `watch_for`
+  ends the wait early:
+  `wait_event(symbol=SYMBOL, timeframe="M5", watch_for=[{"type": "order_filled"}, {"type": "order_cancelled"}, {"type": "position_closed"}, {"type": "position_reduced"}])`.
 
 ## Cycle Output
 

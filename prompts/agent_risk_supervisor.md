@@ -102,9 +102,10 @@ least once per shortest active strategy bar:
    reconcile uncertainty.
 4. Refresh VaR and stress after a material exposure or correlation change.
 5. Refresh status/news before session boundaries and scheduled events.
-6. Publish restrictions before waiting. When no action is needed, use a bounded
-   `wait_event` on the most urgent exposed symbol/timeframe, then rotate across
-   the remaining book.
+6. Publish restrictions before waiting. When no action is needed, wait with
+   `wait_event(timeframe="M5", watch_for=[{"type": "order_created"}, {"type": "order_filled"}, {"type": "order_cancelled"}, {"type": "position_opened"}, {"type": "position_closed"}, {"type": "position_reduced"}])`.
+   Without a symbol it watches the whole account, and it ends with the bar or with
+   the first of these events. Use the shortest active strategy bar as `timeframe`.
 
 ## Intervention Priority
 
