@@ -644,15 +644,15 @@ def _load(request: _Request) -> _Inputs:
         warnings.append("With less than a week of history, the forecast ignores the time of day.")
     inputs = _Inputs(
         frame=frame, timeframe=timeframe, columns=columns, raw_columns=raw_columns, times=times, returns=returns,
-        usual=usual.past, ahead=usual.ahead, adjusted=usual.adjusted, warnings=warnings, last_open=float(times[-1]),
+        usual=usual.scale, ahead=usual.ahead, adjusted=usual.adjusted, warnings=warnings, last_open=float(times[-1]),
     )
     if har:
-        _look_ahead_in_short_bars(request, inputs)
+        _look_ahead_in_short_bars(request, inputs, usual.past)
     return inputs
 
 
-def _look_ahead_in_short_bars(request: _Request, inputs: _Inputs) -> None:
-    """Find the short bars that make up the next bars of the requested timeframe."""
+def _look_ahead_in_short_bars(request: _Request, inputs: _Inputs, usual: np.ndarray) -> None:
+    """Find the short bars that make up the next bars of the requested timeframe, and their usual variance."""
     if inputs.timeframe != request.timeframe:
         opened, problem = _requested_timeframe_grid_anchor(
             request.symbol, TIMEFRAME_MAP[request.timeframe], timeframe=request.timeframe,
@@ -667,7 +667,7 @@ def _look_ahead_in_short_bars(request: _Request, inputs: _Inputs) -> None:
             )
         inputs.last_open = opened
     inputs.ahead = finer_bars_ahead(
-        inputs.usual, inputs.times[1:], bar_close_epoch(inputs.last_open, request.timeframe),
+        usual, inputs.times[1:], bar_close_epoch(inputs.last_open, request.timeframe),
         request.horizon, request.seconds,
     )
     if not inputs.ahead.size:

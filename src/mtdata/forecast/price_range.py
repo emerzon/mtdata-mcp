@@ -30,10 +30,10 @@ def expected_moves(
     bars, and ``seconds`` is their length.
     """
     returns = np.diff(np.log(closes))
-    past, ahead, _, warning = usual_variances(returns, times, horizon, seconds)
-    typical = returns**2 / past
+    usual = usual_variances(returns, times, horizon, seconds)
+    typical = returns**2 / usual.scale
     level = np.array([recency_weights(len(typical), bars) @ typical for bars in range(1, horizon + 1)])
-    return np.sqrt(level * np.cumsum(ahead)), np.sqrt(level * ahead), warning
+    return np.sqrt(level * np.cumsum(usual.ahead)), np.sqrt(level * usual.ahead), usual.warning
 
 
 def half_width(moves: np.ndarray, predicted: np.ndarray, alpha: float) -> np.ndarray:

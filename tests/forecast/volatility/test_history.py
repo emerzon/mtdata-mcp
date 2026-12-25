@@ -196,6 +196,18 @@ def test_a_stock_split_does_not_count_as_a_real_move(method, timeframe, bars_ago
     assert "warnings" not in before
 
 
+@pytest.mark.parametrize("method", ["adaptive", "har_rv"])
+def test_a_stock_split_is_not_expected_again_one_week_later(method):
+    """HAR-RV expects of each hour what is usual for it. The split of last week once passed for that: twelve times too much."""
+    history = PriceHistory(300, session=(14, 21), weekends=False)
+    before = history.forecast("H1", 35, method, symbol="TSLA.NAS")
+    opened = history.frame["time"]
+    split = opened[opened.diff() > 300].iloc[-3]  # the start of the third last session
+    history.frame.loc[opened < split, "open":] *= 5
+    after = history.forecast("H1", 35, method, symbol="TSLA.NAS")
+    assert after["volatility_horizon"] < 1.5 * before["volatility_horizon"]
+
+
 def test_a_large_move_that_markets_really_make_counts_fully():
     """Seven times the usual size, as after a central bank decision."""
     frame = PriceHistory(400, weekends=False).bars("D1")

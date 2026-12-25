@@ -39,8 +39,14 @@ class UsualVariances(NamedTuple):
 
     past: np.ndarray
     ahead: np.ndarray
+    excess: np.ndarray  # How many times too large each squared return is to count fully: one, except for extremes.
     adjusted: bool  # for the time of day
     warning: Optional[str]
+
+    @property
+    def scale(self) -> np.ndarray:
+        """What to divide past variances by, so that all bars can be compared and none dominates."""
+        return self.past * self.excess
 
 
 def usual_variances(
@@ -48,15 +54,16 @@ def usual_variances(
 ) -> UsualVariances:
     """Learn how much the price usually moves in each bar. ``times`` starts with the bar before the first return.
 
-    An extreme return, such as a stock split, gets a usual variance so large that it counts only in part. ``warning``
-    says so if it would otherwise raise the default forecast noticeably.
+    An extreme return, such as a stock split, shall count only in part. ``warning`` says so if it would otherwise
+    raise the default forecast noticeably.
     """
     squares, previous, opened = returns**2, times[:-1], times[1:]
     limited = limit_extremes(squares, previous, opened, seconds)
     usual = usual_sizes(limited, previous, opened, horizon, seconds) if time_of_day else None
     past, ahead = usual or (np.ones(len(returns)), np.ones(horizon))
-    cut, warning = squares > limited, None
-    if cut.any():
+    excess = np.divide(squares, limited, out=np.ones(len(returns)), where=squares > limited)
+    warning = None
+    if (excess > 1).any():
         weights = recency_weights(len(returns), horizon) / past
         if weights @ squares > _WORTH_A_WARNING**2 * (weights @ limited):
             worst = int(np.argmax(weights * (squares - limited)))
@@ -65,8 +72,7 @@ def usual_variances(
                 "than usual. Only a part of that counts here, because this one move would dominate the result. If it was "
                 "a stock split or a wrong price, set start to a later time."
             )
-        past = past * np.where(cut, squares / np.where(cut, limited, 1), 1)
-    return UsualVariances(past, ahead, usual is not None, warning)
+    return UsualVariances(past, ahead, excess, usual is not None, warning)
 
 
 def finer_bars_ahead(
