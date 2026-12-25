@@ -1870,14 +1870,12 @@ def _compact_trade_history(payload: MutableMapping[str, Any]) -> None:
         {
             "broker_server_tz",
             "broker_utc_offset_seconds",
-            "defaults_applied",
             "history_kind",
             "kind",
             "minutes_back_effective",
             "note",
             "order_basis",
             "period_source",
-            "period_timezone",
             "scope",
         },
     )

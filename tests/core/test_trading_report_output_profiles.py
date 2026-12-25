@@ -173,7 +173,6 @@ def test_trade_history_compact_hoists_uniform_basis_and_drops_request_prose() ->
         "minutes_back_effective": 10080,
         "broker_server_tz": "America/New_York",
         "broker_utc_offset_seconds": -14400,
-        "defaults_applied": ["last_7_days"],
         "note": "Defaulted to the last seven days.",
         "items": [
             {
