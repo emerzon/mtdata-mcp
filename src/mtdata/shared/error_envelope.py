@@ -115,7 +115,7 @@ _ERROR_GUIDANCE: Dict[str, Dict[str, Any]] = {
     },
     "invalid_datetime": {
         "remediation": (
-            "Correct the listed start/end value using an ISO 8601 date or timestamp."
+            "Write the time as an ISO 8601 date or timestamp, such as 2026-08-12 or 2026-08-12T14:30:00Z."
         ),
     },
     "forecast_task_not_found": {
@@ -210,6 +210,12 @@ _CODE_OF_TEXT = (
 _CODE_OF_TEXT_IF_GENERIC = (
     ("Invalid method:", "invalid_method"),
     ("Feature-bearing forecasts require", "feature_consumption_unsupported"),
+    ("as_of must be a valid", "invalid_datetime"),
+    ("does not support stored model", "invalid_input"),
+)
+# How mtdata words that an argument is wrong, such as "tests must contain ..." or "ensemble applies only to ...".
+_BLAMES_AN_ARGUMENT = re.compile(
+    r"(Invalid|Unknown|Unsupported|Use either) |[a-z][\w.]*( and [a-z][\w.]*)? (must|cannot|requires|applies only|is only) "
 )
 # Words in the codes of a request that is wrong and would fail again.
 _WRONG_REQUEST = re.compile(
@@ -473,7 +479,7 @@ def _canonical_error_code(
         and "end" in evidence
     ):
         return "report_end_in_future"
-    return current_code
+    return "invalid_input" if _BLAMES_AN_ARGUMENT.match(text) else current_code
 
 
 def _dedupe_error_sequence(value: Any) -> Any:

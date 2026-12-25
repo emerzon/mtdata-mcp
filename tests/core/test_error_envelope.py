@@ -342,6 +342,27 @@ def test_forecast_operation_catch_all_canonicalizes_reversed_date_range():
     )
 
 
+@pytest.mark.parametrize(("error", "code"), [
+    ("horizons and percentiles must be comma-separated numbers.", "invalid_input"),
+    ("Use either start or minutes_back, not both.", "invalid_input"),
+    ("params.penalty must be a positive number.", "invalid_input"),
+    ("as_of must be a valid date or ISO 8601 timestamp.", "invalid_datetime"),
+    ("At least 20 non-constant finite observations are required.", "tool_error"),
+    ("Error detecting regimes: x must be 1-dimensional", "tool_error"),
+])
+def test_an_error_without_a_code_gets_one_if_it_blames_an_argument(error, code):
+    out = normalize_error_payload({"error": error}, default_code="tool_error", operation="any_tool")
+
+    assert out["error_code"] == code
+    assert out["remediation"].startswith("Retry") is (code == "tool_error")
+
+
+def test_the_code_of_a_tool_counts_more_than_its_text():
+    out = normalize_error_payload({"error": "volume must be >= 0.01", "error_code": "volume_limit_exceeded"})
+
+    assert out["error_code"] == "volume_limit_exceeded"
+
+
 def test_normalize_error_payload_does_not_override_dependency_code():
     out = normalize_error_payload(
         build_error_payload(
