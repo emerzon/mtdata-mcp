@@ -15,7 +15,6 @@ OVERVIEWS = {"market_snapshot", "report_generate"}  # Their shortest answers lea
 SILENT = {
     # Scans mark rows whose newest bars are missing, and use only the bars after a damaged one.
     "market_radar", "market_scan", "symbols_top_markets",
-    "trade_idea_compose",
 }
 
 

@@ -232,6 +232,8 @@ def _read_bars(idea: _Idea) -> Any:
         bars = fetch_history_frame(
             request.symbol, request.timeframe, bars_to_load(request.timeframe), as_of=request.as_of, gateway=idea.mt5,
         )
+        for text in bars.attrs["warnings"]:
+            idea.warn("history_quality", text)
         idea.outlook = Outlook.from_bars(bars, request.symbol, request.timeframe, request.horizon)
     except (MT5ConnectionError, MT5TimestampConfigurationError):
         raise
