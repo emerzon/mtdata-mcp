@@ -24,7 +24,6 @@ from ..analytics.time_groups import (
     detectable_average,
     summarize,
 )
-from ..bootstrap.settings import mt5_config
 from ..services.data_service import (
     NoHistory,
     fetch_history_frame,
@@ -54,6 +53,7 @@ from ..utils.sessions import session_definition_for_clock
 from ..utils.time import (
     _format_datetime_minute_explicit,
     _resolve_client_tz,
+    _use_client_tz,
     format_datetime_utc,
     timezone_label,
 )
@@ -163,10 +163,7 @@ def _time_zone(name: Optional[str]) -> Tuple[Any, str]:
             return ZoneInfo(name), "request"
         except Exception:
             raise ValueError(f"Unknown timezone {name!r}. Use an IANA name such as Europe/London.") from None
-    zone = _resolve_client_tz()
-    if zone is None:
-        return ZoneInfo("UTC"), "default_utc"
-    return zone, "client_config" if mt5_config.client_tz_name else "local_computer"
+    return (_resolve_client_tz(), "client_config") if _use_client_tz() else (ZoneInfo("UTC"), "default_utc")
 
 
 def _read_request(

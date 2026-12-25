@@ -91,8 +91,8 @@ from ...utils.quote import (
 from ...utils.time import (
     _format_time_second_explicit,
     _format_time_second_explicit_local,
-    _resolve_client_tz,
-    timezone_label,
+    _use_client_tz,
+    display_timezone_label,
 )
 from ...utils.utils import _table_from_rows
 from .._mcp_instance import mcp
@@ -1082,11 +1082,7 @@ def symbols_describe(  # noqa: C901
                 "order_mode": {"prefixes": ("SYMBOL_ORDER_",), "bitmask": True},
             }
 
-            client_tz = _resolve_client_tz()
-            if client_tz is None:
-                time_formatter = _format_time_second_explicit
-            else:
-                time_formatter = _format_time_second_explicit_local
+            time_formatter = _format_time_second_explicit_local if _use_client_tz() else _format_time_second_explicit
 
             symbol_data = {}
             available_attrs = set(dir(symbol_info))
@@ -1329,7 +1325,7 @@ def symbols_describe(  # noqa: C901
             payload = {
                 "success": True,
                 "symbol": symbol_name or _nonempty_symbol_string(symbol) or symbol,
-                "timezone": timezone_label(client_tz, default="UTC"),
+                "timezone": display_timezone_label(use_client_tz=_use_client_tz(), fallback="UTC"),
                 "details": symbol_data,
             }
             if resolved_symbol != str(symbol or "").strip():

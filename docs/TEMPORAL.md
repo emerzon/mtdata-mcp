@@ -159,8 +159,8 @@ New York are open, because stocks open at 09:30.
 `--session-calendar auto` chooses by the name of the symbol and its place in the broker's list. Months are those of the
 trading day.
 
-Hours follow `--timezone`. Without it, they follow `CLIENT_TZ` from your settings, or else the clock of the computer
-that runs mtdata. `timezone_source` in the longer answers says which one it was.
+Hours follow `--timezone`. Without it, they follow `CLIENT_TZ` from your settings, or else UTC. `timezone_source` in the
+longer answers says which one it was.
 
 ## The window
 
@@ -190,7 +190,7 @@ should.
 | `--timeframe` | `H1` | Length of the bars |
 | `--group-by` | by the timeframe | `hour`, `session`, `dow`, `month` or `all` |
 | `--lookback`, `--start`, `--end` | see above | The window |
-| `--timezone` | `CLIENT_TZ`, else the computer's | Clock for hours, sessions and `--time-range` |
+| `--timezone` | `CLIENT_TZ`, else UTC | Clock for hours, sessions and `--time-range` |
 | `--day-of-week`, `--month`, `--time-range` | (none) | Filters |
 | `--session-calendar` | `auto` | `fx`, `equity` or `continuous_24_7` |
 | `--return-mode` | `pct` | `log` gives logarithmic returns |

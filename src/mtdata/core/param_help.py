@@ -390,8 +390,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Keep only bars that open in this range of --timezone, such as 08:00-16:00, without the end. It may cross midnight."
     ),
     ("temporal_analyze", "timezone"): (
-        "Clock for hours, sessions and --time-range, as an IANA name such as Europe/London. By default CLIENT_TZ, or "
-        "else the time zone of the computer that runs mtdata."
+        "Clock for hours, sessions and --time-range, as an IANA name such as Europe/London. By default CLIENT_TZ if that "
+        "is set, or else UTC."
     ),
     ("temporal_analyze", "min_bars"): (
         "Leave out groups with fewer bars. By default, only weekdays with less than a quarter of the usual number, "

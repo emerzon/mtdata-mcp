@@ -1330,11 +1330,10 @@ class TestSymbolsDescribe:
         assert "n_fields" not in sd
         assert "n_sequence_fields" not in sd
 
-    @patch("mtdata.core.symbols.catalog._resolve_client_tz", return_value=None)
     @patch("mtdata.core.symbols.time.time", return_value=1700000301.0)
     @patch(f"{_MT5}.symbol_info")
-    def test_default_describe_uses_compact_detail(self, mock_info, mock_time, mock_tz):
-        del mock_time, mock_tz
+    def test_default_describe_uses_compact_detail(self, mock_info, mock_time):
+        del mock_time
         info = MagicMock()
         info.__dir__ = lambda self: ["name", "time", "digits", "point"]
         info.name = "EURUSD"
@@ -1359,7 +1358,6 @@ class TestSymbolsDescribe:
         assert "quote_age_seconds" not in sd
         assert "time_epoch" not in sd
 
-    @patch("mtdata.core.symbols.catalog._resolve_client_tz", return_value=None)
     @patch("mtdata.core.symbols.time.time", return_value=1_700_000_100.0)
     @patch(f"{_MT5}.copy_ticks_range")
     @patch(f"{_MT5}.symbol_info_tick")
@@ -1370,9 +1368,8 @@ class TestSymbolsDescribe:
         mock_tick,
         mock_copy_ticks,
         mock_time,
-        mock_tz,
     ):
-        del mock_time, mock_tz
+        del mock_time
         info = MagicMock()
         info.__dir__ = lambda self: [
             "name",
@@ -1438,7 +1435,6 @@ class TestSymbolsDescribe:
             "end": "current_quote",
         }
 
-    @patch("mtdata.core.symbols.catalog._resolve_client_tz", return_value=None)
     @patch("mtdata.core.symbols.time.time", return_value=1_700_000_100.0)
     @patch(f"{_MT5}.copy_ticks_range", return_value=[])
     @patch(f"{_MT5}.symbol_info_tick")
@@ -1449,9 +1445,8 @@ class TestSymbolsDescribe:
         mock_tick,
         mock_copy_ticks,
         mock_time,
-        mock_tz,
     ):
-        del mock_copy_ticks, mock_time, mock_tz
+        del mock_copy_ticks, mock_time
         info = MagicMock()
         info.__dir__ = lambda self: ["name", "time", "digits", "point"]
         info.name = "EURUSD"
