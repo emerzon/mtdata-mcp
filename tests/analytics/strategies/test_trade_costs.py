@@ -201,11 +201,24 @@ def test_commission_is_learned_where_the_broker_gives_no_general_tick_value():
     assert account_commission_bps("TEST", broker.info, broker) == pytest.approx(0.5)
 
 
-def test_an_account_without_deals_is_told_that_no_commission_is_charged():
-    model = _model(Broker(BARS, spread_bps=0.0), commission_bps_per_side=None)
+@pytest.mark.parametrize("deals, contract", [
+    ([], {}),
+    ([_deal(1.0, 100.0, -0.5, symbol="OTHER")], {}),
+    ([_deal(1.0, 100.0, -0.5)], {"trade_tick_value": 0.0}),  # The broker does not say what a lot is worth.
+])
+def test_costs_are_not_complete_if_the_commission_is_unknown(deals, contract):
+    broker = Broker(BARS, spread_bps=0.0, **contract)
+    broker.deals = deals
+    model = _model(broker, commission_bps_per_side=None)
     priced, = model.price([_trade(1, 2, 5)])
-    assert model.describe(priced)["commission_source"] == "none_found"
-    assert "commission_bps_per_side" in model.warnings(priced)[0]
+    described = model.describe(priced)
+    assert (described["commission_source"], described["commission_bps_per_side"], described["complete"]) == ("none_found", 0.0, False)
+    warning, = model.warnings(priced)
+    assert warning.startswith("No commission is charged, because none could be learned from past deals in TEST")
+    assert "commission_bps_per_side to what your broker charges, or to 0" in warning
+    # Whoever says that there is none knows it.
+    known = _model(broker, commission_bps_per_side=0.0)
+    assert known.complete(priced) and not known.warnings(priced)
 
 
 def test_public_symbol_names_reach_the_brokers_own_symbol():

@@ -278,7 +278,10 @@ class TradeCostModel:
         return out
 
     def complete(self, *batches: PricedTrades) -> bool:
-        """Whether every known kind of cost has been charged."""
+        """Whether every kind of cost is known that these trades pay."""
+        return self.commission_source != "none_found" and self._financing_is_known(batches)
+
+    def _financing_is_known(self, batches: Sequence[PricedTrades]) -> bool:
         return self.financing_bps_per_night is not None or not any(batch.nights.any() for batch in batches)
 
     def quality(self, *batches: PricedTrades) -> str:
@@ -309,10 +312,10 @@ class TradeCostModel:
             )
         if self.commission_source == "none_found":
             notes.append(
-                "No commission is charged, because this account has no past deals in "
-                f"{self.symbol} to learn it from. Set commission_bps_per_side if your broker charges one."
+                f"No commission is charged, because none could be learned from past deals in {self.symbol} on this account. "
+                "Set commission_bps_per_side to what your broker charges, or to 0 if that is nothing."
             )
-        if not self.complete(*batches):
+        if not self._financing_is_known(batches):
             notes.append(
                 "The broker's overnight rates are unavailable, so trades held overnight "
                 "are charged no financing."

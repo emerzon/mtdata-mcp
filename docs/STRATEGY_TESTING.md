@@ -79,7 +79,7 @@ Costs decide most tests of short-term rules, so both tools look them up for you:
 |------|---------|----------------|
 | Spread, the gap between the buying and the selling price | The real spread at the moment of each trade, from the broker's stored quotes | `--spread-bps 1.2` charges a fixed one per round trip |
 | Slippage, the price moving while your order travels | 0.2 bps per fill | `--slippage-bps` |
-| Commission | The average of your own past deals in the symbol, or none if you have none | `--commission-bps-per-side` |
+| Commission | The average of your own past deals in the symbol. If you have none, nothing is charged and a warning says so. | `--commission-bps-per-side` |
 | Overnight financing (swap) | The broker's current rates for each night a trade is held | `--include-financing false` |
 
 One bps (basis point) is 0.01%. On EURUSD, 1 bps is a little more than one pip.
@@ -105,7 +105,8 @@ mtdata-cli strategy_validate USDJPY --strategy ema_cross
 `strategy_validate` tests the rule on 3,000 bars, split into five consecutive periods. It
 calls the evidence `positive` only if all of these hold:
 
-1. Every kind of cost is known.
+1. Every kind of cost is known. If you have never traded the symbol, set the commission
+   yourself with `--commission-bps-per-side`, or to 0 if your broker charges none.
 2. There are at least 30 trades, and at least five of them lost money.
 3. The average trade gained more than chance explains, also after correcting for the number of
    rules you compared. A worthless rule passes in about 2.5% of tests. Change this with

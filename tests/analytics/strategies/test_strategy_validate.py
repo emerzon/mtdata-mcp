@@ -141,6 +141,19 @@ def test_unknown_overnight_costs_prevent_a_positive_verdict():
     assert without["evidence"]["classification"] == "positive"
 
 
+def test_an_unknown_commission_prevents_a_positive_verdict():
+    broker = Broker(_waves(), spread_bps=1.0)
+    result = _run(broker, lookback=3_000, commission_bps_per_side=None)
+    row, = result["rankings"]
+    assert (result["cost_model"]["complete"], result["cost_model"]["commission_source"]) == (False, "none_found")
+    assert row["evidence"]["classification"] == "inconclusive"
+    assert "not every cost is known. The warnings say what is missing" in row["evidence"]["explanation"]
+    assert "commission_bps_per_side" in result["warnings"][0]
+    # A rule that loses even without it is bad for certain.
+    costly, = _run(broker, lookback=3_000, commission_bps_per_side=None, spread_bps=900.0)["rankings"]
+    assert costly["evidence"]["classification"] == "negative"
+
+
 def test_a_period_without_trades_does_not_count_as_profitable(monkeypatch):
     bars = bars_from(100 * 1.0005 ** np.arange(500))
     # Buy every other bar, but only during the first of the two periods.
