@@ -450,13 +450,13 @@ class _Wait:
                 facts.update(candle_failures=failures, partial_failure=True)
         zone = _broker_calendar_timezone(_utc(self.closes))
         facts["boundary_broker_time"] = _utc(self.closes).astimezone(zone).isoformat()
-        if self.specs and not events:
+        if self.specs:
             # Reading the candle takes a second or two. The next wait cannot tell what happens to orders and positions
             # meanwhile, because it has happened before.
             with suppress(Exception):
                 self.account.read(self.now())
                 news = self.account.news()
-                events = [event for spec in self.specs for event in news if event.fits(spec)]
+                events = [*events, *(event for spec in self.specs for event in news if event.fits(spec))]
         return self._answer("matched" if events else "boundary_reached", events=events, **facts)
 
     def _timeout(self) -> Dict[str, Any]:
@@ -485,7 +485,8 @@ class _Wait:
         if end.type == "order_ended":
             status, names = "order_ended", ("order_ticket", "state", "event_time_utc", "filled_volume")
             how = {"expired": "has expired", "partly_filled": "was only partly filled"}.get(state, f"was {state}")
-            text, events = f"Order {end.order} {how}", {"order_filled" if state == "filled" else "order_cancelled"}
+            text = f"Order {end.order} {how}"
+            events = {"order_filled", "position_opened"} if state == "filled" else {"order_cancelled"}
         else:
             status, names = "position_ended", ("position_ticket", "reason", "event_time_utc", "price", "profit")
             text = f"Position {facts['position_ticket']} was closed"

@@ -228,6 +228,20 @@ def test_a_stop_that_is_hit_while_the_candle_ends_is_told_with_the_candle(broker
     assert (answer["boundary_utc"], shape(answer["closed_candle"])) == (broker.time(60), finished(broker))
 
 
+def test_a_second_stop_is_told_too_if_it_is_hit_while_the_candle_is_read(broker):
+    """Only the first one was, and the next wait did not tell the second."""
+    for ticket in (600, 601):
+        broker.position(ticket, sl=1.0950)
+    broker.bars_lag, broker.oversleep = 2.5, 0.01
+    broker.close(600, after=60.9, reason="SL")
+    broker.close(601, after=61.6, reason="SL")
+
+    answer = broker.ask(timeframe="M1", watch_for=["sl_hit"])
+
+    assert (answer["status"], answer["position_ticket"], shape(answer["closed_candle"])) == ("matched", 600, finished(broker))
+    assert answer["also"] == [{"event": "sl_hit", "position_ticket": 601}]
+
+
 def test_the_candle_is_told_if_metatrader_fails_right_after_it(broker):
     broker.position(600)
     broker.fail("positions_get", 100, after=61.1)

@@ -163,11 +163,14 @@ class AccountNews:
         positions = {number: row.symbol for row in self.open_positions for number in (row.ticket, row.identifier)}
         self.symbols, gone = {**orders, **positions}, SimpleNamespace(deals=[], past_orders=[])
         for spec in specs:
-            # An order that waits now can be a position later.
-            for ticket, there in zip(tickets_of(spec), (orders, {**orders, **positions})):
+            # An order that waits now can be a position later. If the position is open already, its order says since when.
+            open_now = orders if spec.type == "position_opened" else {**orders, **positions}
+            for ticket, there in zip(tickets_of(spec), (orders, open_now)):
                 if ticket is None or ticket in there:
                     continue
-                deals = [*self._ask("deals", position=ticket), *self._ask("deals", ticket=ticket)]
+                deals = self._ask("deals", ticket=ticket)
+                for position in {ticket, *(deal.position_id for deal in deals)}:
+                    deals += self._ask("deals", position=position)
                 past_orders = self._ask("past_orders", ticket=ticket)
                 self.symbols.update((ticket, row.symbol) for row in (*deals, *past_orders))
                 gone.deals += deals
@@ -184,14 +187,18 @@ class AccountNews:
     def ended(self, spec: Any) -> Optional[Event]:
         """Return the end of the order or position that a watcher names, if what it waits for cannot happen any more."""
         order, position = tickets_of(spec)
-        if position in self._ends and not any(position in (row.ticket, row.identifier) for row in self.open_positions):
+        is_open = any(position in (row.ticket, row.identifier) for row in self.open_positions)
+        if position in self._ends and not is_open:
             return self._ends[position]
         row = self._orders.get(order or position)
         state = None if row is None else self._final_state(row)
         if state is None:
             return None
-        if state == "filled" and (order is None or spec.type == "order_filled" and order not in self._filled_before):
-            return None  # Its position or its deal is still on its way.
+        if state == "filled" and (
+            spec.type == "order_filled" and order not in self._filled_before
+            or order is None and not (spec.type == "position_opened" and is_open)
+        ):
+            return None  # Its deal or its position is still on its way, or the position goes on.
         return self._order_event("order_ended", row, _moment(row, "time_done"), state=state)
 
     def news(self) -> List[Event]:
@@ -406,7 +413,7 @@ class AccountNews:
             positions=frozenset({ticket, identifier}), facts=facts,
         )
         if kind == "position_closed":
-            self._ends.update(dict.fromkeys(event.positions, event))
+            self._ends.update(dict.fromkeys({*event.positions, *(deal.order for deal in deals)}, event))
         return event
 
     def _reason(self, deal: Any) -> Optional[str]:

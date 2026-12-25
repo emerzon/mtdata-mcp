@@ -102,6 +102,47 @@ def test_a_ticket_counts_whatever_symbol_the_wait_has(broker, scope):
     assert (answer["event"], answer["symbol"], broker.passed) == ("sl_hit", "USDJPY", 5.0)
 
 
+@pytest.mark.parametrize("ago", [2.0, 3 * HOUR])
+@pytest.mark.parametrize("name", ["position_ticket", "order_ticket"])
+def test_a_wait_for_a_position_that_is_open_already_says_so_at_once(broker, ago, name):
+    """The order was filled right before the call, and the wait ran to its end without a word."""
+    broker.order(700, placed=-ago - 60)
+    broker.fill(700, after=-ago)
+    broker.wait(0)
+
+    answer = broker.watch({"type": "position_opened", name: 700})
+
+    assert (answer["error_code"], answer["state"], broker.passed) == ("wait_event_order_ended", "filled", 0.0)
+    assert answer["error"] == f"Order 700 was filled at {broker.time(-ago)}, before this wait began."
+    assert broker.watch({"type": "position_opened", name: 700}, accept_preexisting=True)["status"] == "already_satisfied"
+
+
+def test_a_position_that_opens_but_does_not_fit_ends_the_wait(broker):
+    broker.order(700, "BUY_LIMIT")
+    broker.fill(700, after=5)
+
+    answer = broker.watch({"type": "position_opened", "order_ticket": 700, "side": "sell"})
+
+    assert broker.passed == 5.0
+    assert answer["error"] == f"Order 700 was filled at {broker.time(5)}, so there will be no position_opened."
+
+
+@pytest.mark.parametrize("part", [0, 1])
+@pytest.mark.parametrize("event", ["position_closed", "sl_hit"])
+def test_the_number_of_an_order_that_has_closed_the_position_finds_its_end(broker, part, event):
+    """trade_close names that order. It never matched."""
+    broker.position(600)
+    broker.close(600, after=-60, volume=0.4, price=1.2, profit=40.0)
+    broker.close(600, after=-30, price=1.3, profit=120.0)
+    broker.wait(0)
+    closing = [order.ticket for order in broker.old_orders]
+
+    answer = broker.watch({"type": event, "order_ticket": closing[part]})
+
+    assert (answer["error_code"], answer["position_ticket"], broker.passed) == ("wait_event_position_ended", 600, 0.0)
+    assert (answer["event_time_utc"], answer["price"], answer["profit"]) == (broker.time(-30), 1.26, 160.0)
+
+
 def test_a_position_that_does_not_fit_is_not_said_to_be_closed_before(broker):
     broker.position(600)
     broker.close(600, after=5, reason="SL")
