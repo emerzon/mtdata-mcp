@@ -1463,14 +1463,12 @@ def _compact_portfolio_rows(payload: MutableMapping[str, Any]) -> None:
         item = dict(row)
         if len(calibration_values) == 1:
             item.pop("calibration_observations", None)
-        item.pop("holding_period", None)
         if windows_consistent:
             item.pop("horizon_windows_available", None)
         compact_rows.append(item)
     payload["risk"] = compact_rows
     if windows_consistent and horizon_windows:
         payload["horizon_windows_available"] = horizon_windows
-    payload.pop("holding_periods", None)
 
 
 def _compact_portfolio_stresses(payload: MutableMapping[str, Any]) -> None:
@@ -1488,7 +1486,7 @@ def _compact_portfolio_stresses(payload: MutableMapping[str, Any]) -> None:
             {
                 key: value
                 for key, value in row.items()
-                if key not in {"basis", "holding_period"}
+                if key != "basis"
             }
             if isinstance(row, Mapping)
             else row

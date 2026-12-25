@@ -158,11 +158,11 @@ The defaults suit most accounts: they look at the next bar and replay past moves
 at today's volatility.
 
 ```bash
-# How much could the portfolio lose over the next hour?
+# How much could the portfolio lose until the end of the next H1 bar?
 mtdata-cli trade_var_cvar_calculate --json
 
-# The same over the next day (24 H1 bars), at 99% confidence
-mtdata-cli trade_var_cvar_calculate --horizon-bars 24 --confidence 0.99 --json
+# The same for the next five daily bars, at 99% confidence
+mtdata-cli trade_var_cvar_calculate --timeframe D1 --horizon-bars 5 --confidence 0.99 --json
 
 # One symbol, with past moves exactly as they were
 mtdata-cli trade_var_cvar_calculate EURUSD --method historical --json
@@ -202,6 +202,19 @@ symbols, and older than after any pause before. It would take the volatility of 
 whole portfolio back to that day, so it is left out. `omitted_symbols` and the first
 warning name it: what it can lose is not in the figures.
 
+### How long the holding period really is
+
+A bar is not always as long as its name says: on a Friday evening, the next H1 bar of
+EURUSD ends on Sunday evening, and its price gap over the weekend is part of the risk.
+`holding_period` therefore says how long the coming bars are likely to last, for
+example `1 H1 bar, 2d 1h until 2026-12-20T23:00Z`. The tool learns that from the bars
+that followed the same moment last week.
+
+If your symbols trade at different hours, only bars that all of them share are used.
+With bitcoin next to a US stock, "one H1 bar" can then last a whole night, and a warning
+names the symbols that trade on meanwhile. Symbols that are never open at the same
+time, such as US and Japanese stocks, share no H1 bars at all: use `--timeframe D1`.
+
 ### Choosing a method
 
 - **`filtered_historical`** is the default. Markets alternate between calm and
@@ -235,12 +248,13 @@ the 95% VaR about 5–6% of the time.
 - For longer holding periods, `historical` compares overlapping windows, which mostly
   repeat each other. `effective_observations` counts the independent ones. The
   default method doesn't have this problem.
-- If your symbols trade at different hours, a warning says that only their shared
-  bars are used. One bar can then span a night or weekend, which is intended: those
-  gaps are part of the risk.
+- With less than a week of history, the tool cannot know whether a night or weekend is
+  ahead, and with fewer than four weekends it knows little about their price gaps. A
+  warning says so.
 - MT5 loads recent bars on demand. If they are still missing after a short wait, a
   warning says so; run the command again.
-- `data_start`, `data_end`, and `as_of` give the exact history used.
+- `data_start`, `data_end`, and `as_of` give the exact history used. They are closing
+  times of bars.
 - `--include-incomplete` adds the bar in progress. The reading is more current, but
   the last observation is then a partial bar.
 

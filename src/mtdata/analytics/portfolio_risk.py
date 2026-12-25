@@ -36,8 +36,10 @@ from .return_scenarios import (
     default_lookback,
     filter_history,
     history_warnings,
+    holding_period,
     shared_returns,
     stopped_trading,
+    too_few_shared_bars,
     value_changes,
     window_returns,
 )
@@ -345,16 +347,11 @@ def decompose_portfolio_risk(  # noqa: C901
     request: PortfolioRiskDecomposeRequest,
     gateway: Any,
 ) -> Dict[str, Any]:
-    holding_periods = [
-        f"{horizon} {request.timeframe} bar{'s' if horizon != 1 else ''}"
-        for horizon in request.horizon_bars
-    ]
     bar_seconds = TIMEFRAME_SECONDS[request.timeframe]
     lookback = request.lookback or default_lookback(bar_seconds)
     model_context: Dict[str, Any] = {
         "timeframe": request.timeframe,
         "horizon_bars": list(request.horizon_bars),
-        "holding_periods": holding_periods,
         "lookback": lookback,
         "confidence_levels": list(request.confidence),
         "completion_policy": "allow_partial" if request.allow_partial else "fail_closed",
@@ -479,7 +476,6 @@ def decompose_portfolio_risk(  # noqa: C901
                 },
                 "risk": [],
                 "timeframe": request.timeframe,
-                "holding_periods": holding_periods,
                 "model_context": _portfolio_model_context_for_detail(
                     model_context, request.detail
                 ),
@@ -522,7 +518,6 @@ def decompose_portfolio_risk(  # noqa: C901
             "summary": summary,
             "risk": [],
             "timeframe": request.timeframe,
-            "holding_periods": holding_periods,
             "valuation_time": valuation_time,
             **account_context,
             "model_context": _portfolio_model_context_for_detail(
@@ -626,7 +621,8 @@ def decompose_portfolio_risk(  # noqa: C901
     returns_available = shared_returns(histories)
     if len(returns_available) < _MIN_RETURNS:
         return _portfolio_error(
-            f"At least {_MIN_RETURNS} aligned returns are required.",
+            too_few_shared_bars(histories, len(returns_available), _MIN_RETURNS, request.timeframe)
+            or f"At least {_MIN_RETURNS} aligned returns are required.",
             "insufficient_data",
             aligned_rows=len(returns_available),
         )
@@ -723,10 +719,6 @@ def decompose_portfolio_risk(  # noqa: C901
             ]
             risk_rows.append({
                 "horizon_bars": horizon,
-                "holding_period": (
-                    f"{horizon} {request.timeframe} "
-                    f"bar{'s' if horizon != 1 else ''}"
-                ),
                 "confidence": confidence,
                 "calibration_observations": calibration_observations,
                 **window_fields,
@@ -784,10 +776,6 @@ def decompose_portfolio_risk(  # noqa: C901
     two_times_worst_simulated_loss = [
         {
             "horizon_bars": int(horizon),
-            "holding_period": (
-                f"{horizon} {request.timeframe} "
-                f"bar{'s' if horizon != 1 else ''}"
-            ),
             "pnl": finite_real(worst * 2.0),
             "basis": "2 * worst_simulated_pnl",
         }
@@ -889,9 +877,12 @@ def decompose_portfolio_risk(  # noqa: C901
             f"{', '.join(thin_tails)}. At least {MIN_TAIL_OBSERVATIONS:g} are needed: use a longer "
             "lookback, a lower confidence or a shorter horizon."
         )
-    warnings_out.extend(history_warnings(histories, returns_available))
-    data_start = format_epoch_utc(float(returns.index[0][1]))
-    data_end = format_epoch_utc(float(returns.index[-1][1]))
+    periods = [holding_period(histories, returns, horizon, request.timeframe) for horizon in request.horizon_bars]
+    warnings_out += next((notes for _, notes in periods if notes), [])
+    warnings_out += history_warnings(histories)
+    data_start, data_end = (
+        format_epoch_utc(bar_close_epoch(opened, request.timeframe)) for opened in (returns.index[0][0], returns.index[-1][1])
+    )
     model_context.update(
         {
             "aligned_returns": len(returns),
@@ -905,7 +896,7 @@ def decompose_portfolio_risk(  # noqa: C901
         "method": request.method,
         "scenario_generation": model_context.get("scenario_generation"),
         "timeframe": request.timeframe,
-        "holding_periods": holding_periods,
+        "holding_periods": [text for text, _ in periods],
         "model_context": _portfolio_model_context_for_detail(
             model_context, request.detail
         ),

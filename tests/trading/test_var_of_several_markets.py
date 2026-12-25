@@ -1,20 +1,23 @@
 """VaR of a book whose markets keep different hours, or of which one trades no more."""
 
-from tests._terminal import DAY
+import pytest
+
+from tests._terminal import DAY, utc
 from tests.trading._prices import (
     CODES,
     add_prices,
     all_hours,
+    forex_hours,
     stock_hours,
     value_at_risk,
 )
 
 
-def _hold(broker, name, volume, price, hours, *, until="2026-12-23 00:00", timeframe="H1", first="2026-08-31 00:00", **moves):
-    """Open a position in a market with random prices until some day."""
+def _hold(broker, name, volume, price, hours, *, until="2026-12-23 00:00"):
+    """Open a position in a market with random hourly prices until some day."""
     broker.add(name, price=price, trade_contract_size=1.0)
     broker.open(0, volume, price, symbol=name)
-    add_prices(broker, name, timeframe, first, until, hours, **moves)
+    add_prices(broker, name, "H1", "2026-11-02 00:00", until, hours)
 
 
 def test_a_symbol_that_trades_no_more_is_left_out_and_named(broker):
@@ -45,3 +48,54 @@ def test_a_market_on_holiday_still_counts(broker):
     answer = value_at_risk(timeframe="H1")
     assert answer["summary"]["positions"] == 2
     assert "omitted_symbols" not in answer
+
+
+@pytest.mark.parametrize(("now", "timeframe", "horizon", "said"), [
+    ("2026-12-16 10:20", "H1", 1, "1 H1 bar, 1h 0m until 2026-12-16T11:00Z"),
+    ("2026-12-18 22:20", "H1", 1, "1 H1 bar, 2d 1h until 2026-12-20T23:00Z"),
+    ("2026-12-18 22:20", "D1", 1, "1 D1 bar, 3d 0h until 2026-12-21T22:00Z"),
+    ("2026-12-18 22:20", "D1", 5, "5 D1 bars, 7d 0h until 2026-12-25T22:00Z"),
+])
+def test_the_holding_period_contains_the_weekend(broker, now, timeframe, horizon, said):
+    """One bar of EURUSD on a Friday evening once was "1 H1 bar", like at any other time."""
+    broker.now = utc(now)
+    broker.add("EURUSD", price=1.1)
+    broker.open(0, 0.1, 1.1)
+    add_prices(broker, "EURUSD", timeframe, "2024-01-01 00:00", "2026-12-23 00:00", forex_hours)
+    answer = value_at_risk(timeframe=timeframe, horizon_bars=horizon, lookback=600)
+    assert answer["summary"]["holding_period"] == said
+    assert "warnings" not in answer
+
+
+def test_a_market_that_trades_on_is_named_with_the_time_that_the_estimate_covers(broker):
+    """On a Saturday, the figures for EURUSD and BTCUSD cover two days, although the answer said one hour."""
+    broker.now = utc("2026-12-19 12:00")
+    _hold(broker, "EURUSD", 0.1, 1.1, forex_hours)
+    broker.symbols["EURUSD"].last_quote = utc("2026-12-18 21:59")
+    _hold(broker, "BTCUSD", 1.0, 60_000.0, all_hours)
+    answer = value_at_risk(timeframe="H1")
+    assert answer["summary"]["holding_period"] == "1 H1 bar, 2d 1h until 2026-12-20T23:00Z"
+    warning, = answer["warnings"]
+    assert warning.startswith("BTCUSD also trades while others are closed.")
+    assert "2026-12-18T22:00Z" in warning and "2026-12-20T23:00Z" in warning
+
+
+def test_markets_that_are_never_open_together_need_daily_bars(broker):
+    """The advice was a longer lookback, which cannot help."""
+    _hold(broker, "TSLA", 10.0, 400.0, stock_hours)
+    _hold(broker, "7203.T", 10.0, 20.0, lambda weekday, hour: weekday < 5 and 2 <= hour < 8)
+    refused = value_at_risk(timeframe="H1")["error"]
+    assert "TSLA and 7203.T share only 0 returns" in refused and "Use timeframe D1" in refused
+    for name, hours in (("TSLA", stock_hours), ("7203.T", forex_hours)):
+        add_prices(broker, name, "D1", "2025-12-01 00:00", "2026-12-23 00:00", hours)
+    assert value_at_risk(timeframe="D1")["summary"]["symbols"] == 2
+
+
+def test_an_estimate_that_knows_no_weekend_says_so(broker):
+    broker.now = utc("2026-12-18 22:20")
+    _hold(broker, "EURUSD", 0.1, 1.1, forex_hours)
+    assert "shorter than a week" in value_at_risk(timeframe="H1", lookback=110)["warnings"][0]
+    assert value_at_risk(timeframe="H1", lookback=300)["warnings"] == [
+        "Only 2 weekends are in the history, so little is known about the price gap of the next one.",
+    ]
+    assert "warnings" not in value_at_risk(timeframe="H1", lookback=600)

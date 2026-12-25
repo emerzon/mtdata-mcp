@@ -3576,8 +3576,10 @@ def run_trade_var_cvar_calculate(  # noqa: C901
         default_lookback,
         filter_history,
         history_warnings,
+        holding_period,
         shared_returns,
         stopped_trading,
+        too_few_shared_bars,
         value_changes,
         window_returns,
     )
@@ -3631,13 +3633,6 @@ def run_trade_var_cvar_calculate(  # noqa: C901
         else "completed_bars_only"
     )
     filtered = method_value == "filtered_historical"
-    holding_period = f"{horizon_bars} {timeframe_value} bar{'s' if horizon_bars != 1 else ''}"
-    var_interpretation = (
-        f"One {timeframe_value} bar loss on the current position snapshot."
-        if horizon_bars == 1
-        else f"{horizon_bars} {timeframe_value} bar {'simulated' if filtered else 'overlapping'} "
-        "holding-period loss on the current position snapshot."
-    )
 
     try:
         account = gateway.account_info()
@@ -3694,8 +3689,6 @@ def run_trade_var_cvar_calculate(  # noqa: C901
             "transform": transform_value,
             "timeframe": timeframe_value,
             "horizon_bars": int(horizon_bars),
-            "holding_period": holding_period,
-            "var_interpretation": var_interpretation,
             "lookback": int(lookback),
             "history_policy": history_policy,
             "forming_candle_status": "not_applicable",
@@ -3988,12 +3981,13 @@ def run_trade_var_cvar_calculate(  # noqa: C901
     positions = [position for position in positions if position.symbol not in stopped]
 
     histories = cover_same_period(histories, lookback, bar_seconds, load_history)
-    returns_available = shared_returns(histories)
-    aligned_returns = returns_available.tail(lookback - 1)
+    aligned_returns = shared_returns(histories).tail(lookback - 1)
     if len(aligned_returns) < min_observations:
         return _finish(
             {
-                "error": _format_var_cvar_observation_error(
+                "error": too_few_shared_bars(
+                    histories, len(aligned_returns), min_observations, timeframe_value,
+                ) or _format_var_cvar_observation_error(
                     observation_name="aligned return",
                     available=len(aligned_returns),
                     required=min_observations,
@@ -4076,18 +4070,21 @@ def run_trade_var_cvar_calculate(  # noqa: C901
         key=lambda item: (-abs(float(item["signed_notional"])), item["symbol"])
     )
 
+    def _closed(opened: float) -> Optional[str]:
+        return format_epoch_utc(bar_close_epoch(opened, timeframe_value))
+
     # Simulated paths mix shocks from many bars, so only single bars and windows have a time.
     worst_observations = [
         {
-            **({} if simulated else {"time": format_epoch_utc(observation_times[index])}),
+            **({} if simulated else {"time": _closed(observation_times[index])}),
             "simulated_pnl": round(float(pnl_values[index]), 2),
         }
         for index in np.argsort(pnl_values, kind="stable")[:5]
     ]
-    return_ends = aligned_returns.index.get_level_values("end")
-    aligned_start, aligned_end = format_epoch_utc(return_ends[0]), format_epoch_utc(return_ends[-1])
-    data_start, data_end = format_epoch_utc(observation_times[0]), format_epoch_utc(observation_times[-1])
+    aligned_start, aligned_end = (_closed(opened) for opened in (aligned_returns.index[0][0], aligned_returns.index[-1][1]))
+    data_start, data_end = _closed(observation_times[0]), _closed(observation_times[-1])
     as_of = data_end
+    period, period_notes = holding_period(histories, aligned_returns, horizon_bars, timeframe_value)
     tail_observations = None if simulated else int((pnl_values <= threshold).sum())
     scenario_generation = {
         "filtered_historical": "filtered_historical_simulation",
@@ -4107,7 +4104,7 @@ def run_trade_var_cvar_calculate(  # noqa: C901
     )
     if sample_warning:
         var_warnings.append(sample_warning)
-    var_warnings.extend(history_warnings(histories, returns_available))
+    var_warnings += [*period_notes, *history_warnings(histories)]
 
     forming_candle_status = (
         "included"
@@ -4127,8 +4124,7 @@ def run_trade_var_cvar_calculate(  # noqa: C901
         "transform": transform_value,
         "timeframe": timeframe_value,
         "horizon_bars": int(horizon_bars),
-        "holding_period": holding_period,
-        "var_interpretation": var_interpretation,
+        "holding_period": period,
         "lookback": int(lookback),
         "history_policy": history_policy,
         "forming_candle_status": forming_candle_status,

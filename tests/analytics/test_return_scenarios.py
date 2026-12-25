@@ -8,7 +8,7 @@ from mtdata.analytics.return_scenarios import (
     cover_same_period,
     default_lookback,
     filter_history,
-    history_warnings,
+    holding_period,
     shared_returns,
     window_returns,
 )
@@ -88,7 +88,6 @@ def test_busier_symbols_are_loaded_as_far_back_as_the_quietest():
     covered = cover_same_period(histories, 100, HOUR, fetch)
     assert asked == ["CRYPTO"]
     assert len(shared_returns(covered)) == 99
-    assert history_warnings(covered, shared_returns(covered))
 
 
 def test_a_symbol_that_hardly_trades_does_not_make_the_terminal_load_years_of_minutes():
@@ -123,7 +122,7 @@ def test_symbols_with_the_same_hours_are_neither_reloaded_nor_flagged():
     histories = {"A": _bars(times, np.ones(200)), "B": _bars(np.delete(times, 50), np.ones(199))}
 
     covered = cover_same_period(histories, 200, HOUR, lambda *_: pytest.fail("nothing to load"))
-    assert history_warnings(covered, shared_returns(covered)) == []
+    assert holding_period(covered, shared_returns(covered), 1, "H1") == ("1 H1 bar, 1h 0m until 2024-01-09T09:00Z", [])
 
 
 def test_a_shock_is_measured_against_volatility_known_before_it():

@@ -823,7 +823,6 @@ def test_portfolio_risk_marks_empty_position_book() -> None:
     )
     assert result["risk"] == []
     assert result["timeframe"] == "H1"
-    assert result["holding_periods"] == ["1 H1 bar", "5 H1 bars"]
     assert result["model_context"]["random_seed"] == 42
 
 
@@ -1205,19 +1204,16 @@ def test_portfolio_risk_reconciles_component_expected_shortfall() -> None:
     assert result["stresses"]["perfect_positive_correlation_1sigma"][0]["horizon_bars"] == 1
     stress = result["stresses"]["two_times_worst_simulated_loss"][0]
     assert stress["horizon_bars"] == 1
-    assert stress["holding_period"] == "1 H1 bar"
     assert stress["basis"] == "2 * worst_simulated_pnl"
     assert result["stresses"]["two_times_worst_simulated_loss_worst_across_horizons"] == (
         stress
     )
     assert "volatility_double_worst_pnl" not in result["stresses"]
     assert result["timeframe"] == "H1"
-    assert result["holding_periods"] == ["1 H1 bar"]
-    assert row["holding_period"] == "1 H1 bar"
+    assert [text.split(" until ")[0] for text in result["holding_periods"]] == ["1 H1 bar, 1h 0m"]
     assert result["model_context"] == {
         "timeframe": "H1",
         "horizon_bars": [1],
-        "holding_periods": ["1 H1 bar"],
         "lookback": 300,
         "confidence_levels": [0.95],
         "simulations": 500,
@@ -1514,7 +1510,7 @@ def test_portfolio_risk_fails_closed_when_aligned_history_is_short() -> None:
     eurusd = _bars(200)
     gbpusd = _bars(200)
     for row in gbpusd:
-        row["time"] -= 10_000_000
+        row["time"] -= 1_800
     gateway.bar_rows["EURUSD"] = eurusd
     gateway.bar_rows["GBPUSD"] = gbpusd
 
@@ -1530,7 +1526,8 @@ def test_portfolio_risk_fails_closed_when_aligned_history_is_short() -> None:
 
     assert result["success"] is False
     assert result["error_code"] == "insufficient_data"
-    assert result["aligned_rows"] < 100
+    assert result["aligned_rows"] == 0
+    assert "Use timeframe D1" in result["error"]
 
 
 def test_portfolio_risk_fails_closed_when_partial_history_leaves_no_series() -> None:

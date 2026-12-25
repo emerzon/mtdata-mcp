@@ -208,12 +208,17 @@ paths:
   `ewma_half_life`.
 
 By default, `lookback` covers eight weeks, but at least 2,000 and at most 20,000
-shared returns. That supports estimates at 99%. Each symbol needs at least 100 usable returns, which takes at least 101 completed
-candles. Returns must share both their start and end times across symbols, so a
-symbol that trades around the clock is loaded further back until it covers the same
-period as the others. `data_quality.aligned_coverage` compares the shared returns
-with the symbol that has the fewest bars. A warning appears when a tail contains
-fewer than five independent observations.
+shared returns. That supports estimates at 99%. Each symbol needs at least 100 usable
+returns, which takes at least 101 completed candles. Returns must share both their
+start and end times across symbols, so a symbol that trades around the clock is loaded
+further back until it covers the same period as the others.
+`data_quality.aligned_coverage` compares the shared returns with the symbol that has
+the fewest bars. A warning appears when a tail contains fewer than five independent
+observations.
+
+`holding_periods` says how long the coming bars of each horizon are
+[likely to last](TRADING_RISK.md#how-long-the-holding-period-really-is), because a
+night or weekend can be part of them.
 
 Exposures come from MT5's profit calculator. They are exact for the smallest
 volumes, and pairs that start with your account currency, such as USDJPY in a USD

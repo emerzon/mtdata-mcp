@@ -292,10 +292,7 @@ def test_run_trade_var_cvar_calculate_summarizes_open_position_portfolio() -> No
     assert out["summary"]["symbols"] == 1
     assert out["summary"]["observations"] == 4
     assert out["summary"]["horizon_bars"] == 1
-    assert out["summary"]["holding_period"] == "1 H1 bar"
-    assert out["summary"]["var_interpretation"] == (
-        "One H1 bar loss on the current position snapshot."
-    )
+    assert out["summary"]["holding_period"].startswith("1 H1 bar, 1h 0m until ")
     assert out["summary"]["var"] == 14.29
     assert out["summary"]["cvar"] == 14.29
     assert out["summary"]["var_pct_of_equity"] == 1.4286
@@ -354,7 +351,7 @@ def test_run_trade_var_cvar_calculate_supports_multi_bar_horizon() -> None:
 
     assert out["success"] is True
     assert out["summary"]["horizon_bars"] == 2
-    assert out["summary"]["holding_period"] == "2 H1 bars"
+    assert out["summary"]["holding_period"].startswith("2 H1 bars, 2h 0m until ")
     assert out["summary"]["observations"] == 3
     assert "usable_for_live_trading" not in out
     assert out["mark_usability_status"] == "not_live_ready"
@@ -831,7 +828,6 @@ def test_run_trade_var_cvar_calculate_returns_empty_when_no_open_positions() -> 
     assert out["summary"]["method"] == "filtered_historical"
     assert out["summary"]["confidence"] == 0.95
     assert out["summary"]["horizon_bars"] == 1
-    assert out["summary"]["holding_period"] == "1 H1 bar"
     assert out["summary"]["lookback"] == 2000
     assert out["equity"] == 1000.0
     assert out["currency"] == "USD"
@@ -938,7 +934,6 @@ def test_run_trade_var_cvar_calculate_full_detail_keeps_empty_shape() -> None:
     assert "no_action" not in out
     assert out["summary"]["positions"] == 0
     assert out["summary"]["horizon_bars"] == 1
-    assert out["summary"]["holding_period"] == "1 H1 bar"
     assert out["summary"]["var"] is None
     assert out["summary"]["cvar"] is None
     assert out["symbol_exposures"] == []
@@ -1080,13 +1075,12 @@ def test_trade_var_cvar_historical_requires_effective_tail_support(
     assert quality["effective_tail_observations_basis"] == (
         "observations_times_one_minus_confidence"
     )
+    *about_the_sample, about_the_week = out["warnings"]
+    assert "shorter than a week" in about_the_week
     if expected_status == "ok":
-        assert "warnings" not in out
+        assert about_the_sample == []
     else:
-        assert any(
-            "effective tail observations" in warning
-            for warning in out["warnings"]
-        )
+        assert "effective tail observations" in about_the_sample[0]
 
 
 def test_trade_var_cvar_compact_keeps_history_window() -> None:
@@ -1228,7 +1222,9 @@ def test_var_includes_the_overnight_gaps_of_every_symbol() -> None:
     # Bitcoin is loaded further back, so that all 400 stock bars find a match.
     assert out["summary"]["observations"] == 399
     assert max(count for symbol, count in gateway.requested if symbol == "CRYPTO") > 1_200
-    assert any("different hours" in warning for warning in out["warnings"])
+    # The 40 weeks end on a Sunday night, and the last shared bar is that of Friday.
+    assert out["summary"]["holding_period"].startswith("1 H1 bar, 2d 18h until ")
+    assert "CRYPTO also trades while others are closed" in out["warnings"][0]
 
 
 def test_overlapping_windows_are_not_counted_as_independent_evidence() -> None:
@@ -1260,7 +1256,6 @@ def test_long_holding_period_reports_simulated_paths_repeatably() -> None:
     assert summary["simulations"] == 20_000
     assert summary["observations"] == 899
     assert "tail_observations" not in summary
-    assert "simulated" in summary["var_interpretation"]
     assert all("time" not in row for row in first["worst_observations"])
     assert summary["var"] == second["summary"]["var"]
     # Ten bars of 0.2% volatility on a position worth about 100.

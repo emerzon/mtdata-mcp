@@ -16,15 +16,25 @@ from typing import Callable, Mapping, Optional
 import numpy as np
 import pandas as pd
 
-from ..shared.constants import MAX_HISTORY_BARS
+from ..shared.constants import MAX_HISTORY_BARS, TIMEFRAME_SECONDS
+from ..utils.freshness import format_age_seconds
 from ..utils.ohlcv import observed_real, paired_returns
-from ..utils.time_of_day import bar_slots, slot_profile, slots_ahead
+from ..utils.time import bar_close_epoch, format_epoch_utc
+from ..utils.time_of_day import (
+    bar_slots,
+    broker_clock,
+    full_week,
+    slot_profile,
+    slots_ahead,
+)
 
 MAX_LOOKBACK = 20_000
 DEFAULT_VOLATILITY_HALF_LIFE = 30.0
 DEFAULT_SIMULATIONS = 20_000
 # Fewer losses than this in the tail say little about it.
 MIN_TAIL_OBSERVATIONS = 5.0
+_FEWEST_WEEKENDS = 4  # Fewer say little about the price gap of the next one.
+_DAY = 86_400
 # Converts an average absolute return to a standard deviation for normal returns.
 _SIZE_TO_SIGMA = math.sqrt(math.pi / 2)
 
@@ -35,7 +45,7 @@ def default_lookback(seconds: int) -> int:
     They need several weekends to know the price gap of the next one. On M5, the 95% VaR was exceeded over 17.6% of 221
     weekends in four markets with 2,000 bars, and over 7.2% with eight weeks. Other bars stayed at 5.6%.
     """
-    return min(MAX_LOOKBACK, max(2_000, 8 * 7 * 86_400 // seconds))
+    return min(MAX_LOOKBACK, max(2_000, 8 * 7 * _DAY // seconds))
 
 
 def stopped_trading(histories: Mapping[str, pd.DataFrame]) -> dict[str, float]:
@@ -47,7 +57,7 @@ def stopped_trading(histories: Mapping[str, pd.DataFrame]) -> dict[str, float]:
     last = {symbol: float(bars["time"].iloc[-1]) for symbol, bars in histories.items()}
     pauses = {symbol: float(np.diff(bars["time"]).max(initial=0)) for symbol, bars in histories.items()}
     newest = max(last.values())
-    return {symbol: end for symbol, end in last.items() if newest - end > max(5 * 86_400, pauses[symbol])}
+    return {symbol: end for symbol, end in last.items() if newest - end > max(5 * _DAY, pauses[symbol])}
 
 
 def cover_same_period(
@@ -105,23 +115,63 @@ def shared_returns(histories: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
     return returns.dropna()
 
 
-def history_warnings(histories: Mapping[str, pd.DataFrame], returns: pd.DataFrame) -> list[str]:
-    """Collect problems found while loading, and say when one bar may stand for a night or weekend."""
-    found = [
+def history_warnings(histories: Mapping[str, pd.DataFrame]) -> list[str]:
+    """Collect the problems that were found while loading, with their symbols."""
+    return [
         warning if symbol in warning else f"{symbol}: {warning}"
         for symbol, bars in histories.items()
         for warning in bars.attrs.get("warnings", ())
     ]
-    if len(histories) < 2 or returns.empty:
-        return found
-    first = returns.index[0][0]
-    busiest = max(int((bars["time"] > first).sum()) for bars in histories.values())
-    if len(returns) < 0.9 * busiest:
-        found.append(
-            "The symbols trade at different hours. Only the bars they share are used, "
-            "so one bar can span a night or weekend."
+
+
+def holding_period(
+    histories: Mapping[str, pd.DataFrame], returns: pd.DataFrame, horizon: int, timeframe: str,
+) -> tuple[str, list[str]]:
+    """How long the next shared bars are likely to last, and what to know about them.
+
+    The bars that followed the same moment last week show the coming night or weekend, which is a part of the next bar.
+    With less than a week of history, trading is assumed to go on.
+    """
+    starts, ends = (returns.index.get_level_values(level).to_numpy(dtype=float) for level in ("start", "end"))
+    last, week = ends[-1], full_week(ends, ends[-1] + 1)
+    spans = broker_clock(ends) - broker_clock(starts)  # On that clock, no session moves when others change theirs.
+    coming = np.resize(spans[week], horizon) if week else np.full(horizon, TIMEFRAME_SECONDS[timeframe])
+    opens = last + coming.sum()
+    opens += float((broker_clock(last) - last) - (broker_clock(opens) - opens))
+    begins, closes = (bar_close_epoch(opened, timeframe) for opened in (last, opens))
+    until = format_epoch_utc(closes, timespec="minutes")
+    text = f"{horizon} {timeframe} bar{'s' if horizon > 1 else ''}, {format_age_seconds(closes - begins)} until {until}"
+
+    notes = []
+    seen = min(horizon, len(ends[week])) if week else 0
+    busy = [
+        symbol for symbol, bars in histories.items()
+        if float(bars["time"].iloc[-1]) > last + _DAY
+        or week and bars["time"].between(starts[week][0], ends[week][seen - 1], inclusive="right").sum() > seen
+    ]
+    if busy:
+        notes.append(
+            f"{', '.join(busy)} also trade{'s' * (len(busy) == 1)} while others are closed. Only bars that all symbols "
+            f"share are used: the last one closed at {format_epoch_utc(begins, timespec='minutes')}, and the "
+            f"next {f'{horizon} close by' if horizon > 1 else 'one closes at'} {until}."
         )
-    return found
+    gaps = int((spans > 1.5 * _DAY).sum())
+    if week is None:
+        notes.append("The history is shorter than a week, so this does not know whether a night or weekend is ahead.")
+    elif gaps < _FEWEST_WEEKENDS and (coming > 1.5 * _DAY).any():
+        notes.append(f"Only {gaps} weekends are in the history, so little is known about the price gap of the next one.")
+    return text, notes
+
+
+def too_few_shared_bars(histories: Mapping[str, pd.DataFrame], shared: int, needed: int, timeframe: str) -> Optional[str]:
+    """Explain why symbols that have enough bars of their own share too few. None if that is not the reason."""
+    enough = min(len(bars) for bars in histories.values()) > needed
+    if len(histories) < 2 or not enough or TIMEFRAME_SECONDS[timeframe] >= _DAY:
+        return None
+    return (
+        f"{' and '.join(histories)} share only {shared} returns of {timeframe} bars, and {needed} are needed. They trade "
+        "at different hours, so a longer history does not help. Use timeframe D1."
+    )
 
 
 def value_changes(log_returns: np.ndarray, inverse: np.ndarray) -> np.ndarray:

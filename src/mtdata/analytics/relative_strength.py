@@ -357,7 +357,12 @@ def rank_relative_strength(request: MarketRelativeStrengthRequest, gateway: Any)
     late = [symbol for symbol, bars in compared.items() if bars.attrs.get("newest_bars_missing") == "many"]
     if late:
         warnings.append(f"Recent bars may still be loading, so try again in a few seconds: {_names(late)}.")
-    warnings += history_warnings({symbol: bars for symbol, bars in compared.items() if symbol not in late}, returns)
+    warnings += history_warnings({symbol: bars for symbol, bars in compared.items() if symbol not in late})
+    busiest = max(int((bars["time"] > returns.index[0][0]).sum()) for bars in compared.values())
+    if len(returns) < 0.9 * busiest:
+        warnings.append(
+            "The symbols trade at different hours. Only the bars they share are used, so one bar can span a night or weekend."
+        )
 
     rows = []
     moves = returns.to_numpy()

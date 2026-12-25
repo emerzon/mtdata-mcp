@@ -72,7 +72,6 @@ def test_compact_portfolio_risk_hoists_calibration_and_keeps_failures() -> None:
         "risk": [
             {
                 "horizon_bars": 1,
-                "holding_period": "1 H1 bar",
                 "horizon_windows_available": 250,
                 "var_95": 1200.0,
                 "cvar_95": 1800.0,
@@ -80,25 +79,22 @@ def test_compact_portfolio_risk_hoists_calibration_and_keeps_failures() -> None:
             },
             {
                 "horizon_bars": 5,
-                "holding_period": "5 H1 bars",
                 "horizon_windows_available": 246,
                 "var_95": 2500.0,
                 "cvar_95": 3400.0,
                 "calibration_observations": 250,
             },
         ],
-        "holding_periods": ["1 H1 bar", "5 H1 bars"],
+        "holding_periods": ["1 H1 bar, 1h 0m until 2026-08-29T13:00Z", "5 H1 bars, 5h 0m until 2026-08-29T17:00Z"],
         "stresses": {
             "two_times_worst_simulated_loss": [
                 {
                     "horizon_bars": 1,
-                    "holding_period": "1 H1 bar",
                     "basis": "two_times_worst_simulated_loss",
                     "pnl": -3000.0,
                 },
                 {
                     "horizon_bars": 5,
-                    "holding_period": "5 H1 bars",
                     "basis": "two_times_worst_simulated_loss",
                     "pnl": -6200.0,
                 },
@@ -139,7 +135,7 @@ def test_compact_portfolio_risk_hoists_calibration_and_keeps_failures() -> None:
     assert compact["calibration_observations"] == 250
     assert compact["horizon_windows_available"] == {"1": 250, "5": 246}
     assert all("calibration_observations" not in row for row in compact["risk"])
-    assert all("holding_period" not in row for row in compact["risk"])
+    assert compact["holding_periods"] == raw["holding_periods"]
     assert compact["risk"][1]["cvar_95"] == 3400.0
     assert compact["data_quality"]["history_failures"] == {
         "US30": "insufficient history"
