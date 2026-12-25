@@ -165,7 +165,7 @@ Do not immediately fade the first break back toward the old range.
 - When no management or entry action is justified, wait for the end of the bar or for an
   event of your orders and positions, whatever comes first. Only what is in `watch_for`
   ends the wait early:
-  `wait_event(symbol=SYMBOL, timeframe="M5", watch_for=[{"type": "order_filled"}, {"type": "order_cancelled"}, {"type": "position_closed"}, {"type": "position_reduced"}])`.
+  `wait_event(symbol=SYMBOL, timeframe="M5", watch_for=[{"type": "position_closed"}, {"type": "position_reduced"}, {"type": "order_filled"}, {"type": "order_cancelled"}])`.
 
 ## Cycle Output
 

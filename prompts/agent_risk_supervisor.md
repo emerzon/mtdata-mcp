@@ -103,9 +103,11 @@ least once per shortest active strategy bar:
 4. Refresh VaR and stress after a material exposure or correlation change.
 5. Refresh status/news before session boundaries and scheduled events.
 6. Publish restrictions before waiting. When no action is needed, wait with
-   `wait_event(timeframe="M5", watch_for=[{"type": "order_created"}, {"type": "order_filled"}, {"type": "order_cancelled"}, {"type": "position_opened"}, {"type": "position_closed"}, {"type": "position_reduced"}])`.
+   `wait_event(timeframe="M5", watch_for=[{"type": "position_closed"}, {"type": "position_reduced"}, {"type": "position_opened"}, {"type": "order_filled"}, {"type": "order_cancelled"}, {"type": "order_created"}])`.
    Without a symbol it watches the whole account, and it ends with the bar or with
-   the first of these events. Use the shortest active strategy bar as `timeframe`.
+   the first of these events. Keep their order: a stop that is hit also creates an
+   order, and the answer tells the event that comes first in the list. Use the
+   shortest active strategy bar as `timeframe`.
 
 ## Intervention Priority
 

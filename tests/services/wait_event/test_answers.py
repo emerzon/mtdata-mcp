@@ -1,5 +1,8 @@
 """What the answer of a wait says, in JSON and as text."""
 
+import json
+from pathlib import Path
+
 import pytest
 
 from mtdata.core.data import wait_event
@@ -41,6 +44,32 @@ def test_the_full_answer_adds_what_was_asked_and_all_events_of_the_moment(broker
         13, broker.time(0, "milliseconds"), broker.time(6, "milliseconds"),
     )
     assert answer["meta"]["freshness"][0]["status"] == "live"
+
+
+@pytest.mark.parametrize("watchers", [["sl_hit", "position_closed"], ["position_closed", "sl_hit"]])
+def test_the_first_watcher_decides_which_of_several_events_is_told(broker, watchers):
+    broker.close(600, after=5.9, reason="SL")
+
+    answer = broker.watch(*watchers, detail="full")
+
+    assert answer["event"] == watchers[0]
+    assert [event["event"] for event in answer["events"]] == watchers
+
+
+@pytest.mark.parametrize("name", [
+    "trader", "agent_intraday_trend", "agent_liquidity_scalper", "agent_range_reversion", "agent_risk_supervisor",
+])
+def test_the_wait_of_every_prompt_names_a_stop(broker, name):
+    """MetaTrader closes the position with an order of its own. The supervisor was told of a new order to sell."""
+    text = (Path(__file__).parents[3] / f"prompts/{name}.md").read_text(encoding="utf-8")
+    watchers, _ = json.JSONDecoder().raw_decode(text, text.index("watch_for=") + len("watch_for="))
+    broker.happen(5, lambda: broker.order(9_100, "SELL", placed=5))
+    broker.finish(9_100, after=5, state="FILLED")
+    broker.close(600, after=5, reason="SL")
+
+    answer = broker.ask(timeframe="M5", watch_for=watchers)
+
+    assert (answer["event"], answer["reason"], broker.passed) == ("position_closed", "stop_loss", 5.0)
 
 
 def test_a_wait_without_an_event_says_how_long_it_was_and_what_to_do(broker):

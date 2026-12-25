@@ -203,6 +203,8 @@ want to be woken only now and then.
 - Basket: pass `--symbols` (up to 12) *or* one `--symbol`, not both. The wait
   returns on the first match. At the end of a candle, `closed_candles` lists the
   candles, and `candle_failures` names closed markets and missing candles.
+- If several events come together, the answer tells the one whose watcher comes first. So
+  put the most important one first. `--detail full` lists all of them in `events`.
 - If MetaTrader fails to answer for a moment, the wait goes on and the next look
   covers the gap. After ten seconds it gives up with
   `error_code=wait_event_read_failed` and says until when it has watched
@@ -211,8 +213,9 @@ want to be woken only now and then.
   the zone, or beyond the level in the `direction` you gave, a crossing of the last
   minute, an open position, or a pending order. The default waits for something new.
 - `stop_threat` and `pending_near_fill` always answer at once if the price is close
-  already, because there may be no second warning before the stop is hit. `distance` has
-  to be large enough for you to act: with 0, the stop is hit before you hear of it.
+  already, because there may be no second warning before the stop is hit. So leave them
+  out of the next wait after a warning, or take a smaller `distance`. It has to be large
+  enough for you to act: with 0, the stop is hit before you hear of it.
 - With a `position_ticket` or an `order_ticket`, these two need no symbol.
 - If something was true already, `status` is `already_satisfied` instead of `matched`.
 - `order_filled` means that all of the order is filled. A pending order that closes or
@@ -235,6 +238,6 @@ want to be woken only now and then.
 - `reason` says what closed a position: `stop_loss`, `take_profit`, `stop_out`,
   `client` (by hand), `expert` (a program), and so on.
 - Put candle-close boundaries in `end_on`, not in `watch_for`.
-- `--detail full` adds what was asked, all events of the last look, the lowest
-  spread of the candle, and how fresh the quote is.
+- `--detail full` adds what was asked, the lowest spread of the candle, and how fresh the
+  quote is.
 - `wait_event --help` repeats this contract, including complete JSON examples.

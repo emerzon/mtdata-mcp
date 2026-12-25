@@ -93,7 +93,7 @@ On each new M5 bar or exposure event:
    new exposure.
 5. When no immediate action exists, wait for the end of the bar or for an exposure
    event, whatever comes first. Only what is in `watch_for` ends the wait early:
-   `wait_event(symbol=SYMBOL, timeframe="M5", watch_for=[{"type": "order_filled"}, {"type": "order_cancelled"}, {"type": "position_closed"}, {"type": "position_reduced"}])`.
+   `wait_event(symbol=SYMBOL, timeframe="M5", watch_for=[{"type": "position_closed"}, {"type": "position_reduced"}, {"type": "order_filled"}, {"type": "order_cancelled"}])`.
 
 ## Setup Rules
 

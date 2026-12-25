@@ -97,7 +97,7 @@ Every fresh event or completed M1 bar:
 
 If no action is justified, wait for the end of the bar or for an event of your orders
 and positions, whatever comes first. Only what is in `watch_for` ends the wait early:
-`wait_event(symbol=SYMBOL, timeframe="M1", watch_for=[{"type": "order_filled"}, {"type": "order_cancelled"}, {"type": "position_closed"}, {"type": "position_reduced"}])`.
+`wait_event(symbol=SYMBOL, timeframe="M1", watch_for=[{"type": "position_closed"}, {"type": "position_reduced"}, {"type": "order_filled"}, {"type": "order_cancelled"}])`.
 
 ## Allowed Setup
 

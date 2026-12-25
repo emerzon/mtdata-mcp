@@ -635,15 +635,15 @@ If file writing is unavailable, include the post-mortem in the response instead 
 
 ```text
 wait_event(symbol="{{SYMBOL}}", timeframe="{{EXECUTION_TF}}", watch_for=[
-  {"type": "order_filled"}, {"type": "order_cancelled"},
-  {"type": "position_opened"}, {"type": "position_closed"}, {"type": "position_reduced"}
+  {"type": "position_closed"}, {"type": "position_reduced"},
+  {"type": "order_filled"}, {"type": "order_cancelled"}, {"type": "position_opened"}
 ])
 ```
 
 - Only what is in `watch_for` ends the wait early. Without it, a stop that is hit right after the start stays unknown until the bar closes.
 - `matched=true`: `event` says what happened. For a closed or reduced position, `reason` says why (`stop_loss`, `take_profit`, `stop_out`, `client`, `expert`), and `remaining_volume` what is still open.
 - `matched=false` with `status=boundary_reached`: the bar is over, and `closed_candle` is the finished bar.
-- Add a price if it matters before the bar closes, for example `{"type": "price_touch_level", "level": 1.085}`, or `{"type": "stop_threat", "distance": 0.0005}` for a price close to your stop.
+- Add a price if it matters before the bar closes, for example `{"type": "price_touch_level", "level": 1.085}`, or `{"type": "stop_threat", "distance": 0.0005}` for a price close to your stop. After such a warning, leave it out of the next wait, which would answer at once.
 - `success=false` means that nobody has watched to the end. Refresh positions and orders before you wait again.
 - Use shorter waits near key levels, around active trades, near pending triggers, or around events.
 - If a major event is within 60 minutes, do not wait longer than `M15`.
