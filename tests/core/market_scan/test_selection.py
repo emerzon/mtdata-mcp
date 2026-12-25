@@ -1,5 +1,7 @@
 """Which symbols are scanned: by name, by group, or from Market Watch."""
 
+from contextlib import contextmanager
+
 import pytest
 
 from mtdata.analytics import market_scan as engine
@@ -133,6 +135,24 @@ def test_hidden_symbols_are_switched_on_only_for_their_turn(broker):
     assert set(seen) == {("EURUSD", False), ("AUDCAD", False), ("USDJPY", True)}
     assert broker.symbols["USDJPY"].visible is False
     assert "USDJPY" not in names(broker.scan())
+
+
+def test_other_programs_get_a_turn_between_two_hidden_symbols(broker, monkeypatch):
+    """While a hidden symbol is switched on, no other program can read bars or quotes. A long scan kept them all out."""
+    broker.add("USDCHF", visible=False)
+    guard, turns = engine._symbol_ready_guard, []
+
+    @contextmanager
+    def noted(name, **options):
+        begun = broker.now
+        with guard(name, **options) as ready:
+            yield ready
+        turns.append((begun, broker.now))
+
+    monkeypatch.setattr(engine, "_symbol_ready_guard", noted)
+    broker.leaders(category="forex", universe="all", rank_by="spread")
+
+    assert len(turns) == 2 and turns[1][0] - turns[0][1] == pytest.approx(0.02, abs=1e-3)
 
 
 @pytest.mark.parametrize("visible", [None, "false", 2, False])

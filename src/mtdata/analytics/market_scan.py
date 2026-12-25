@@ -67,6 +67,9 @@ _FEWEST_USUAL_BARS = 30
 _RSI_WARMUP = 25
 # MetaTrader downloads missing bars after the first request for them, mostly within 0.2 s.
 _PAUSES_FOR_LATE_BARS = (0.2, 0.8)
+# While a hidden symbol is switched on, other programs cannot read, and look 20 times a second whether they can again.
+# Without a pause between two hidden symbols, they wait until the whole scan is over.
+_PAUSE_FOR_OTHERS = 0.02
 
 
 @dataclass(frozen=True)
@@ -314,6 +317,8 @@ def _read_even_if_hidden(symbol: Any, plan: ScanPlan, gateway: Any) -> Reading:
     except Exception as exc:
         logger.exception("Failed to scan hidden symbol %s", symbol.name)
         return _unread(symbol, f"Hidden symbol scan failed ({type(exc).__name__}).")
+    finally:
+        time.sleep(_PAUSE_FOR_OTHERS)
 
 
 def _unread(symbol: Any, reason: str) -> Reading:
