@@ -76,59 +76,91 @@ directly comparable with each other or across different window lengths;
 
 ## Execution quality
 
-`trade_execution_quality` joins MT5 deal history to order history and nearby
-ticks. It reports side-aware slippage, latency, partial fills, fees, and
-post-fill markouts. Choose either `--minutes-back` or an explicit `--start` /
-`--end` window; supplying both is rejected so the analyzed period is never
-ambiguous. Use `--magic` to isolate one strategy. Magic filters accept the MT5
-unsigned 64-bit range, including zero, and responses add `magic_exact` to a
-number that is too large for many JSON readers. When no window is
-provided, the command analyzes the latest seven days; use an explicit longer
-window for monthly reviews.
+What did it cost you to get in and out of your trades? `trade_execution_quality` adds it up for
+your past fills: the [spread](GLOSSARY.md#spread), the [slippage](GLOSSARY.md#slippage), which is
+the difference between the price that you saw and the price that you got, and the fees of your
+broker.
 
 ```bash
-mtdata-cli trade_execution_quality --symbol EURUSD --minutes-back 43200 --markout-seconds 1,5,30 --detail full --json
+mtdata-cli trade_execution_quality
+mtdata-cli trade_execution_quality --symbol EURUSD --days 30 --detail standard
 ```
 
-Positive slippage is worse for the trader; positive markout is favorable. With
-the default arrival-quote policy, the headline slippage distribution contains
-market-order fills only. Pending fills are compared with their submitted order
-price, while setup-to-fill price movement is reported separately as arrival
-implementation shortfall. Unmatched or unbenchmarked fills are counted rather
-than silently discarded. Compact `data_quality` reports
-`eligible_symbol_count` and `analyzed_symbol_count`. Full detail still lists
-`eligible_symbols` (history-filter survivors) and `analyzed_symbols` (fills that
-reached the reported statistics), plus `quote_reads` cache diagnostics.
-`price_improvement_pct` and `partial_fill_pct` are 0–100 percentages, same
-scale as `coverage_pct`.
-`notional` is a linearized account-currency exposure derived from the broker's
-tick value and tick size, and commission/fee basis points use that same
-account-currency denominator. If positive broker tick economics are missing,
-both fields are omitted and `data_quality.notional_conversion` reports the
-coverage.
+Without a period, the answer covers the last seven days. It looks like this, with made-up numbers:
 
-Commission and fee net fields are signed from the trader's perspective:
-positive is a cost and negative is a rebate. Rebates remain in
-`commission_fee_net*` percentiles and `total_commission_fee_net`.
-`commission_fee_gross_cost*` fields are explicitly non-negative costs before
-rebates. Full-detail rows retain the raw broker-signed `commission` and `fee`
-values (negative charge, positive credit), and the `units` map repeats every
-sign convention.
-Each `summary.markout_bps.<seconds>` entry reports `observations`, `missing`,
-`coverage_pct`, and a `sample_status` evaluated against `--min-sample`.
-Markout cohorts may differ by horizon because a future tick can be available for
-one horizon but not another. Root `fill_sample_quality` applies only to
-fill-level metrics, not to these horizon-specific distributions.
+```
+currency: USD
+fills: 82
+costs[4]{part,fills,amount,bps}:
+  spread,82,56,0.31
+  slippage,82,19.4,0.107
+  commission_and_fees,82,57.4,0.318
+  total,82,132.8,0.736
+slippage[3]{kind,fills,mean_bps,mean_range_95,median_bps,p90_bps,worst_bps}:
+  market,60,0.12,"0.06|0.18",0.091,0.364,0.909
+  stop,12,0.136,"0.046|0.227",0.136,0.273,0.273
+  target,10,0,"0|0",0,0,0
+price_improvement_pct: 21.7
+market_order_latency_ms:
+  median: 216
+  p90: 275
+  max: 300
+markouts[3]{seconds,fills,mean_bps,mean_range_95,median_bps}:
+  1,82,-0.33,"-0.424|-0.236",-0.364
+  5,82,-0.325,"-0.42|-0.23",-0.364
+  30,82,-0.477,"-0.634|-0.319",-0.409
+```
 
-`--limit` caps matched fills used for headline metrics and returned rows
-(latest fills first). Compact output labels that sample with `summary_scope`
-(for example `latest_200_of_491`), keeps `sample.selection_order`, and adds
-`effective_analysis_window` beside the requested `window`. A warning is
-emitted whenever the sample does not cover the full requested period. Compact
-detail also returns the headline distributions, sample counts, window
-provenance, data-quality counts, and warnings. Standard detail adds breakdowns,
-metric definitions, units, session definitions, and full history diagnostics;
-full detail also includes individual fill rows.
+Here, 82 fills cost 132.80 USD in all. That is 0.736 basis points (`bps`) of the value that was
+traded; 100 basis points are one percent. Every fill pays half of the spread, so a trade pays it
+once in full.
+
+`slippage` says how much worse the prices were than they should have been. Below zero they were
+better. What a fill is compared with depends on its `kind`:
+
+| `kind` | What it is | Compared with |
+|---|---|---|
+| `market` | Your own orders at the market price | The quote when the order reached the broker |
+| `pending` | Limit and stop orders that were filled | The price of the order |
+| `stop`, `target` | Positions closed by their stop loss or take profit | The level that you had set |
+| `forced` | Positions that the broker closed, for example in a stop-out | The quote at that moment |
+| `unknown` | Fills whose order is missing in the history | Nothing |
+
+The mean of few fills says little. `mean_range_95` shows where the true mean probably lies: if the
+range contains zero, your slippage may be chance. It counts every fill as a new piece of evidence,
+so it is too narrow if you often send many orders within a minute.
+
+`price_improvement_pct` is the share of your market orders that got a better price than quoted.
+`market_order_latency_ms` starts when an order arrives at the broker, so the way from your
+computer is not in it.
+
+`markouts` show where the price was some seconds after your fills. Above zero it went the way of
+the trade. A fill starts with half of the spread as a loss, so the first seconds are nearly always
+a little below zero. If later ones are far below, prices tend to go against you after you trade.
+
+### Fills without a quote
+
+Your terminal must still have the quote from the moment of an order. A quote counts until the
+next one, and the tool accepts it up to 60 seconds later; `--quote-window-seconds` allows up to 300.
+Brokers keep quotes for a limited time, so old fills may have none. Their fees count all the same.
+Their spread stays unknown, and so does the slippage of market orders. The answer says how many
+there are in `fills_without_quote`, and shows no `total` then.
+
+### Choose what is examined
+
+- `--magic 3001` keeps one strategy. A fill belongs to the strategy that opened its position, even if
+  you closed it by hand. `trade_history` counts the same way.
+- `--limit` is the number of fills, the newest first: 200 by default, at most 1,000.
+- `--markout-seconds 1,60,900` looks at other moments, up to an hour after a fill.
+- `--benchmark order_price` compares market orders with the price that they asked for. Many brokers
+  do not store it.
+- `--detail standard` adds tables of your market orders by symbol and side, by hour, and for currencies by
+  trading session. Further tables show your pending orders by type, and the fees by symbol and per lot.
+- `--detail full` adds every single fill, and what the fields mean.
+
+Two positions that were closed by each other never met the market, so they are left out and counted
+in `skipped`. The answer also does not say what you gained by waiting with a limit order. Orders that were
+never filled would be missing from such a figure, so waiting would always look good.
 
 ## Did a trading rule beat chance?
 

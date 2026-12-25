@@ -1007,7 +1007,7 @@ Ways to squash a long series into a short *symbolic* or averaged sketch (used by
 How price moved *after* your fill, at a few delays (1s, 5s, …). Positive markout usually means the fill aged well; it is a research metric, not a broker fee.
 
 ### Implementation shortfall
-The gap between the price when you *decided* and the price you *got*. Related to [slippage](#slippage), with more timing context. See [ADVANCED_ANALYTICS.md](ADVANCED_ANALYTICS.md).
+The gap between the price when you *decided* and the price you *got*, with all costs: spread, [slippage](#slippage) and fees. In mtdata, these are the `costs` of `trade_execution_quality`, counted from the moment when the order reached the broker. See [ADVANCED_ANALYTICS.md](ADVANCED_ANALYTICS.md#execution-quality).
 
 **In mtdata:** [CLI.md](CLI.md) · [OUTPUT.md](OUTPUT.md).
 
@@ -1017,9 +1017,9 @@ Tick-level structure of the market: spreads, quote updates, short-horizon liquid
 **In mtdata:** `market_microstructure_analyze`. See [ADVANCED_ANALYTICS.md](ADVANCED_ANALYTICS.md).
 
 ### Execution quality
-How fills and latency compare to what you intended (slippage, adverse selection, etc.).
+What it costs to get orders filled, and how close the prices come to those that you saw.
 
-**In mtdata:** `trade_execution_quality`. See [ADVANCED_ANALYTICS.md](ADVANCED_ANALYTICS.md).
+**In mtdata:** `trade_execution_quality`. See [ADVANCED_ANALYTICS.md](ADVANCED_ANALYTICS.md#execution-quality).
 
 ### Relative strength
 How one symbol’s performance compares to peers or a basket over a window (not the RSI indicator).

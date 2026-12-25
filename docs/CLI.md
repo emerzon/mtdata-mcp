@@ -576,7 +576,7 @@ Denoising is applied to data via the `--denoise`/`--denoise-params` flags (see [
 | `trade_get_pending` | Get pending orders |
 | `trade_history` | Get trading history |
 | `trade_journal_analyze` | What your closed positions brought, and whether luck alone explains it |
-| `trade_execution_quality` | Analyze slippage, latency, partial fills, fees, and markouts |
+| `trade_execution_quality` | [What your past fills cost](ADVANCED_ANALYTICS.md#execution-quality) in spread, slippage and fees |
 | `trade_risk_analyze` | Analyze position risk |
 | `trade_var_cvar_calculate` | Estimate portfolio VaR/CVaR from open positions |
 | `trade_stress_test` | Apply deterministic percentage shocks to open positions |
