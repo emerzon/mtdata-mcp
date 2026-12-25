@@ -88,7 +88,7 @@ class TestMain:
             parser.parse_args(argv)
 
         payload = json.loads(capsys.readouterr().out)
-        assert payload["error_code"] == "cli_invalid_arguments"
+        assert payload["error_code"] == "invalid_input"
         assert payload["operation"] == "cli"
         assert "market_depth_fetch is disabled" not in payload["error"]
 
@@ -106,7 +106,7 @@ class TestMain:
 
         assert exc_info.value.code == 2
         payload = json.loads(capsys.readouterr().out)
-        assert payload["error_code"] == "cli_missing_required"
+        assert payload["error_code"] == "invalid_input"
         assert payload["operation"] == "indicators_describe"
         assert payload["error"] == "Missing required argument(s): name."
         assert payload["details"] == {"missing_arguments": ["name"]}
@@ -899,7 +899,7 @@ class TestMain:
         captured = capsys.readouterr()
         assert captured.err == ""
         assert "success: false" in captured.out
-        assert "error_code: cli_invalid_arguments" in captured.out
+        assert "error_code: invalid_input" in captured.out
         assert "--timeframe is not supported" in captured.out
         mock_fn.assert_not_called()
 
@@ -2290,7 +2290,7 @@ class TestEdgeCases:
 
         payload = json.loads(capsys.readouterr().out)
         assert payload["success"] is False
-        assert payload["error_code"] == "cli_invalid_arguments"
+        assert payload["error_code"] == "invalid_input"
         assert "invalid choice" in payload["error"]
     def test_coerce_cli_scalar_numeric_like_string(self):
         assert _coerce_cli_scalar("123abc") == "123abc"
@@ -2491,7 +2491,7 @@ class TestEdgeCases:
 
         assert cmd_fn(args) == 2
         payload = json.loads(capsys.readouterr().out)
-        assert payload["error_code"] == "cli_invalid_arguments"
+        assert payload["error_code"] == "invalid_input"
         assert f"--{param_name}-params" in payload["error"]
         assert "key=value" in payload["error"]
         mock_fn.assert_not_called()

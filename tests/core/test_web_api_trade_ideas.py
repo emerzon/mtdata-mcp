@@ -30,7 +30,7 @@ def test_an_idea_is_passed_on_as_the_tool_answers_it(answers, path) -> None:
 
 
 @pytest.mark.parametrize("code, status", [
-    ("symbol_not_found", 404), ("mt5_connection_error", 503), ("trade_idea_as_of_in_future", 400),
+    ("symbol_not_found", 404), ("mt5_connection_error", 503), ("trade_idea_as_of_in_future", 422),
     ("trade_idea_invalid_as_of", 422),
 ])
 def test_a_failure_gets_the_status_of_its_code(answers, code, status) -> None:

@@ -7,22 +7,22 @@ import re
 from typing import Any, Dict, Iterable, Mapping, Optional, Sequence
 
 from fastapi import HTTPException
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from ..forecast.exceptions import ForecastError
-from ..shared.error_envelope import normalize_error_payload
+from ..shared.error_envelope import is_wrong_request, normalize_error_payload
 from ..shared.execution_logging import infer_result_success
 from ..utils.denoise import DenoiseCausalityError, DenoiseColumnError
 from ..utils.mt5 import MT5ConnectionError, MT5TimestampConfigurationError
+from ._mcp_server import unknown_names
 from .tool_texts import advice_as_arguments
 
 logger = logging.getLogger(__name__)
 
-# The first pattern that occurs in the error code decides. All other failures are a 400.
+# The first pattern that occurs in the code of a failure decides, if the request is not wrong. All others are a 400.
 _STATUS_OF_CODE = (
     (404, "not_found|symbol_unavailable|levels_missing|radar_empty"),
     (409, "in_progress"),
-    (422, "invalid|param|validation_error|opt_in|too_many_symbols|too_large"),
     (500, "internal"),
     (501, "dependency"),
     (504, "timeout"),
@@ -40,7 +40,10 @@ _CODE_OF_EXCEPTION = (
 
 
 def http_status_for_error(payload: Any) -> int:
+    """422 for the codes with which a command leaves with status 2, and otherwise what the code names."""
     code = str(payload.get("error_code") or "").lower() if isinstance(payload, dict) else ""
+    if is_wrong_request(code):
+        return 422
     return next((status for status, pattern in _STATUS_OF_CODE if re.search(pattern, code)), 400)
 
 
@@ -74,9 +77,7 @@ def http_error(
     return HTTPException(status_code=status, detail=payload)
 
 
-def invalid_request(
-    errors: Sequence[Mapping[str, Any]], *, operation: str, code: str = "web_api_validation_error"
-) -> HTTPException:
+def invalid_request(errors: Sequence[Mapping[str, Any]], *, operation: str) -> HTTPException:
     """The answer for input that does not fit its declaration. ``errors`` comes from pydantic."""
     issues = [
         {
@@ -91,16 +92,19 @@ def invalid_request(
     problems = "; ".join(
         f"{place}: {issue['message']}" if place else issue["message"] for place, issue in zip(places, issues)
     )
-    return http_error(f"Invalid request. {problems}", code=code, operation=operation, details={"issues": issues})
+    return http_error(
+        f"Invalid request. {problems}", code="invalid_input", operation=operation, details={"issues": issues},
+    )
 
 
-def refuse_unknown(names: Iterable[str], known: Iterable[str], *, operation: str, code: str) -> None:
+def refuse_unknown(
+    names: Iterable[str], known: Iterable[str], *, operation: str, model: Optional[type[BaseModel]] = None,
+) -> None:
     """Refuse names that nobody reads. A misspelt one would leave its default in force without a word."""
-    if unknown := sorted(set(names) - set(known)):
+    known = list(known)
+    if unknown := [name for name in names if name not in known]:
         raise http_error(
-            f"Unknown parameter: {', '.join(unknown)}. Valid names are: {', '.join(sorted(known))}.",
-            code=code,
-            operation=operation,
+            {"error": unknown_names(unknown, known, model), "valid_arguments": known}, code="invalid_input", operation=operation,
         )
 
 

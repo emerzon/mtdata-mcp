@@ -48,7 +48,7 @@ def test_validation_failure_is_a_top_level_error_envelope() -> None:
         status_code=422,
         request_id="validation-request",
     )
-    assert payload["error_code"] == "web_api_validation_error"
+    assert payload["error_code"] == "invalid_input"
     assert payload["details"]["issues"]
 
 

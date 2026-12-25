@@ -75,15 +75,15 @@ def test_a_time_frame_before_the_command_counts(requests) -> None:
 @pytest.mark.parametrize(
     ("words", "code", "problem"),
     [
-        ([], "cli_missing_required", "Missing required argument(s): symbol."),
-        (["EURUSD", "--symbol", "GBPUSD"], "cli_invalid_arguments", "either positionally or with --symbol, not both"),
-        (["--symbol", "GBPUSD", "EURUSD"], "cli_invalid_arguments", "either positionally or with --symbol, not both"),
-        (["EURUSD", "--params", "bad"], "cli_invalid_arguments", "Invalid --params value."),
-        (["EURUSD", "--set", "bogus.foo=1"], "cli_invalid_arguments", "Unknown --set section(s): bogus."),
-        (["EURUSD", "--set", "params.sp=1", "--set", "method.sp=2"], "cli_invalid_arguments", "method.sp contradicts"),
-        (["EURUSD", "--horizon", "0"], "cli_invalid_arguments", "horizon must be between 1 and 500."),
-        (["EURUSD", "--timeframe", "M7"], "cli_invalid_arguments", "invalid choice: 'M7'"),
-        (["EURUSD", "--verbose"], "cli_invalid_arguments", "--verbose"),
+        ([], "invalid_input", "Missing required argument(s): symbol."),
+        (["EURUSD", "--symbol", "GBPUSD"], "invalid_input", "either positionally or with --symbol, not both"),
+        (["--symbol", "GBPUSD", "EURUSD"], "invalid_input", "either positionally or with --symbol, not both"),
+        (["EURUSD", "--params", "bad"], "invalid_input", "Invalid --params value."),
+        (["EURUSD", "--set", "bogus.foo=1"], "invalid_input", "Unknown --set section(s): bogus."),
+        (["EURUSD", "--set", "params.sp=1", "--set", "method.sp=2"], "invalid_input", "method.sp contradicts"),
+        (["EURUSD", "--horizon", "0"], "invalid_input", "horizon must be between 1 and 500."),
+        (["EURUSD", "--timeframe", "M7"], "invalid_input", "invalid choice: 'M7'"),
+        (["EURUSD", "--verbose"], "invalid_input", "--verbose"),
     ],
 )
 def test_what_does_not_fit_is_a_usage_error(requests, words, code, problem) -> None:

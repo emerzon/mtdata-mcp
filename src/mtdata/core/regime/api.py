@@ -197,7 +197,7 @@ def _method_min_fetch_limit(method: str) -> int:
 def _invalid_fetch_limit_error(message: str, *, fetch_limit: Any, method: str) -> Dict[str, Any]:
     return build_error_payload(
         message,
-        code="cli_invalid_arguments",
+        code="invalid_input",
         operation="regime_detect",
         details={"fetch_limit": fetch_limit, "method": method},
         remediation=(
@@ -300,7 +300,7 @@ def regime_detect(  # noqa: C901
     """Detect regimes and/or change-points over a bounded history window.
 
     - fetch_limit: Optional bars to fetch/analyze. Negative or method-insufficient
-      values are rejected before fetch (`cli_invalid_arguments`). For recent-history
+      values are rejected before fetch (`invalid_input`). For recent-history
       requests, omission tracks the effective lookback plus warmup bars. An explicit
       start/end range is analyzed in full unless fetch_limit or lookback is supplied.
       For rule_based, an explicit fetch_limit also becomes params.window_bars when
@@ -522,7 +522,7 @@ def regime_detect(  # noqa: C901
         return _finish({"error": "min_regime_bars must be >= 1 when provided."})
     if params is not None and not isinstance(params, dict):
         return _finish(build_error_payload(
-            "params must be a mapping.", code="cli_invalid_arguments", operation="regime_detect",
+            "params must be a mapping.", code="invalid_input", operation="regime_detect",
         ))
     p = dict(params or {})
     for key in _REGIME_INTEGER_PARAMS:
@@ -534,12 +534,12 @@ def regime_detect(  # noqa: C901
             suffix = " >= 20" if key == "window_bars" else ""
             return _finish(build_error_payload(
                 f"params.{key} must be an integer{suffix}.",
-                code="cli_invalid_arguments", operation="regime_detect",
+                code="invalid_input", operation="regime_detect",
                 details={"parameter": f"params.{key}"},
             ))
     if p.get("lookback") is not None and p["lookback"] < 1:
         return _finish(build_error_payload(
-            "params.lookback must be >= 1.", code="cli_invalid_arguments", operation="regime_detect",
+            "params.lookback must be >= 1.", code="invalid_input", operation="regime_detect",
         ))
     if method != "rule_based" and p.get("lookback") is not None:
         lookback = p["lookback"]
@@ -555,7 +555,7 @@ def regime_detect(  # noqa: C901
                     "--threshold applies only to bocpd; remove it or choose "
                     "--method bocpd."
                 ),
-                code="cli_invalid_arguments",
+                code="invalid_input",
                 operation="regime_detect",
                 details={"parameter": "threshold", "method": method},
                 remediation="Remove --threshold or set --method bocpd.",
@@ -925,7 +925,7 @@ def regime_detect(  # noqa: C901
         if p.get("n_states") is not None and p["n_states"] > x.size:
             return _finish(build_error_payload(
                 "params.n_states exceeds the number of analysis observations.",
-                code="cli_invalid_arguments", operation="regime_detect",
+                code="invalid_input", operation="regime_detect",
                 details={"n_states": p["n_states"], "observations": int(x.size)},
             ))
 

@@ -103,7 +103,7 @@ def test_build_error_payload_rewrites_documentation_to_https():
 def test_missing_forecast_task_id_points_to_task_discovery():
     out = build_error_payload(
         "Missing required argument: task_id",
-        code="cli_missing_required",
+        code="invalid_input",
         operation="forecast_task_cancel",
     )
 
@@ -114,7 +114,7 @@ def test_missing_forecast_task_id_points_to_task_discovery():
 def test_missing_forecast_model_id_points_to_model_store_discovery():
     out = build_error_payload(
         "Missing required argument: model_id",
-        code="cli_missing_required",
+        code="invalid_input",
         operation="forecast_models_delete",
     )
 
@@ -125,7 +125,7 @@ def test_missing_forecast_model_id_points_to_model_store_discovery():
 def test_barrier_usage_errors_point_to_the_barrier_tool():
     out = build_error_payload(
         "Invalid method: closed_form",
-        code="cli_invalid_arguments",
+        code="invalid_input",
         operation="forecast_barrier_optimize",
     )
 

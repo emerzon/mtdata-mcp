@@ -122,7 +122,7 @@ def _http_error_code(status_code: int) -> str:
         405: "web_api_method_not_allowed",
         409: "web_api_conflict",
         415: "web_api_unsupported_media_type",
-        422: "web_api_validation_error",
+        422: "invalid_input",
         429: "web_api_rate_limited",
     }
     if status_code >= 500:

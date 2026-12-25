@@ -205,16 +205,18 @@ def test_the_text_names_the_field_and_the_choices(client, path, wrong):
     assert answer["details"]["issues"][0]["location"] == [wrong]
 
 
-@pytest.mark.parametrize(("path", "wrong", "valid"), [
-    ("/history", {"tf": "M5", "bars": 500}, "timeframe"), ("/instruments", {"offset": 10}, "limit, search"),
-    ("/forecast/price", {"horizn": 5}, "horizon"),
+@pytest.mark.parametrize(("path", "wrong", "text", "valid"), [
+    ("/history", {"tf": "M5", "bars": 500}, "Unknown arguments: tf (use timeframe), bars (use limit).", {"timeframe", "limit"}),
+    ("/instruments", {"offset": 10}, "offset", {"limit", "search"}),
+    ("/forecast/price", {"horizn": 5}, "horizn: Unknown name. Valid names are: ", None),
 ])
-def test_unknown_names_are_refused_with_the_valid_ones(broker, client, path, wrong, valid):
+def test_unknown_names_are_refused_with_the_valid_ones(broker, client, path, wrong, text, valid):
     """tf=M5&bars=500 gave 20 hourly bars with status 200, so the caller took them for what he had asked."""
     response = _ask(client, path, **wrong)
-    assert (response.status_code, response.json()["error_code"]) == (422, "web_api_validation_error")
-    text = response.json()["error"]
-    assert all(name in text for name in wrong) and valid in text.split("Valid names are: ")[1]
+    assert (response.status_code, response.json()["error_code"]) == (422, "invalid_input")
+    answer = response.json()
+    assert text in answer["error"]
+    assert valid <= set(answer["valid_arguments"]) if valid else "horizon" in answer["error"].split("Valid names are: ")[1]
 
 
 def test_the_tools_route_refuses_unknown_keys_beside_the_arguments(client):

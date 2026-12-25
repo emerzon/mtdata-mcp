@@ -35,6 +35,7 @@ _KNOWN_AS = {
     "type": ("order_type", "option_type"),
     **dict.fromkeys(("lot", "lots", "size", "quantity", "qty"), ("volume",)),
     **dict.fromkeys(("id", "position", "position_id", "position_ticket", "order_ticket"), ("ticket",)),
+    "ticket": ("position_ticket",),  # trade_history finds all deals of the ticket from trade_get_open with it.
     **dict.fromkeys(("risk_pct", "desired_risk_pct"), ('sizing={"risk_pct": ...}', "risk_pct")),
     "slippage": ("deviation",),
     "profit_only": ("pnl_filter=profit",),
@@ -89,7 +90,7 @@ class ToolServer(FastMCP):
         try:
             if unknown := [key for key in given if key not in known]:
                 details["valid_arguments"] = list(known)
-                raise ValueError(_unknown_names(unknown, known, model))
+                raise ValueError(unknown_names(unknown, known, model))
             fields = tool.fn_metadata.arg_model.model_fields
             refuse_flags_as_numbers({field.alias or key: field.annotation for key, field in fields.items()}, given)
             # A request model checks its fields itself, and accepts more spellings than their types, such as side=long.
@@ -133,7 +134,8 @@ def checked_values(declared: type[BaseModel], given: Mapping[str, Any]) -> dict[
     }
 
 
-def _unknown_names(unknown: Collection[str], known: Collection[str], model: Optional[type[BaseModel]]) -> str:
+def unknown_names(unknown: Collection[str], known: Collection[str], model: Optional[type[BaseModel]]) -> str:
+    """Say which names a tool does not have, and what was probably meant."""
     advice = {name: advice_on_name(name, known, model) for name in unknown}
     named = ", ".join(f"{name} ({text})" if text else name for name, text in advice.items())
     return f"Unknown argument{'s' if len(advice) > 1 else ''}: {named}."

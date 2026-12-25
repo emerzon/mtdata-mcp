@@ -98,7 +98,7 @@ def test_two_time_frames_for_the_pivots_contradict_each_other(calls) -> None:
 
     assert (ended.status, calls) == (2, [])
     assert ended.answer["error"] == "--pivot-timeframe repeats --timeframe. Give it once."
-    assert ended.answer["error_code"] == "cli_invalid_arguments"
+    assert ended.answer["error_code"] == "invalid_input"
 
 
 @pytest.mark.parametrize("command", ["trade_history", "trade_journal_analyze", "trade_execution_quality"])
@@ -116,7 +116,7 @@ def test_a_period_can_be_given_in_days_or_in_minutes(calls, command) -> None:
 def test_an_odd_number_of_days_is_refused(calls, days) -> None:
     ended = run("trade_history", "--days", days, "--json")
 
-    assert (ended.status, ended.answer["error_code"], calls) == (2, "cli_invalid_arguments", [])
+    assert (ended.status, ended.answer["error_code"], calls) == (2, "invalid_input", [])
 
 
 def test_a_shell_starts_without_loading_the_tools(monkeypatch) -> None:

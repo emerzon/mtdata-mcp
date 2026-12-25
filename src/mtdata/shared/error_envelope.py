@@ -268,7 +268,7 @@ def _default_error_guidance(
         return {
             "remediation": "Choose one of the method values that this operation documents."
         }
-    if code_text == "cli_missing_required" and operation_text in {
+    if code_text == "invalid_input" and operation_text in {
         "forecast_task_cancel",
         "forecast_task_status",
         "forecast_task_wait",
@@ -288,10 +288,7 @@ def _default_error_guidance(
             ),
             "related_tools": ["forecast_models_list"],
         }
-    if (
-        operation_text in {"forecast_barrier_optimize", "forecast_barrier_prob"}
-        and code_text != "cli_missing_required"
-    ):
+    if operation_text in {"forecast_barrier_optimize", "forecast_barrier_prob"}:
         related = (
             ["forecast_barrier_prob"]
             if operation_text == "forecast_barrier_optimize"

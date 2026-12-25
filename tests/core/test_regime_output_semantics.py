@@ -749,7 +749,7 @@ def test_rule_based_rejects_limit_below_minimum_window() -> None:
     out = raw(symbol="TEST", timeframe="H1", fetch_limit=1, method="rule_based")
 
     assert out["error"].startswith("fetch_limit must be >= 20")
-    assert out["error_code"] == "cli_invalid_arguments"
+    assert out["error_code"] == "invalid_input"
 
 
 def test_regime_detect_rejects_negative_fetch_limit_before_fetch() -> None:
@@ -765,7 +765,7 @@ def test_regime_detect_rejects_negative_fetch_limit_before_fetch() -> None:
 
     assert called["count"] == 0
     assert out["success"] is False
-    assert out["error_code"] == "cli_invalid_arguments"
+    assert out["error_code"] == "invalid_input"
     assert "negative" in out["error"].lower()
 
 
@@ -775,7 +775,7 @@ def test_regime_detect_rejects_insufficient_hmm_fetch_limit() -> None:
         out = raw(symbol="TEST", timeframe="H1", fetch_limit=5, method="hmm")
 
     mocked_fetch.assert_not_called()
-    assert out["error_code"] == "cli_invalid_arguments"
+    assert out["error_code"] == "invalid_input"
     assert "fetch_limit must be >= 10" in out["error"]
 
 
@@ -1017,7 +1017,7 @@ def test_rule_based_warns_for_inapplicable_parameters() -> None:
         detail="full",
     )
     assert rejected.get("success") is False
-    assert rejected.get("error_code") == "cli_invalid_arguments"
+    assert rejected.get("error_code") == "invalid_input"
     assert "bocpd" in str(rejected.get("error") or "").lower()
 
 

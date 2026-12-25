@@ -1352,7 +1352,7 @@ class TestCreateCommandFunction:
         assert "Use symbols_list to browse available broker symbols." in output
         assert "success" in output
         assert "false" in output.lower()
-        assert "cli_missing_required" in output
+        assert "invalid_input" in output
         assert "operation" in output
         assert "request_id" in output
         mock_fn.assert_not_called()
@@ -1370,7 +1370,7 @@ class TestCreateCommandFunction:
         status = cmd_fn(args)
         output = capsys.readouterr().out
         assert status == 2
-        assert "cli_missing_required" in output
+        assert "invalid_input" in output
         assert "symbol" in output
         assert "symbols_describe()" not in output
         mock_fn.assert_not_called()

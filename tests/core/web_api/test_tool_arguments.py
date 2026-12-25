@@ -29,7 +29,7 @@ def test_a_wrong_choice_or_number_is_refused(broker, client, name, wrong):
     """The first five answered success with an empty or useless result, the next two with the regime of raw prices."""
     symbol = {} if name in {"forecast_task_list", "indicators_list"} else {"symbol": "BTCUSD"}
     response = _call(client, name, **symbol, **wrong)
-    assert (response.status_code, response.json()["error_code"]) == (422, "tool_param_error"), response.text
+    assert (response.status_code, response.json()["error_code"]) == (422, "invalid_input"), response.text
     assert next(iter(wrong)) in response.json()["error"]
     over_mcp = asyncio.run(mcp.call_tool(name, {**symbol, **wrong}))
     assert over_mcp.isError and next(iter(wrong)) in over_mcp.content[0].text
@@ -43,7 +43,7 @@ def test_a_wrong_choice_or_number_is_refused(broker, client, name, wrong):
 def test_true_is_no_number(client, name, field, flag):
     """It counted as 1, as in the MCP server."""
     response = _call(client, name, **{field: flag})
-    assert (response.status_code, response.json()["error_code"]) == (422, "tool_param_error"), response.text
+    assert (response.status_code, response.json()["error_code"]) == (422, "invalid_input"), response.text
     assert response.json()["error"] == f"{field}: expected a number, not a boolean."
 
 
@@ -140,6 +140,6 @@ def test_unknown_names_are_refused_before_an_order_runs(broker, client, mt5_modu
         headers={"Authorization": "Bearer secret"},
     )
     assert response.status_code == 422
-    assert response.json()["error"].startswith("Unknown parameter: sl. Valid names are: comment, ")
-    assert "stop_loss" in response.json()["error"]
+    assert response.json()["error"] == "Unknown argument: sl (use stop_loss)."
+    assert {"symbol", "stop_loss", "comment"} <= set(response.json()["valid_arguments"])
     mt5_module.order_send.assert_not_called()

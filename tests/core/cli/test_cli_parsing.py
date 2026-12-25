@@ -169,17 +169,17 @@ def test_disabled_market_depth_help_is_available(monkeypatch):
     [
         (
             "argument --timeframe: invalid choice: 'H7'",
-            "cli_invalid_arguments",
+            "invalid_input",
             "invalid choice",
         ),
         (
             "the following arguments are required: symbol",
-            "cli_missing_required",
+            "invalid_input",
             "Missing required argument(s): symbol.",
         ),
         (
             "unrecognized arguments: --bogus 1",
-            "cli_invalid_arguments",
+            "invalid_input",
             "unrecognized arguments",
         ),
     ],
@@ -262,7 +262,7 @@ def test_near_miss_flag_parse_errors_use_specific_remediation(
     captured = capsys.readouterr()
     assert captured.err == ""
     assert "success: false" in captured.out
-    assert "error_code: cli_invalid_arguments" in captured.out
+    assert "error_code: invalid_input" in captured.out
     assert remediation_fragment in captured.out
 
 
@@ -280,7 +280,7 @@ def test_missing_barriers_remediation_includes_example(monkeypatch, capsys):
         parser.error("the following arguments are required: --barrier")
 
     captured = capsys.readouterr()
-    assert "error_code: cli_missing_required" in captured.out
+    assert "error_code: invalid_input" in captured.out
     assert "kind=tp_sl,unit=pct,take_profit=0.5,stop_loss=0.5" in captured.out
 
 
@@ -298,7 +298,7 @@ def test_missing_barrier_prob_remediation_includes_object_example(monkeypatch, c
         parser.error("the following arguments are required: --barrier")
 
     captured = capsys.readouterr()
-    assert "error_code: cli_missing_required" in captured.out
+    assert "error_code: invalid_input" in captured.out
     assert "kind=tp_sl,unit=pct,take_profit=0.5,stop_loss=0.5" in captured.out
     assert "Provide --barrier as KV or JSON" in captured.out
 
@@ -336,7 +336,7 @@ def test_missing_required_reports_unrecognized_direction_flag(monkeypatch, capsy
         )
 
     captured = capsys.readouterr()
-    assert "error_code: cli_missing_required" in captured.out
+    assert "error_code: invalid_input" in captured.out
     assert "Unrecognized argument(s): --direction" in captured.out
     assert "unrecognized_arguments" in captured.out
     assert "--direction belongs to trade_idea_compose" in captured.out
@@ -356,7 +356,7 @@ def test_missing_order_type_mentions_side_alias(monkeypatch, capsys):
         parser.error("the following arguments are required: --order-type")
 
     captured = capsys.readouterr()
-    assert "error_code: cli_missing_required" in captured.out
+    assert "error_code: invalid_input" in captured.out
     assert "--order-type BUY or SELL" in captured.out
     assert "--side buy/sell" in captured.out
 

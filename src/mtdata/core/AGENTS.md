@@ -143,7 +143,8 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 - **Trading commands start without the libraries for analysis** (SciPy, statsmodels, the loader of candles), so that no
   order waits for them, and positions can be closed if one is broken. Import those where they are used.
 - **Error codes decide the exit status of a command**: 2 if the request is wrong and would fail again, 1 for anything
-  else, by the rule in `../shared/error_envelope.py`. A test asks about each new code that sounds like a wrong request.
+  else, by the rule in `../shared/error_envelope.py`. The Web API answers 422 by the same rule. A test asks about each new
+  code that sounds like a wrong request. A wrong name or value is `invalid_input` everywhere.
 - **A new tool** needs a category in `../shared/tool_categories.py`, and a place in `../shared/tool_policy.py` if it
   changes anything.
 

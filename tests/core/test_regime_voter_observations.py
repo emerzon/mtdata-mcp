@@ -252,7 +252,7 @@ def test_absolute_garch_threshold_selects_two_tiers_without_auto_detection(monke
 def test_regime_does_not_truncate_numeric_controls(monkeypatch, method, params):
     monkeypatch.setattr(api, "mt5_connection_error", lambda *_: pytest.fail("unexpected connection"))
     result = inspect.unwrap(api.regime_detect)("S", method=method, params=params)
-    assert result["error_code"] == "cli_invalid_arguments"
+    assert result["error_code"] == "invalid_input"
     assert next(iter(params)) in result["error"]
 
 

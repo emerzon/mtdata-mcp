@@ -389,18 +389,14 @@ def create_command_function(  # noqa: C901
     def _build_cli_error(
         message: str,
         *,
-        code: str = "cli_invalid_arguments",
         remediation: Optional[str] = None,
         example: Optional[str] = None,
     ) -> Dict[str, Any]:
         text = str(message).strip() or "Invalid command input."
-        normalized_text = text.lower()
-        if (
-            code == "cli_invalid_arguments"
-            and "could not parse historical datetime bound" in normalized_text
-        ):
+        normalized_text, code = text.lower(), "invalid_input"
+        if "could not parse historical datetime bound" in normalized_text:
             code = "invalid_datetime"
-        elif code == "cli_invalid_arguments" and any(
+        elif any(
             phrase in normalized_text
             for phrase in (
                 "start must be before end",
@@ -408,11 +404,7 @@ def create_command_function(  # noqa: C901
             )
         ):
             code = "invalid_date_range"
-        elif (
-            code == "cli_invalid_arguments"
-            and "in the future" in normalized_text
-            and "historical" in normalized_text
-        ):
+        elif "in the future" in normalized_text and "historical" in normalized_text:
             code = "future_date_range"
         if (
             cmd_name == "report_generate"
@@ -686,7 +678,6 @@ def create_command_function(  # noqa: C901
             render_cli_result(
                 _build_cli_error(
                     message,
-                    code="cli_missing_required",
                     remediation=(
                         missing_remediation
                         or (

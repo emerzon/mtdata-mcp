@@ -291,7 +291,7 @@ class _CLIArgumentParser(argparse.ArgumentParser):
         report(
             build_error_payload(
                 message,
-                code="cli_missing_required" if needs else "cli_invalid_arguments",
+                code="invalid_input",
                 operation=command,
                 remediation=self._advice(command, words[1:], missing, unknown)
                 or f"Run '{program} --help' to inspect valid arguments.",
@@ -677,7 +677,7 @@ def _read_shell_line(
         words = _split_shell_command(line)
     except ValueError as exc:
         return [], build_error_payload(
-            f"Invalid command line: {exc}", code="cli_invalid_arguments", operation="shell"
+            f"Invalid command line: {exc}", code="invalid_input", operation="shell"
         )
     name = (split_global_options(words)[1] or [""])[0]
     command = name.replace("-", "_")
@@ -686,7 +686,7 @@ def _read_shell_line(
         argv = ["--timeframe", timeframe, *argv]
     if command == "shell":
         return argv, build_error_payload(
-            "A shell session is already active.", code="cli_invalid_arguments", operation="shell"
+            "A shell session is already active.", code="invalid_input", operation="shell"
         )
     if name and not name.startswith("-") and command not in {*known_command_names(), *HELP_WORDS}:
         return argv, unknown_command_error(name, display_program_name(sys.argv[0]))

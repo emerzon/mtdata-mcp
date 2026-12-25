@@ -43,6 +43,7 @@ from ._mcp_tools import (
     get_tool_functions,
     registered_tool_catalog,
     registered_tool_catalog_entry,
+    request_model_of,
     shape_public_tool_output,
 )
 from .schema_attach import get_public_tool_schema
@@ -267,7 +268,7 @@ def get_tool_for_webapi(
     ensure_tools_bootstrapped()
     name = str(tool_name or "").strip()
     if not name:
-        raise http_error("tool_name is required", code="tool_param_error", operation="tools_get")
+        raise http_error("tool_name is required", code="invalid_input", operation="tools_get")
 
     match = registered_tool_catalog_entry(name, detail=detail)
     if match is None:
@@ -291,7 +292,7 @@ def invoke_tool_for_webapi(
     ensure_tools_bootstrapped()
     name = str(tool_name or "").strip()
     if not name:
-        raise http_error("tool_name is required", code="tool_param_error", operation="tools_invoke")
+        raise http_error("tool_name is required", code="invalid_input", operation="tools_invoke")
 
     if name in INTENTIONAL_OMIT_TOOLS:
         raise http_error(
@@ -333,9 +334,9 @@ def invoke_tool_for_webapi(
         contract_state = _prepare_public_tool_call(target, args, json_output=True)
         _limit_duration(name, args)
     except ValidationError as exc:
-        raise invalid_request(exc.errors(), operation=name, code="tool_param_error") from None
+        raise invalid_request(exc.errors(), operation=name) from None
     except ValueError as exc:
-        raise http_error(exc, operation=name, code="tool_param_error") from None
+        raise http_error(exc, operation=name, code="invalid_input") from None
     if _invocation_requires_confirmation(name, args, target=target) and not confirm:
         raise http_error(
             f"Tool {name} requires explicit confirmation.",
@@ -371,7 +372,7 @@ def _checked_arguments(name: str, target: Any, args: Dict[str, Any]) -> Dict[str
     """
     fields = _request_model_signature_fields(target)
     known = [field.name for field in fields] if fields else inspect.signature(target).parameters
-    refuse_unknown(args, known, operation=name, code="tool_param_error")
+    refuse_unknown(args, known, operation=name, model=request_model_of(target))
     if fields:
         refuse_flags_as_numbers({field.name: field.annotation for field in fields}, args)
         return args

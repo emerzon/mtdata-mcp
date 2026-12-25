@@ -260,12 +260,12 @@ async def _refuse_unknown_query(request: Request) -> None:
     if request.method == "POST" and request.query_params:
         raise http_error(
             "This route reads its parameters from the JSON body, not from the address.",
-            code="web_api_validation_error",
+            code="invalid_input",
             operation=route.name,
         )
     # A route without parameters has no default that a misspelt name could leave in force.
     if known := [field.alias for field in route.dependant.query_params]:
-        refuse_unknown(request.query_params, known, code="web_api_validation_error", operation=route.name)
+        refuse_unknown(request.query_params, known, operation=route.name)
 
 
 def _require_bearer_token(

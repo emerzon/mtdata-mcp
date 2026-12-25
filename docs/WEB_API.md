@@ -134,11 +134,11 @@ status follows from `error_code`, in the same way on every route:
 
 | Status | Meaning |
 |--------|---------|
-| 400 | The tool could not do it, for example because there is too little history or the period lies in the future. |
+| 400 | The tool could not do it, for example because there is too little history, or the broker refused an order. |
 | 401, 403 | The token or the address of the caller is missing or wrong, see [Authentication](#authentication). |
 | 404 | No such symbol, ticket, model, or tool, or no levels found. |
 | 409 | An order with the same `Idempotency-Key` is still running. |
-| 422 | Wrong input, such as a number outside its limits or too many symbols. `details.issues` lists the fields. A misspelt name is refused, too, and the text names the valid ones. |
+| 422 | The request is wrong and would fail again: a number outside its limits, too many symbols, a period in the future, an order without its stop, a missing `confirm`. For a wrong name or value, `error_code` is `invalid_input` and `details.issues` lists the fields. A misspelt name is refused, too: the text says what you probably meant, and `valid_arguments` lists all names. |
 | 500 | A bug. The server log has the cause under the `request_id`. |
 | 501 | A Python package that the method needs is not installed. |
 | 502 | A provider of news, calendars, or options failed. |
@@ -494,7 +494,7 @@ match.
 
 Arguments are checked against the `input_schema` of the tool before it runs. A
 misspelt name or choice, or a number outside its limits, is a 422 whose text
-says what is allowed.
+says what is allowed. MCP and the command line give the same `error_code`.
 
 `forecast_tune_genetic`, `forecast_tune_optuna`, and `wait_event` are cataloged
 as `intentional_omit`: they can run longer than an HTTP request, and nobody can

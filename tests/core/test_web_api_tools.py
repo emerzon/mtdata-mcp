@@ -39,7 +39,7 @@ _MUTATION_AUTH_HEADERS = {"Authorization": "Bearer mutation-test-token"}
 _DOMAIN_FAILURES = [
     ({"success": False, "error": "Unknown symbol EURX", "error_code": "symbol_not_found"}, 404),
     ({"success": False, "error": "Ticket 123 not found.", "error_code": "ticket_not_found"}, 404),
-    ({"success": False, "error": "volume must be positive", "error_code": "tool_param_error"}, 422),
+    ({"success": False, "error": "volume must be positive", "error_code": "invalid_input"}, 422),
     ({"success": False, "error": "terminal unavailable", "error_code": "mt5_connection_error"}, 503),
     ({"success": False, "error": "internal boom", "error_code": "tool_invoke_internal_error"}, 500),
     ({"success": False, "error": "preview blocked", "error_code": "preview_blocked"}, 400),
@@ -280,7 +280,7 @@ class TestListAndInvoke:
     def test_live_mutation_requires_confirm(self, tool_name, arguments):
         with pytest.raises(HTTPException) as exc:
             invoke_tool_for_webapi(tool_name, arguments=arguments, confirm=False)
-        assert exc.value.status_code == 400
+        assert exc.value.status_code == 422
         _assert_error_envelope(
             exc.value.detail,
             error_code="confirmation_required",
@@ -314,7 +314,7 @@ class TestListAndInvoke:
                 confirm=False,
             )
 
-        assert exc.value.status_code == 400
+        assert exc.value.status_code == 422
         _assert_error_envelope(
             exc.value.detail,
             error_code="confirmation_required",
@@ -502,7 +502,7 @@ class TestWebApiRoutes:
         envelope = res.json()
         _assert_error_envelope(
             envelope,
-            error_code="web_api_validation_error",
+            error_code="invalid_input",
             operation="tools_list",
         )
         assert envelope["details"]["issues"]
@@ -515,7 +515,7 @@ class TestWebApiRoutes:
         envelope = res.json()
         _assert_error_envelope(
             envelope,
-            error_code="web_api_validation_error",
+            error_code="invalid_input",
             operation="tools_list",
         )
         assert envelope["details"]["issues"][0]["location"][-1] == "category"
@@ -612,7 +612,7 @@ class TestWebApiRoutes:
                 },
                 headers=_MUTATION_AUTH_HEADERS,
             )
-        assert res.status_code == 400
+        assert res.status_code == 422
         body = res.json()
         assert body.get("success") is not True
         envelope = body
