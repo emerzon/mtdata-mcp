@@ -141,8 +141,10 @@ at the lower USDJPY rate. The reported `risk_tick_value` and `reward_tick_value`
 averages over the whole distance.
 
 `trade_place` previews and the wallet-risk guardrails value the stop in the same way, but
-they leave the commission out. If your broker charges one, they show less risk for the
-same trade, above all with a close stop. If MT5's calculator gives no answer, all of them
+they leave the commission out of the risk. If your past deals in the symbol carried one,
+the preview shows it next to the risk: `commission_currency` is what opening and closing
+cost, and `reward_risk_after_commission` is the ratio with it, as `reward_risk_ratio` is in
+`trade_risk_analyze`. If MT5's calculator gives no answer, all of them
 fall back to the broker's published tick values: the loss-side value for risk and the
 profit-side value for reward, then any other positive one.
 

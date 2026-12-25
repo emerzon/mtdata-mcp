@@ -70,7 +70,9 @@ Apply this parser after every call, before interpreting tool-specific fields.
    unresolved probability. Barrier tools know no direction: without a clear past
    trend every pair loses its costs, and other levels do not change that. They
    count the spread, the commission that the account has usually paid, and a small
-   slippage.
+   slippage. In the `candidate_risk` of a preview, only
+   `reward_risk_after_commission` counts the commission; without that field, no
+   commission is known.
 8. **Execution:** a preview (`dry_run=true`) has passed only if `preview_ok` is
    true. If it is false, `error`, `blockers`, and `violations` name the reasons;
    do not send that order. The warning `guardrails_would_block_live` says that

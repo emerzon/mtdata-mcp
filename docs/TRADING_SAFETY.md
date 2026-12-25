@@ -66,13 +66,19 @@ refuse the same things:
     "risk_currency": 51.0,
     "risk_pct_of_equity": 0.51,
     "reward_currency": 99.0,
-    "reward_risk_ratio": 1.94
+    "reward_risk_ratio": 1.94,
+    "commission_currency": 0.7,          // for opening and closing, as in your past deals
+    "reward_risk_after_commission": 1.9
   },
   "margin_required": 110.01,
   "margin_level_after_pct": 9090.1,
   "warnings": [ /* what you should know, but what does not stop the order */ ]
 }
 ```
+
+`risk_currency` and your [limits](#account-guardrails) leave the commission out. If
+your past deals in the symbol carried one, `commission_currency` shows it, and
+`reward_risk_after_commission` the ratio that is left.
 
 An order that would not go out gives `success=false` and `preview_ok=false`.
 `error` names all reasons at once, `blockers` their codes, and `remediation` what

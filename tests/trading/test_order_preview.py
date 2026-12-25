@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from mtdata.analytics import trade_costs
 from tests.core._terminal import json_answer, text_answer
 from tests.trading._broker import BUY, Broker, codes, preview
 
@@ -21,6 +22,38 @@ def test_a_healthy_preview_is_short_and_says_each_thing_once(broker):
         assert shown in text, shown
     for gone in ("units", "quote_context", "account_state", "comment", "actionability", "validation", "checks_performed"):
         assert gone not in text, gone
+
+
+def test_the_preview_names_the_commission_that_the_account_usually_pays(broker, limits):
+    """For the same trade, trade_risk_analyze said 1.19 and the preview 1.5, without a word about the difference."""
+    broker.commission = 3.5  # USD per lot, for opening and again for closing
+    broker.traded("2026-12-10 10:00", 12.0)
+    order = {**ORDER, "volume": 0.87, "stop_loss": 1.0996, "take_profit": 1.10085}
+    risk = json_answer("trade_place", **order)["candidate_risk"]
+    analysis = json_answer(
+        "trade_risk_analyze", symbol="EURUSD", direction="long", entry=1.1001, stop_loss=1.0996, take_profit=1.10085,
+    )["trade_evaluation"]
+    # The risk itself stays the one that the limits judge.
+    assert (risk["risk_currency"], risk["reward_risk_ratio"]) == (43.5, 1.5)
+    assert risk["commission_currency"] == pytest.approx(0.87 * 7, abs=0.01) == 0.87 * analysis["commission_per_lot"]
+    assert risk["reward_risk_after_commission"] == pytest.approx(analysis["reward_risk_ratio"], abs=0.005)
+    limits(MAX_RISK_PCT_OF_EQUITY="0.44")
+    assert json_answer("trade_place", **order)["preview_ok"] is True
+
+
+def test_a_commission_that_nobody_knows_is_not_mentioned(broker):
+    for past_trades in (0, 1):  # none at all, and one without a commission
+        broker.traded("2026-12-10 10:00", 12.0) if past_trades else None
+        assert json_answer("trade_place", **ORDER)["candidate_risk"].keys() == {
+            "risk_currency", "risk_pct_of_equity", "reward_currency", "reward_risk_ratio",
+        }
+
+
+def test_a_live_order_does_not_wait_for_the_deals_of_a_year(broker, monkeypatch):
+    read = []
+    monkeypatch.setattr(trade_costs, "account_commission_bps", lambda *_: read.append("deals") or 0.3)
+    assert json_answer("trade_place", **ORDER, dry_run=False)["success"] is True and not read
+    assert "commission_currency" in json_answer("trade_place", **ORDER)["candidate_risk"] and read
 
 
 def test_the_full_preview_adds_quote_account_and_limits(broker):
