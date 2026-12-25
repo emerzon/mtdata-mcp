@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import numpy as np
 import pandas as pd
@@ -42,20 +42,22 @@ class Outlook:
     typical_move: float
     usual_range: float  # In nine of ten cases, the price ends within this distance of the last close.
     model: BarrierModel
+    warning: Optional[str]  # Names a past move so extreme that it only counts in part.
 
     @classmethod
     def from_bars(cls, bars: pd.DataFrame, symbol: str, timeframe: str, horizon: int) -> "Outlook":
         history = BarHistory.from_frame(bars, symbol, timeframe)
         if len(history.closes) < FEWEST_BARS:
             raise ValueError(f"There are {len(history.closes)} complete {timeframe} bars, and at least {FEWEST_BARS} are needed.")
-        moves = expected_moves(history.closes, history.times, horizon, TIMEFRAME_SECONDS[timeframe])[0][-1:]
-        if not moves[0] > 0:
+        moves, _, warning = expected_moves(history.closes, history.times, horizon, TIMEFRAME_SECONDS[timeframe])
+        if not moves[-1] > 0:
             raise ValueError(f"The price has not moved in the last {len(history.closes)} complete {timeframe} bars.")
         return cls(
             close=float(history.closes[-1]),
-            typical_move=float(moves[0]),
-            usual_range=float(half_width(moves, np.zeros(1), DEFAULT_CI_ALPHA)[0]),
+            typical_move=float(moves[-1]),
+            usual_range=float(half_width(moves[-1:], np.zeros(1), DEFAULT_CI_ALPHA)[0]),
             model=learn(EXACT_METHOD, {"drift_mode": "zero"}, history, horizon),
+            warning=warning,
         )
 
     def distance(self, price: float, start: float) -> float:

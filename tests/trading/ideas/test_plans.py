@@ -159,6 +159,19 @@ def test_an_unknown_commission_is_named(market):
     assert "warnings" not in compose(commission_bps_per_side=0.3)
 
 
+def test_an_extreme_past_move_is_named(market):
+    """The distances of stop and target count it only in part."""
+    for price in ("open", "high", "low", "close"):
+        market.bars["EURUSD", 16385][price][-30:] *= 1.2
+    market.quote(1.32, 1.3201)
+
+    warning, = compose(direction="long", commission_bps_per_side=0.3)["warnings"]
+
+    assert warning["code"] == "extreme_past_move"
+    assert warning["message"].startswith("The price moved by +20% at 2026-12-21")
+    assert warning["message"].endswith("this one move would dominate the result.")
+
+
 def test_a_past_moment_is_planned_without_volume_and_order(market):
     rows = market.bars["EURUSD", 16385]
     rows["spread"][:-1000] = 40

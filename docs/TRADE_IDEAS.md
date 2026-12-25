@@ -170,8 +170,9 @@ gets old quickly: the levels belong to the price at `as_of`.
 - **Everywhere the same:** MCP clients call `trade_idea_compose`, HTTP clients
   [`POST /api/v1/trade-ideas`](WEB_API.md#post-apitrade-ideas), and the Web UI has the button
   **Idea**, which draws the plan on the chart.
-- **Where the numbers come from:** the typical move is that of `forecast_volatility_estimate`, the
-  volume that of `trade_risk_analyze`, and the check of the order that of `trade_place`.
+- **Where the numbers come from:** the typical move is the `expected_move` of
+  `forecast_volatility_estimate` in percent, the volume that of `trade_risk_analyze`, and the check
+  of the order that of `trade_place`.
 - **Not used:** support, resistance and other [price zones](LEVELS.md). They hold no better than any
   other price, so stop and target are not moved to them.
 - For an overview of a market instead of one trade, see [Reports](REPORTS.md).

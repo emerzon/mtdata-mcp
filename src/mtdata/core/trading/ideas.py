@@ -231,6 +231,9 @@ def _read_bars(idea: _Idea) -> Any:
             f"Nobody knows how far the price usually moves, and so where stop and target belong. {exc}"
         ))
         return None
+    if idea.outlook.warning:
+        # The rest of it is advice to load other bars, which a plan does not offer.
+        idea.warn("extreme_past_move", idea.outlook.warning.partition(" If it was")[0])
     closed = bar_close_epoch(float(bars["time"].iloc[-1]), request.timeframe)
     idea.details.update(data_as_of=format_epoch_utc(closed), bars_used=len(bars))
     return bars
