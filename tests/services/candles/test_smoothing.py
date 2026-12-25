@@ -17,6 +17,7 @@ FILTERS = [
     {"method": "butterworth"}, {"method": "butterworth", "params": {"cutoff": 0.01, "order": 2}},
     {"method": "butterworth", "params": {"cutoff": [0.05, 0.2], "btype": "bandpass"}},
     {"method": "kama"}, {"method": "kama", "params": {"slow": 200}}, {"method": "kalman"}, {"method": "kalman_robust"},
+    {"method": "kalman_robust", "params": {"process_var": 1.0}},
     {"method": "hp", **LATER_BARS}, {"method": "whittaker", "params": {"lamb": 1e5, "order": 3}, **LATER_BARS},
     {"method": "gaussian", **LATER_BARS}, {"method": "loess", **LATER_BARS}, {"method": "loess", "params": {"it": 2}, **LATER_BARS},
     {"method": "stl", "params": {"period": 24}, **LATER_BARS}, {"method": "stl", "params": {"period": 24, "robust": True}, **LATER_BARS},
@@ -47,6 +48,18 @@ def test_the_same_candle_has_the_same_smoothed_price_at_every_limit(market, filt
         for row, other in zip(answer["data"], many):
             assert row["close_dn"] == pytest.approx(other["close_dn"], abs=0.01 * bar_range)
         assert not any(code.startswith("denoise") for code in codes(answer))
+
+
+def test_a_short_answer_finds_the_same_spikes(market):
+    """What is usual comes from 100 bars, not only from the few that the median needs."""
+    market = market()
+    bars = market.load("EURUSD", "H1", 60)
+    for field in ("close", "high"):
+        bars[field][-41] += 0.02  # among the first of the newest 20
+    few, many = (market.ask(limit=limit, denoise="hampel")["data"][-20:] for limit in (20, 300))
+    assert few == many
+    spike = next(row for row in many if row["close"] > row["open"] + 0.015)
+    assert spike["close_dn"] < spike["close"] - 0.015
 
 
 def test_filters_of_whole_windows_see_the_bars_that_the_answer_shows(market):

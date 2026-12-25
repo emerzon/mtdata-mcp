@@ -176,6 +176,13 @@ def test_hampel_finds_a_spike_between_equal_prices(mode):
     assert ask(prices, "hampel", mode).tolist() == [1.0] * 60
 
 
+def test_hampel_does_not_take_every_change_of_a_quiet_price_for_a_spike():
+    """If most bars change nothing, the usual change is zero, and all others would be spikes."""
+    rng = np.random.default_rng(12)
+    prices = 1.1 + 1e-5 * (rng.choice([-1, 1], 3000) * (rng.random(3000) < 0.3)).cumsum()
+    assert np.mean(ask(prices, "hampel") != prices) < 0.1
+
+
 def test_bilateral_smooths_noise_but_not_jumps_in_every_market():
     """Its limit was a difference of 0.5: a plain average for EURUSD, and no filter at all for an index."""
     rng = np.random.default_rng(13)

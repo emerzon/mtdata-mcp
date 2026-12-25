@@ -197,6 +197,7 @@ def test_a_length_that_does_not_fit_the_bars_is_refused():
 
 @pytest.mark.parametrize(("closes", "rows"), [
     ([100, 105, 110, 109.8], [0, 2, 3]), ([100, 99.6, 105, 110, 104, 100, 100.4], [0, 1, 3, 5, 6]),
+    ([100, 99.6, 105, 110, 104, 98, 98.4], [0, 1, 3, 5, 6]),
 ])
 def test_the_first_and_the_last_swing_are_kept(closes, rows):
     """The way up to 110 ended at 109.8, because the reversal was smaller than the threshold."""
