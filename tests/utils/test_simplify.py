@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from mtdata.utils import simplify
 from mtdata.utils.simplify import (
     choose_rows,
     choose_shared_rows,
@@ -63,6 +64,19 @@ def test_pla_finds_the_corners_of_straight_lines():
     rows, found = choose_rows(MONDAY + 3600 * bars, closes, {"method": "pla", "segments": 4})
     np.testing.assert_allclose(rows, [0, 50, 90, 150, 199], atol=1)
     assert found["observed_max_error"] < 0.002  # It was 0.028.
+
+
+@pytest.mark.parametrize("method", ["pla", "apca"])
+def test_lines_and_levels_fit_a_long_history_in_a_moment(monkeypatch, method):
+    """100,000 candles took more than a minute, because every one of them could start a new part."""
+    places = []
+    search = simplify.rpt.BottomUp
+    monkeypatch.setattr(simplify.rpt, "BottomUp", lambda **settings: places.append(settings["jump"]) or search(**settings))
+    df = candles(walk(13, 20_000, 1e-4))
+    rows, found = choose_rows(df["__epoch"], df["close"], {"method": method, "points": 60})
+    assert len(rows) == 60 and len(df) // places[0] <= 2_000
+    random_rows = np.linspace(0, len(df) - 1, 60).astype(int)
+    assert found["observed_max_error"] < _errors(df, random_rows, levels=method == "apca").max()
 
 
 def _errors(df, rows, *, levels=False):

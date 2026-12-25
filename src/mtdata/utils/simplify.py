@@ -76,7 +76,11 @@ def _best_parts(x: np.ndarray, y: np.ndarray, count: int, lines: bool) -> List[i
     count = min(count, len(x) // 2)
     if count < 2:
         return [0]
-    return rpt.BottomUp(model="linear" if lines else "l2", min_size=2, jump=1).fit(signal).predict(n_bkps=count - 1)
+    # If every row can start a part, 100,000 rows take 90 seconds. With 20 places for each part, lines are 3.9 usual
+    # moves away from 10,000 closes of 3 markets instead of 4.0, and levels 2.5 as before.
+    places = max(2_000, min(20 * count, 10_000), 2 * count)
+    search = rpt.BottomUp(model="linear" if lines else "l2", min_size=2, jump=max(1, len(x) // places))
+    return search.fit(signal).predict(n_bkps=count - 1)
 
 
 def _level_parts(y: np.ndarray, max_error: float) -> List[int]:
