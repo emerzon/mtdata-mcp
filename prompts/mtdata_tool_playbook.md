@@ -78,7 +78,10 @@ Apply this parser after every call, before interpreting tool-specific fields.
 9. **Readiness:** `trade_ready.blockers` in `trade_session_context` names what
    stops a new position now. `allowed_direction` other than `both` limits new
    positions to one side, or to none. `protection_warning` names positions
-   without a stop, which have `sl: null` in their row.
+   without a stop, which have `sl: null` in their row. The session ends at
+   `next_close` in `market_status(symbol=SYMBOL)`. If that is missing,
+   `market_status(symbol=SYMBOL, detail="full")` has the usual hours in
+   `active_intervals_utc`.
 
 ## Shared Live-Risk Contract
 
@@ -227,7 +230,7 @@ is the baseline risk warning for leveraged short-horizon operation.
   not visible yet: look again, and do not send it twice. `position_closed` and
   `order_gone` mean that there is nothing left to change. `order_being_filled`,
   `order_being_triggered`, and `position_being_closed` mean that the market has
-  just reached the price: nothing was sent, so look again in a second. After
+  just reached the price: nothing has changed, so look again in a second. After
   `order_already_filled` the position still has the old stop, and after
   `change_overwritten` another program has undone the change: send it again.
 - `trade_close` closes positions, and cancels pending orders only with

@@ -51,7 +51,7 @@ invalidation. Only one risk-increasing action is allowed per cycle.
 
 At boot, reconnect, broker-day change, or contract/ownership uncertainty:
 
-1. Call `tools_list`, `trade_account_info(detail="full")`,
+1. Call `trade_account_info(detail="full")`,
    `symbols_describe(detail="full")`, all-account `trade_get_open`, and
    all-account `trade_get_pending`.
 2. Establish realized daily PnL with `trade_journal_analyze(start="broker day")`.
@@ -185,8 +185,7 @@ rolling validation. Neither can create a setup.
   uneconomic.
 - A trade that makes no meaningful progress within 6 completed M15 bars must be
   closed or explicitly revalidated; it cannot silently become a swing.
-- Flat the profile before the broker session close (`active_intervals_utc` in
-  `market_status(symbol=SYMBOL, detail="full")`) unless the symbol is truly
+- Flat the profile before the broker session close unless the symbol is truly
   continuous, the user explicitly permits the hold, and event/gap risk passes.
 - Preview and verify every modify or close. Apply the shared loss cooldown.
 

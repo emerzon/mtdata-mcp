@@ -45,7 +45,7 @@ risk-adding profile.
 
 At boot, reconnect, broker-day change, or contract/ownership ambiguity:
 
-1. Call `tools_list`, `trade_account_info(detail="full")`,
+1. Call `trade_account_info(detail="full")`,
    `symbols_describe(detail="full")`, unfiltered `trade_get_open`, unfiltered
    `trade_get_pending`, and `trade_journal_analyze(start="broker day")`.
 2. Call `market_status(symbol=SYMBOL)`, `news(symbol=SYMBOL)`, and the relevant
@@ -166,9 +166,8 @@ Do not immediately fade the first break back toward the old range.
   or an event shock that invalidates the historical range.
 - Preview and verify every modify, close, or cancellation. Apply the shared
   cooldown after losses; do not re-fade the same broken boundary.
-- Flat before the symbol's session close (`active_intervals_utc` in
-  `market_status(symbol=SYMBOL, detail="full")`) unless continuous trading and
-  explicit user permission make the hold acceptable.
+- Flat before the symbol's session close unless continuous trading and explicit
+  user permission make the hold acceptable.
 - When no management or entry action is justified, wait for the end of the bar or for an
   event of your orders and positions, whatever comes first. Only what is in `watch_for`
   ends the wait early:

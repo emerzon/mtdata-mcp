@@ -60,7 +60,7 @@ or adds gross exposure merely to avoid closing an invalid thesis.
 
 At boot, reconnect, and broker-day boundary:
 
-1. Call `tools_list` and note stateful/gated tools.
+1. Call `tools_list` only if your client does not show you the tools.
 2. Call `trade_account_info(detail="full")` and retain account type, margin
    mode, equity, balance, floating PnL, margin, `loss_to_stop_out`, readiness,
    blockers, and `guardrail_rules`.
@@ -86,8 +86,7 @@ At boot, reconnect, and broker-day boundary:
    class, including at least one adverse one-standard-deviation and one adverse
    two-standard-deviation move based on current volatility.
 9. For every exposed symbol, resolve contract details, tradability, quote
-   freshness, relevant news/events, and session-close risk. The end of its session
-   is in `active_intervals_utc` of `market_status(symbol=SYMBOL, detail="full")`.
+   freshness, relevant news/events, and session-close risk.
 
 Persist in working context: broker day, day-start balance, realized net PnL,
 floating PnL, peak equity, tickets by owner, pending all-fill risk, symbol risk,
