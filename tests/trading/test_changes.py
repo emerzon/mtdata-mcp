@@ -2,6 +2,7 @@
 
 import pytest
 
+from tests._terminal import utc
 from tests.core._terminal import text_answer
 from tests.trading._broker import BUY, SELL, Broker, close, codes, modify, place
 
@@ -169,21 +170,18 @@ def test_the_price_of_an_order_stays_if_only_its_stop_changes(monkeypatch):
     )
 
 
-ENDS = 1798337220  # 2026-12-27 02:07 UTC. Brokers know only full minutes.
-
-
-@pytest.mark.parametrize("kind, ends, shown", [
-    ("GTC", 0, "GTC"), ("DAY", 0, "DAY"), ("SPECIFIED", ENDS, "2026-12-27T02:07:00Z"),
-    ("SPECIFIED_DAY", ENDS, "2026-12-27T02:07:00Z"),
+@pytest.mark.parametrize("kind, stored, shown", [
+    ("GTC", None, "GTC"), ("SPECIFIED", "2026-12-27 02:07", "2026-12-27T02:07:00Z"),
+    # An order that ends with a day has the start of this day on the broker's clock.
+    ("DAY", "2026-12-21 22:00", "2026-12-22T22:00:00Z"), ("SPECIFIED_DAY", "2026-12-26 22:00", "2026-12-27T22:00:00Z"),
 ])
-def test_the_end_of_an_order_stays_whatever_its_kind_is(broker, kind, ends, shown):
+def test_the_end_of_an_order_stays_whatever_its_kind_is(broker, kind, stored, shown):
     """The date was left out for orders that end with a day, so a broker refused every change of them."""
-    broker.cuts_ends = "DAY" not in kind  # K1: a real broker stores the start of the day, and that is shown as the end.
-    ticket, code = order(broker), getattr(broker, f"ORDER_TIME_{kind}")
+    ticket, code, ends = order(broker), getattr(broker, f"ORDER_TIME_{kind}"), utc(stored) if stored else 0
     broker.orders[0] = broker.orders[0]._replace(type_time=code, time_expiration=ends)
     answer = modify(ticket, price=1.091)
     (request,) = broker.sent
-    assert request["type_time"] == code and ("expiration" in request) is bool(ends)
+    assert request["type_time"] == code and ("expiration" in request) is kind.startswith("SPECIFIED")
     assert (broker.orders[0].type_time, broker.orders[0].time_expiration) == (code, ends)
     assert (answer["success"], answer["expiration"], answer["verification_status"]) == (True, shown, "verified")
 
@@ -197,14 +195,39 @@ def test_a_new_end_is_shown_as_a_time(broker):
     assert broker.orders[0].type_time == broker.ORDER_TIME_GTC
 
 
+def test_an_order_can_be_changed_to_end_with_the_trading_day(broker):
+    """The real broker takes that, and mtdata said that DAY is only for new orders."""
+    ticket = order(broker)
+    for dry_run in (True, False):
+        answer = modify(ticket, expiration="DAY", dry_run=dry_run)
+        assert (answer["success"], answer["new_expiration"]) == (True, "2026-12-22T22:00:00Z")
+        assert answer["expiration_broker_time"] == "2026-12-23T00:00:00+02:00" and "broker_adjusted" not in answer
+    assert broker.orders[0].type_time == broker.ORDER_TIME_DAY
+    assert modify(ticket, expiration="DAY")["no_change"] is True
+
+
+def test_an_end_in_the_same_minute_is_no_change(broker):
+    """The broker cuts the seconds, so mtdata waited for an end that never came: 'not visible yet', for ever."""
+    ticket = order(broker)
+    broker.wait(10)
+    start, answer = broker.now, modify(ticket, expiration="3 hours")
+    assert (answer["new_expiration"], answer["verification_status"]) == ("2026-12-22T17:01:00Z", "verified")
+    assert broker.now == start and "broker_adjusted" not in answer
+    broker.wait(30)
+    assert modify(ticket, expiration="3 hours")["no_change"] is True
+    broker.wait(60)
+    assert modify(ticket, expiration="3 hours")["new_expiration"] == "2026-12-22T17:02:00Z"
+
+
 def test_a_new_end_follows_the_rules_of_a_new_order(monkeypatch):
     """A broker that ends orders with a date refused every new end, because it got a time."""
     broker = Broker().add(expiration_mode=8).install(monkeypatch)
-    broker.cuts_ends = False  # K1: a real broker stores the start of the day, and that is shown as the end.
     ticket = order(broker, expiration="2026-12-28")
     answer = modify(ticket, expiration="2026-12-30")
     assert (broker.sent[0]["type_time"], answer["success"]) == (broker.ORDER_TIME_SPECIFIED_DAY, True)
-    assert answer["expiration_broker_time"] == "2026-12-30T23:59:59+02:00"
+    assert (answer["new_expiration"], answer["expiration_broker_time"]) == ("2026-12-30T22:00:00Z", "2026-12-31T00:00:00+02:00")
+    assert broker.orders[0].time_expiration == utc("2026-12-29 22:00") and "broker_adjusted" not in answer
+    assert modify(ticket, expiration="2026-12-30")["no_change"] is True
     for dry_run in (True, False):
         assert modify(ticket, expiration="2 hours", dry_run=dry_run)["error_code"] == "expiration_not_allowed"
     assert len(broker.sent) == 1

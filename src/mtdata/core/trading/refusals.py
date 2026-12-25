@@ -33,7 +33,10 @@ _REFUSALS = {
     10019: Refusal("not_enough_money", "there is not enough free margin", _OTHER_VOLUME),
     10020: Refusal("requote", "the price had moved", "Try again, or allow more with --deviation.", True),
     10021: Refusal("quote_unavailable", "it has no quotes at the moment", "Try again when the symbol is quoted.", True),
-    10022: Refusal("expiration_not_allowed", "it does not take this expiration", "Use GTC, DAY or another time."),
+    10022: Refusal(
+        "expiration_not_allowed", "it does not take this expiration",
+        "Brokers end orders at full minutes, at least one minute ahead. Give a later time, or GTC.",
+    ),
     10023: Refusal("order_changed", "the order has changed in the meantime", "Look at trade_get_pending first.", True),
     10024: Refusal("too_many_requests", "it got too many requests", "Wait a few seconds and try again.", True),
     10026: Refusal("autotrading_disabled_by_broker", "it does not allow automatic trading", _ASK_BROKER),

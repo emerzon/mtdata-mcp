@@ -15,6 +15,7 @@ from ...utils.quote import tick_epoch
 from ...utils.time import (
     _broker_calendar_timezone,
     format_epoch_utc,
+    next_timeframe_bar_close_epoch,
 )
 from ...utils.utils import _ask_dateparser
 
@@ -26,6 +27,11 @@ _DURATIONS = {
     **dict.fromkeys(("h", "hr", "hour"), 3600), **dict.fromkeys(("d", "day"), 86_400),
     **dict.fromkeys(("w", "wk", "week"), 604_800),
 }
+_MINUTE = 60
+# Brokers cut the end of an order to the full minute, and want that to lie a minute ahead. On a demo account 60.5 s were
+# accepted and 59.5 s refused. The request needs a moment to get there.
+_LEAST_SECONDS_AHEAD = 61
+ENDS_WITH_DAY = {1, 3}  # ORDER_TIME_DAY and ORDER_TIME_SPECIFIED_DAY
 
 
 class PendingExpirationValidationError(ValueError):
@@ -71,26 +77,11 @@ def expiration_preview(epoch_seconds: int) -> dict[str, str]:
     }
 
 
-def _validate_pending_expiration_timestamp(
-    timestamp: int,
-    *,
-    expiration: object,
-) -> int:
-    observed_epoch = int(broker_now_epoch())
-    if timestamp <= observed_epoch:
-        resolved_utc = _format_expiration_utc(timestamp)
-        observed_utc = _format_expiration_utc(observed_epoch)
-        raise PendingExpirationValidationError(
-            (
-                "expiration must resolve to a future UTC instant; "
-                f"resolved_utc={resolved_utc}, validation_observed_utc={observed_utc}"
-            ),
-            reason="not_in_future",
-            expiration=expiration,
-            resolved_epoch=timestamp,
-            observed_epoch=observed_epoch,
-        )
-    return timestamp
+def real_end(kind: int, ends: int) -> int:
+    """When an order ends, 0 for never. If it ends with a day, MetaTrader shows the start of that day, or nothing yet."""
+    if kind in ENDS_WITH_DAY:
+        return int(next_timeframe_bar_close_epoch(ends or broker_now_epoch(), "D1"))
+    return ends
 
 
 def _invalid_pending_expiration(
@@ -215,11 +206,13 @@ def read_expiration(expiration: Optional[ExpirationValue]) -> Optional[PendingEx
                 expiration, reason="nonpositive_or_nonfinite",
                 message="expiration must be a time in the future, such as '2 hours', a date, UTC epoch seconds, GTC or DAY.",
             )
-        return _ends_at(int(number), expiration)
+        return _ends_at(number, expiration)
     duration = _SIMPLE_RELATIVE_PATTERN.match(text)
     unit = _DURATIONS.get(duration.group(2).lower().rstrip("s") or "s") if duration else None
     if unit:
-        return _ends_at(int(broker_now_epoch() + float(duration.group(1)) * unit), expiration)
+        seconds = float(duration.group(1)) * unit
+        # "1 minute" has to work in every second of a minute, so it can last a little longer.
+        return _ends_at(broker_now_epoch() + seconds, expiration, or_later=seconds >= _MINUTE)
     moment, has_time = _parse_moment(text)
     if moment is None:
         raise _invalid_pending_expiration(
@@ -238,8 +231,20 @@ def end_of_broker_day(epoch: int) -> int:
     return int(day.replace(tzinfo=_broker_calendar_timezone(day)).timestamp())
 
 
-def _ends_at(epoch: int, expiration: object, kind: str = "time") -> PendingExpiration:
-    return PendingExpiration(kind, _validate_pending_expiration_timestamp(epoch, expiration=expiration))
+def _ends_at(epoch: float, expiration: object, kind: str = "time", or_later: bool = False) -> PendingExpiration:
+    """An end at the next full minute, which brokers can keep. What is over or too soon is refused."""
+    now = broker_now_epoch()
+    ends, earliest = (math.ceil(time / _MINUTE) * _MINUTE for time in (epoch, now + _LEAST_SECONDS_AHEAD))
+    if epoch > now and (ends >= earliest or or_later):
+        return PendingExpiration(kind, max(ends, earliest))
+    too_soon = epoch > now
+    meant, first = _format_expiration_utc(int(epoch)), _format_expiration_utc(earliest)
+    raise PendingExpirationValidationError(
+        f"Brokers end orders at full minutes, at least one minute ahead. The earliest is {first}." if too_soon
+        else f"expiration has to lie in the future, but {expiration} means {meant}. The earliest is {first}.",
+        reason="too_soon" if too_soon else "not_in_future", expiration=expiration, resolved_epoch=int(epoch),
+        observed_epoch=int(now),
+    )
 
 
 def _parse_moment(text: str) -> tuple[Optional[datetime], bool]:
@@ -257,10 +262,6 @@ def _parse_moment(text: str) -> tuple[Optional[datetime], bool]:
 
 
 def _normalize_pending_expiration(expiration: Optional[ExpirationValue]) -> Tuple[Optional[int], bool]:
-    """The end of a changed order in UTC, and whether one is given at all. None with True means GTC."""
+    """The end of a changed order in UTC, and whether one is given at all. None with True means GTC or DAY."""
     wanted = read_expiration(expiration)
-    if wanted is not None and wanted.kind == "day":
-        raise _invalid_pending_expiration(
-            expiration, reason="unsupported_format", message="DAY is only for new orders. Give a time, a date or GTC.",
-        )
     return (None, False) if wanted is None else (wanted.ends, True)

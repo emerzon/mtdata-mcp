@@ -32,7 +32,6 @@ class Broker(Refusals):
         self.strict = True  # Refuse what the settings of the symbol, the quote and the free margin forbid.
         self.autotrading = True
         self.market_open = True  # False: the server refuses market orders.
-        self.cuts_ends = True  # False: the ends of orders are stored as they were sent, and those for a day have none.
         self.replies: list[Any] = []
         self.before_send: Optional[Callable[[dict], None]] = None  # What others do right before a request goes out
         self.on_send: Optional[Callable[[dict], None]] = None  # and right after it was carried out.

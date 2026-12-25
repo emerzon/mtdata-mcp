@@ -916,9 +916,12 @@ def _set_expiration(mt5: Any, plan: OrderPlan, request: Dict[str, Any], expirati
         return
     request["type_time"] = validation._safe_int_attr(mt5, *_EXPIRATIONS[kind])
     plan.expiration_shown = {"expiration_policy": {"time": "ends_at", "date": "ends_with_date"}.get(kind, kind)}
+    if kind == "day":
+        ends = time.real_end(request["type_time"], 0)
+    elif ends is not None:  # Of a date, the broker keeps only the day in which this second lies.
+        request["expiration"] = ends - 1 if kind == "date" else ends
     if ends is None:
         return
-    request["expiration"] = ends
     plan.expiration_shown.update(time.expiration_preview(ends))
     clock = describe_mt5_time_normalization()
     if clock.get("clock_basis") == "assumed":

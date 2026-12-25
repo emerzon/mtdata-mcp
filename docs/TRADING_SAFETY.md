@@ -252,11 +252,16 @@ duration such as `"2 hours"`, a time such as `"2027-01-15 18:00"` on the clock o
 [all commands](CLI.md#date-inputs), slashes put the month first and dots the day:
 `05.01.2027` is 5 January.
 
+Brokers end orders at full minutes, at least one minute ahead. So mtdata rounds the end
+up: `"2 hours"`, asked for at 14:00:20, lasts until 16:01. `expiration_resolved_utc`
+shows the real end in UTC, and `expiration_broker_time` on the clock of the broker, for
+`DAY` the midnight at which the broker's day ends. If your time is too soon, the error
+names the earliest one.
+
 mtdata refuses times in the past and expirations that the broker does not allow for
 the symbol, and then names those that it allows. A broker that takes only orders for
 the day gets them without `--expiration`, too, and the answer says so. Some brokers
-end orders only with a date. The day then ends on the broker's clock, not on yours:
-`expiration_resolved_utc` shows when.
+end orders only with a date. The day then ends on the broker's clock, not on yours.
 
 ### Accounts with one position per symbol
 
@@ -322,7 +327,7 @@ mtdata-cli trade_modify --ticket 123456789 --stop-loss 1.0860 --dry-run false
 | `--clear-stop-loss`, `--clear-take-profit` | `false` | Set `true` to remove the stop or the target |
 | `--price` | — | New price of a pending order |
 | `--stop-limit-price` | — | New limit leg of a stop-limit order |
-| `--expiration` | — | New end of a pending order, as for `trade_place` but without `DAY`; `GTC` removes it |
+| `--expiration` | — | New end of a pending order, [as for `trade_place`](#when-a-pending-order-ends); `GTC` removes it |
 | `--idempotency-key` | — | The same as for `trade_place` |
 | `--dry-run` | `true` | Set `false` explicitly for a live change |
 | `--detail` | `compact` | `full` adds the reply of the broker, such as `retcode` |

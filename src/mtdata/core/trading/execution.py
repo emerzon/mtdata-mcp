@@ -216,12 +216,11 @@ def _values(kind: str, row: Any) -> Dict[str, Any]:
     levels = {"stop_loss": positive_quote_value(row.sl), "take_profit": positive_quote_value(row.tp)}
     if kind == "positions":
         return levels
+    type_time = validation._safe_int_attr(row, "type_time", 0)
     return {
         "price": positive_quote_value(row.price_open),
         "stop_limit_price": positive_quote_value(getattr(row, "price_stoplimit", None)), **levels,
-        "expiration": (
-            validation._safe_int_attr(row, "type_time", 0), validation._safe_int_attr(row, "time_expiration", 0),
-        ),
+        "expiration": (type_time, time.real_end(type_time, validation._safe_int_attr(row, "time_expiration", 0))),
     }
 
 
@@ -269,7 +268,8 @@ def _prepare(
         if expiration not in (None, ""):
             end: Dict[str, Any] = {}
             prepare._set_expiration(mt5, plan, end, expiration)
-            after["expiration"] = (end.get("type_time", 0), end.get("expiration", 0))
+            type_time = end.get("type_time", 0)
+            after["expiration"] = (type_time, time.real_end(type_time, end.get("expiration", 0)))
         if stop_limit_price is not None and not is_stop_limit:
             plan.refuse(
                 "stop_limit_price_not_allowed", "stop_limit_price is only for BUY_STOP_LIMIT and SELL_STOP_LIMIT orders.",
@@ -313,9 +313,10 @@ def _request(mt5: Any, change: _Change) -> Dict[str, Any]:
     }
     if after["stop_limit_price"] is not None:
         request["stoplimit"] = after["stop_limit_price"]
-    dated = (mt5.ORDER_TIME_SPECIFIED, validation._safe_int_attr(mt5, "ORDER_TIME_SPECIFIED_DAY", 3))
-    if after["expiration"][0] in dated and after["expiration"][1]:
-        request["expiration"] = after["expiration"][1]
+    type_time, ends = after["expiration"]
+    if ends and type_time != validation._safe_int_attr(mt5, "ORDER_TIME_DAY", 1):
+        # Of an end with a date, the broker keeps only the day in which this second lies.
+        request["expiration"] = ends - 1 if type_time in time.ENDS_WITH_DAY else ends
     return request
 
 
@@ -329,7 +330,7 @@ def _describe(mt5: Any, change: _Change, after: Dict[str, Any]) -> Dict[str, Any
     out["side" if change.kind == "positions" else "order_type"] = change.plan.order_type
     out["volume"] = change.volume
     for name in after:
-        old, new = (_in_words(mt5, name, values[name]) for values in (before, after))
+        old, new = (_in_words(name, values[name]) for values in (before, after))
         if name not in change.wanted or change.same(before, after, name):
             out.update({name: new} if new is not None else {})
         else:
@@ -362,14 +363,11 @@ def _describe(mt5: Any, change: _Change, after: Dict[str, Any]) -> Dict[str, Any
     return {**out, "warnings": warnings} if warnings else out
 
 
-def _in_words(mt5: Any, name: str, value: Any) -> Any:
-    """A price as it is, and the end of an order as a time, DAY or GTC."""
+def _in_words(name: str, value: Any) -> Any:
+    """A price as it is, and the end of an order as a time or GTC."""
     if name != "expiration":
         return value
-    kind, ends = value
-    if ends:
-        return format_epoch_utc(ends)
-    return "DAY" if kind == validation._safe_int_attr(mt5, "ORDER_TIME_DAY", 1) else "GTC"
+    return format_epoch_utc(value[1]) if value[1] else "GTC"
 
 
 def _stop_change(change: _Change, after: Dict[str, Any]) -> Optional[str]:
@@ -458,7 +456,7 @@ def _outcome(mt5: Any, change: _Change, reply: Any, last_error: Any) -> Dict[str
     head = {"success": True, "order_sent": True}
     shown, wanted = None if row is None else _values(change.kind, row), change.wanted
     others = {
-        name: (_in_words(mt5, name, shown[name]), _in_words(mt5, name, change.after[name])) for name in shown or ()
+        name: (_in_words(name, shown[name]), _in_words(name, change.after[name])) for name in shown or ()
         if name not in wanted and not change.same(shown, change.before, name)
     }
     if others:
@@ -486,8 +484,8 @@ def _outcome(mt5: Any, change: _Change, reply: Any, last_error: Any) -> Dict[str
         return {"success": False, **problem, **tail}
     if others and not moved:
         # Requests set all values of a ticket. The other program had read it before this change, and has undone it.
-        now = {name: _in_words(mt5, name, value) for name, value in shown.items()}
-        lost = ", ".join(f"{name} is {now[name]}, not {_in_words(mt5, name, change.after[name])}" for name in wanted)
+        now = {name: _in_words(name, value) for name, value in shown.items()}
+        lost = ", ".join(f"{name} is {now[name]}, not {_in_words(name, change.after[name])}" for name in wanted)
         return {
             "success": False, "error_code": "change_overwritten",
             "error": f"Another program changed {change.name} at the same moment, and this change is lost: {lost}.",
@@ -497,7 +495,7 @@ def _outcome(mt5: Any, change: _Change, reply: Any, last_error: Any) -> Dict[str
     if moved:
         out = {**head, **_describe(mt5, change, shown), "verification_status": "verified", "broker_adjusted": True, **said}
         out.update({
-            f"requested_{name}": _in_words(mt5, name, change.after[name])
+            f"requested_{name}": _in_words(name, change.after[name])
             for name in wanted if not change.same(shown, change.after, name)
         })
         note = "broker_adjusted", (

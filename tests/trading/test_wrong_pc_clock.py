@@ -141,7 +141,7 @@ def test_the_next_page_can_be_asked_for_at_once(terminal, pc_error):
 def test_an_order_for_half_an_hour_ends_half_an_hour_from_now(terminal, pc_error):
     expiration, _ = trading_time._normalize_pending_expiration("30 minutes")
 
-    assert expiration == pytest.approx(terminal.now + 1800, abs=1.5)
+    assert expiration % 60 == 0 and 1800 <= expiration - terminal.now < 1860 + 1.5  # at the next full minute
 
 
 @pytest.mark.parametrize(("ago", "status"), [(20, "timeout"), (-20, "matched")])

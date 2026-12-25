@@ -96,12 +96,12 @@ def test_an_old_quote_is_only_a_warning(monkeypatch):
     (None, None), ("GTC", None), ("2 hours", "2026-12-22 16:00:00"), ("90 min", "2026-12-22 15:30:00"),
     ("1 hour 30 minutes", "2026-12-22 15:30:00"), ("2026-12-23 09:00", "2026-12-23 14:00:00"),
     ("2026-12-23T09:00:00Z", "2026-12-23 09:00:00"), ("18:00 UTC", "2026-12-22 18:00:00"), (1798459200, "2026-12-28 12:00:00"),
-    *((text, "2027-01-01 04:59:59") for text in ("2026-12-31", "12/31/2026", "31.12.2026", "Dec 31 2026", "2026/12/31")),
-    *((text, "2027-01-06 04:59:59") for text in ("05.01.2027", "5.1.2027", "01/05/2027", "2027.01.05", "5 Jan 2027")),
-    ("05.01.2027 18:00", "2027-01-05 23:00:00"), ("January 2027", "2027-02-01 04:59:59"),
-    ("in 1 month", "2027-01-23 04:59:59"), ("a month from now", "2027-01-23 04:59:59"), ("Q1 2027", "2027-04-01 03:59:59"),
-    ("friday", "2026-12-26 04:59:59"), ("tomorrow", "2026-12-24 04:59:59"), ("tomorrow 17:00", "2026-12-23 22:00:00"),
-    ("eod", "2026-12-23 04:59:59"), ("end of day", "2026-12-23 04:59:59"),
+    *((text, "2027-01-01 05:00:00") for text in ("2026-12-31", "12/31/2026", "31.12.2026", "Dec 31 2026", "2026/12/31")),
+    *((text, "2027-01-06 05:00:00") for text in ("05.01.2027", "5.1.2027", "01/05/2027", "2027.01.05", "5 Jan 2027")),
+    ("05.01.2027 18:00", "2027-01-05 23:00:00"), ("January 2027", "2027-02-01 05:00:00"),
+    ("in 1 month", "2027-01-23 05:00:00"), ("a month from now", "2027-01-23 05:00:00"), ("Q1 2027", "2027-04-01 04:00:00"),
+    ("friday", "2026-12-26 05:00:00"), ("tomorrow", "2026-12-24 05:00:00"), ("tomorrow 17:00", "2026-12-23 22:00:00"),
+    ("eod", "2026-12-23 05:00:00"), ("end of day", "2026-12-23 05:00:00"),
 ])
 def test_a_date_lasts_until_its_end_in_every_spelling(broker, monkeypatch, expiration, ends):
     """'2026-12-31' lasted until the end of that day, and '12/31/2026' or 'friday' only until its start."""
@@ -114,6 +114,49 @@ def test_a_date_lasts_until_its_end_in_every_spelling(broker, monkeypatch, expir
     assert answer.get("expiration_resolved_utc") == expected
     assert broker.sent[0]["type_time"] == (broker.ORDER_TIME_SPECIFIED if ends else broker.ORDER_TIME_GTC)
     assert "requested_expiration" not in answer
+
+
+@pytest.mark.parametrize("second", [0, 0.4, 29, 58.9, 59.5])
+@pytest.mark.parametrize("expiration, least", [("1 minute", 60), ("90 seconds", 90), ("2 hours", 7200)])
+def test_an_end_lies_at_the_next_full_minute_that_the_broker_takes(broker, expiration, least, second):
+    """The broker cuts the seconds, so '1 minute' was refused in every second, although the preview had said yes."""
+    broker.now += second
+    shown, answer = preview(**WAITING, expiration=expiration), place(**WAITING, expiration=expiration)
+    assert shown["preview_ok"] is answer["success"] is True, answer
+    ends = broker.orders[0].time_expiration
+    assert shown["expiration_resolved_utc"] == answer["expiration_resolved_utc"] == (
+        f"{datetime.fromtimestamp(ends, timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
+    )
+    assert ends % 60 == 0 and least <= ends - broker.now <= least + 61
+
+
+@pytest.mark.parametrize("expiration", ["10 s", "30 seconds", "2026-12-22T14:01:00Z", 1797948060, "today"])
+def test_an_end_that_is_too_soon_for_the_broker_is_refused_with_the_earliest(broker, expiration):
+    broker.now += 5 if expiration != "today" else 35_960  # A minute before midnight, less five seconds.
+    earliest = "2026-12-22T14:02:00Z" if expiration != "today" else "2026-12-23T00:01:00Z"
+    for answer in (preview(**WAITING, expiration=expiration), place(**WAITING, expiration=expiration)):
+        assert answer["error_code"] == "invalid_pending_expiration" and not broker.sent
+        assert answer["error"] == f"Brokers end orders at full minutes, at least one minute ahead. The earliest is {earliest}."
+
+
+def test_an_end_that_the_broker_refuses_all_the_same_is_explained(broker):
+    """The advice was DAY, which trade_modify refused."""
+    broker.refuses = lambda _request: broker.TRADE_RETCODE_INVALID_EXPIRATION
+    answer = place(**WAITING, expiration="5 minutes")
+    assert answer["error_code"] == "expiration_not_allowed" and "at least one minute ahead" in answer["remediation"]
+
+
+def test_an_order_for_the_day_says_when_the_day_ends(broker):
+    """No answer said that, and the lists showed an end before the order was placed."""
+    for answer in (preview(**WAITING, expiration="DAY"), place(**WAITING, expiration="DAY")):
+        assert answer["expiration_policy"] == "day"
+        assert (answer["expiration_resolved_utc"], answer["expiration_broker_time"]) == (
+            "2026-12-22T22:00:00Z", "2026-12-23T00:00:00+02:00",
+        )
+    broker.wait(8 * 3600 - 1)
+    assert len(broker.orders) == 1
+    broker.wait(1)
+    assert not broker.orders
 
 
 @pytest.mark.parametrize("expiration", ["2020-01-01", "2027-13-01", "gibberish", "-5", "nan", 0, "now"])
@@ -147,11 +190,11 @@ def test_a_broker_that_ends_orders_with_a_date_gets_the_date_as_written(monkeypa
     broker = Broker().add(expiration_mode=8).install(monkeypatch)
     monkeypatch.setattr(mt5_config, "client_tz_name", zone)
     answer = place(**WAITING, expiration="2026-12-31")
-    assert answer["expiration_broker_time"] == "2026-12-31T23:59:59+02:00"
-    assert answer["expiration_resolved_utc"] == "2026-12-31T21:59:59Z"
+    assert answer["expiration_broker_time"] == "2027-01-01T00:00:00+02:00"
+    assert answer["expiration_resolved_utc"] == "2026-12-31T22:00:00Z"
     assert modify(answer["order"], price=1.091)["success"] is True
     assert {request["type_time"] for request in broker.sent} == {broker.ORDER_TIME_SPECIFIED_DAY}
-    # The broker keeps only the date, so a change sends the start of that day.
+    # The broker keeps only the date, and shows the start of that day.
     assert {str(datetime.fromtimestamp(request["expiration"], timezone.utc).date()) for request in broker.sent} == {"2026-12-31"}
 
 

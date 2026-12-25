@@ -138,8 +138,7 @@ class Refusals(Terminal):
     def _stored_end(self, request: dict) -> float:
         """The end of an order as the broker stores it: cut to the minute, or to the start of the day on its clock."""
         kind, raw = request.get("type_time", 0), request.get("expiration", 0)
-        if self.cuts_ends:
-            raw = {1: self.raw(self.now) // DAY * DAY, 2: raw // 60 * 60, 3: raw // DAY * DAY}.get(kind, 0)
+        raw = {1: self.raw(self.now) // DAY * DAY, 2: raw // 60 * 60, 3: raw // DAY * DAY}.get(kind, 0)
         return raw and raw - self.offset(raw - self.offset(self.now))
 
     def order_check(self, request):

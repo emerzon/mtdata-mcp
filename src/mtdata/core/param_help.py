@@ -804,7 +804,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Use --cursor for additional pages."
     ),
     ("trade_modify", "expiration"): (
-        "New end of a pending order: '2 hours', a time, a date (its end), UTC epoch seconds, or GTC for none."
+        "New end of a pending order: '2 hours', a time, a date (its end), UTC epoch seconds, DAY, or GTC for none."
     ),
     ("wait_event", "symbol"): (
         "Symbol whose candle or price is waited for, such as EURUSD. Give symbol or symbols, not both. "
