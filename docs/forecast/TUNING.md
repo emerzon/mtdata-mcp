@@ -201,7 +201,7 @@ in `forecast_optimize_hints`. In our tests, 10, 20 or 40 tries made no clear dif
 
 - If a method has no more combinations than that, all of them are tried.
 - If a single number varies, as for `ses`, it is tried at even distances between its limits.
-- If several numbers vary, as for `analog`, a *sampler* chooses. `--sampler tpe` draws ten settings at
+- Otherwise, as for `analog`, a *sampler* chooses. `--sampler tpe` draws ten settings at
   random and then learns from their errors where better ones are likely. `--sampler random` does not
   learn. Both found equally good settings in our tests.
 
