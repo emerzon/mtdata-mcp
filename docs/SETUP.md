@@ -127,7 +127,8 @@ Feature notes:
 - Neural network forecasters (`nhits`, `tft`, `patchtst`, `nbeatsx`): [do not work at the moment](TROUBLESHOOTING.md#neural-forecast-models-unavailable), so there is nothing to install
 - TA-Lib: optional `pandas-ta` oracle backend. Indicators work without it; install `TA-Lib` if you want the C implementations
 
-Tip: `mtdata-cli forecast_list_methods --json` shows `available` and `requires` per method.
+Tip: `mtdata-cli forecast_list_methods --limit 100` lists all methods and says under `unavailable` why some do not
+work here. With `--detail full` it also names the packages that each one `requires`.
 
 #### Timestral
 
@@ -192,17 +193,17 @@ If you don't have a broker account yet, you can still get started:
 mtdata-cli symbols_list --limit 10
 ```
 
-Optional deeper check:
-```bash
-mtdata-cli trade_account_info --json
-```
-
 Expected output:
 ```
 data[10]{symbol,group,description,currency_base,currency_profit,digits}:
   EURUSD,Forex\Majors,Euro vs US Dollar,EUR,USD,5
   GBPUSD,Forex\Majors,Great Britain Pound vs US Dollar,GBP,USD,5
   ...
+```
+
+Optional deeper check of the account:
+```bash
+mtdata-cli trade_account_info
 ```
 
 If you don't see symbols (or you get a connection error):

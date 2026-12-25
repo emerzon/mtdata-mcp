@@ -40,7 +40,8 @@ For mixed failures, usage status `2` takes precedence over tool/provider status
 `1`, regardless of command order.
 Batch output is [NDJSON](GLOSSARY.md#ndjson): one JSON object per input line,
 with `line`, `command`, `success`, and `status`. `result` holds parsed JSON, plain text,
-or null for an empty response. Diagnostics use `stderr`. Shared options may follow
+or null for an empty response. Add `--json` after `shell` to get objects instead of
+text. Diagnostics use `stderr`. Shared options may follow
 `shell`, for example `mtdata-cli shell --json --timeframe H4`. The timeframe is the
 default of every command that has one. A command that says otherwise how long to
 wait or look, such as `wait_event --max-wait-seconds 30`, does without it.
@@ -138,13 +139,13 @@ Optional positional values also expose their canonical named form in command
 help—for example, both `market_status EURUSD` and
 `market_status --symbol EURUSD` are discoverable.
 
-One-shot `tools_list`, `forecast_list_methods`, and
-`forecast_list_library_models` results are cached on disk after a successful
+Help pages and the results of one-shot `tools_list`, `forecast_list_methods`, and
+`forecast_list_library_models` are cached on disk after a successful
 build. The key includes the command arguments, mtdata source state, relevant
 environment settings (including client and broker timezone settings), and
-installed forecast-library versions. Responses expose
-`catalog_source: rebuilt|cached`; a source, `.env`, timezone, or
-dependency-version change causes an automatic rebuild.
+installed forecast-library versions. A source, `.env`, timezone, or
+dependency-version change causes an automatic rebuild. With `--detail full`, the
+three lists say `catalog_source: rebuilt` or `cached`.
 
 The cache keeps the newest 64 results for at most 14 days and 16 MiB, pruning
 older entries automatically. It lives under

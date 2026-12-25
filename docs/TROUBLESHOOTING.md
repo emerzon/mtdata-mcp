@@ -131,10 +131,10 @@ mtdata-cli patterns_detect --help
 --params "invalid_param=5"
 ```
 
-**Solution:** Check method documentation:
+**Solution:** The error names the settings that exist. This explains them:
 ```bash
-mtdata-cli forecast_list_methods --json
-mtdata-cli indicators_describe rsi --json
+mtdata-cli forecast_list_methods --search holt --detail full
+mtdata-cli indicators_describe rsi
 ```
 
 ---
@@ -147,10 +147,10 @@ mtdata-cli indicators_describe rsi --json
 
 **Solution:** Check availability:
 ```bash
-mtdata-cli forecast_list_methods --json
+mtdata-cli forecast_list_methods --limit 100
 ```
 
-Look for `available: false` and its `unavailable_reason`. If packages are installed but do not fit
+The table `unavailable` says why a method does not work here. If packages are installed but do not fit
 together, it names the command that repairs them. Otherwise, install what is missing:
 
 If you're installing mtdata extras, run the extra commands below from the repository root.
@@ -481,7 +481,8 @@ pip install cmaes  # only for sampler=cmaes
 
 ### Neural Forecast Models Unavailable
 
-**Symptom:** `nhits`, `tft`, `patchtst` and `nbeatsx` show `available: false` in `forecast_list_methods`.
+**Symptom:** `forecast_list_methods --search nhits` lists the method under `unavailable`. The same goes for `tft`,
+`patchtst` and `nbeatsx`.
 
 **Cause:** They do not work with current versions of NeuralForecast, which refuses the way in which
 mtdata numbers the bars. Installing the package does not help.
