@@ -795,7 +795,7 @@ mtdata-cli forecast_barrier_optimize EURUSD --horizon 12
 mtdata-cli market_snapshot EURUSD --timeframe H1 --json
 
 # Add the optional regime + forecast sections (sections=all)
-mtdata-cli market_snapshot EURUSD --timeframe H1 --sections all --horizon 8 --json
+mtdata-cli market_snapshot EURUSD --timeframe H1 --sections all --json
 
 # Global exchange status (NYSE, LSE, Tokyo, ...) or one broker symbol's tradability
 mtdata-cli market_status --region all --json

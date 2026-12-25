@@ -1,8 +1,10 @@
+import inspect
 from copy import deepcopy
 
 import pytest
 
 from mtdata.core import market_snapshot as snapshot
+from mtdata.forecast.requests import ForecastGenerateRequest
 from tests.core.test_market_snapshot import _raw_market_snapshot
 
 
@@ -132,6 +134,12 @@ def test_snapshot_reports_an_aligned_parallel_array_forecast(monkeypatch):
     result = _compose(monkeypatch, {"forecast": forecast}, horizon=3)
     assert "forecast=down" in result["summary"]
     assert result["snapshot"]["forecast"] == forecast
+
+
+def test_snapshot_looks_as_far_ahead_as_the_forecast_tool():
+    """It took 8 bars, so its forecast could not be compared with the one of forecast_generate."""
+    horizon = inspect.signature(snapshot.market_snapshot.__wrapped__).parameters["horizon"].default
+    assert horizon == ForecastGenerateRequest.model_fields["horizon"].default
 
 
 def test_snapshot_passes_the_warnings_of_its_sections_on(monkeypatch):

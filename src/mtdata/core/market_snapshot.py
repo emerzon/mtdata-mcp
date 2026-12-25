@@ -36,7 +36,7 @@ from .tool_calling import call_tool_sync_structured
 logger = logging.getLogger(__name__)
 
 _DEFAULT_SECTIONS = ("quote", "status", "levels", "patterns")
-_DEFAULT_FORECAST_HORIZON = 8
+_DEFAULT_FORECAST_HORIZON = 12  # as in the other tools that look ahead
 _SNAPSHOT_PATTERN_BARS = 3
 _VALID_SECTIONS = frozenset(
     {

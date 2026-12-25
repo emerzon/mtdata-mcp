@@ -160,14 +160,14 @@ have to call five tools:
 mtdata-cli market_snapshot EURUSD --timeframe H1 --json
 
 # Also attach optional regime + forecast sections
-mtdata-cli market_snapshot EURUSD --timeframe H1 --sections all --horizon 8 --json
+mtdata-cli market_snapshot EURUSD --timeframe H1 --sections all --json
 ```
 
 Still read-only. It does not place an order.
 
 - `regime` is what [`regime_detect`](forecast/REGIMES.md) says without any settings: how
   large the moves are now compared with the bars before, and whether the price trends.
-- `forecast` is the default [forecast](FORECAST.md) for the next 8 bars, or as many as
+- `forecast` is the default [forecast](FORECAST.md) for the next 12 bars, or as many as
   you ask for with `--horizon`.
 - If a part has a caveat, it is listed in `warnings`, and `scope` names the part.
 
