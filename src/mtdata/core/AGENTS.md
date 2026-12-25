@@ -59,7 +59,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `trading/account.py` | 1356 | Account info queries |
 | `trading/common.py` | 366 | Shared trading types |
 | `trading/comments.py` | 155 | Order comment encoding |
-| `trading/time.py` | 372 | Trading time helpers |
+| `trading/time.py` | 266 | Trading time helpers |
 | `trading/requests.py` | 974 | Request models |
 | `trading/ideas.py` | — | Preview-only trade-idea composer |
 | `trading/ideas_requests.py` | — | Trade-idea request model |
