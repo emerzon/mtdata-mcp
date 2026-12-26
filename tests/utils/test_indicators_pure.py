@@ -236,7 +236,7 @@ class TestParseTiSpecs:
         monkeypatch.setattr(
             indicators_mod,
             "pta",
-            type("PtaStub", (), {"rsi": staticmethod(broken_indicator)})(),
+            type("PtaStub", (), {"rsi": staticmethod(broken_indicator), "Category": {"momentum": ["rsi"]}})(),
         )
         # Availability is cached against the module-level pta object; clear so the
         # stubbed rsi is visible to unknown-indicator checks.
@@ -254,6 +254,8 @@ class TestParseTiSpecs:
         import mtdata.utils.indicators as indicators_mod
 
         class _ProxyPta:
+            Category = {"overlap": ["ema"]}
+
             def __init__(self) -> None:
                 self.lookups = 0
 
@@ -277,6 +279,8 @@ class TestParseTiSpecs:
         import mtdata.utils.indicators as indicators_mod
 
         class _ProxyPta:
+            Category = {}
+
             def __getattr__(self, name: str):
                 raise AttributeError(name)
 

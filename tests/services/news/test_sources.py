@@ -338,7 +338,8 @@ def test_a_provider_that_is_not_there_is_named(feed):
     cnbc = feed.news(source="ycnbc")
     assert (cnbc["success"], cnbc["error_code"]) == (False, "research_source_unavailable")
     assert "ycnbc package is not installed" in cnbc["error"]
-    assert "news-ycnbc" in cnbc["remediation"] and cnbc["missing_extra"] == "news-ycnbc"
+    assert "pip install" in cnbc["remediation"] and "mtdata-mcp" not in cnbc["remediation"]
+    assert cnbc["missing_extra"] == "news-ycnbc"
 
 
 @pytest.mark.parametrize("first_fails", [True, False])

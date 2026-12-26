@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import logging
-from functools import lru_cache
-from typing import Annotated, Any, Dict, Literal, Optional, Sequence
+from functools import lru_cache, partial
+from typing import Annotated, Any, Dict, Literal, Mapping, Optional, Sequence
 from urllib.parse import urlsplit
 
+from anyio import CapacityLimiter, to_thread
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
@@ -14,6 +15,8 @@ from mtdata.shared.error_envelope import build_error_payload
 
 from ..bootstrap.env import find_env_file
 from ..bootstrap.runtime import (
+    came_through_a_proxy,
+    easy_to_guess,
     is_loopback_host,
     load_web_api_runtime_settings,
     start_log,
@@ -32,6 +35,7 @@ from ..forecast.volatility import (
 from ..services.data_service import fetch_candles as _fetch_candles_impl
 from ..shared.constants import MAX_HISTORY_BARS, TIMEFRAME_MAP, TIMEFRAME_SECONDS
 from ..shared.schema import DetailLiteral
+from ..shared.tool_policy import ACCOUNT_THREADS, ACCOUNT_TOOLS
 from ..shared.version import webui_commit
 from ..utils.coercion import parse_bool_like
 from ..utils.denoise import get_denoise_methods_data as _get_denoise_methods
@@ -141,6 +145,7 @@ from .web_api_tools import (
 )
 
 API_PREFIXES = ("/api", "/api/v1")
+_ACCOUNT_THREADS = CapacityLimiter(ACCOUNT_THREADS)
 
 logger = logging.getLogger(__name__)
 _bearer_auth = HTTPBearer(auto_error=False)
@@ -182,6 +187,9 @@ def _foreign_site(request: Request, own_origins: Sequence[str]) -> Optional[str]
     read every answer. Only the address in the request tells.
     """
     origin = request.headers.get("origin")
+    # For an image or a link, browsers send no origin. The site cannot read the answer then, but the work would be done.
+    if origin is None and request.headers.get("sec-fetch-site") == "cross-site":
+        origin = request.headers.get("referer") or "another website"
     for address in (f"http://{request.headers.get('host', '')}", origin):
         if address is None or address in own_origins:
             continue
@@ -216,7 +224,7 @@ def _supplied_bearer_token(
 
 
 # The checks of access and health do not wait for anything. As coroutines they answer even while waiting calls
-# occupy all worker threads.
+# occupy all worker threads. Only while MetaTrader is busy nothing answers, see utils.mt5.
 async def _require_api_access(
     request: Request,
     credentials: BearerCredentials = None,
@@ -229,14 +237,12 @@ async def _require_api_access(
         supplied_token = x_api_key.strip()
 
     if configured_token:
+        problem = "Missing or invalid API token."
         if supplied_token and token_matches(supplied_token, configured_token):
-            return
-        _raise_auth_error(
-            401,
-            "Missing or invalid API token.",
-            code="web_api_auth_required",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+            if not (easy_to_guess(configured_token) and came_through_a_proxy(request.headers)):
+                return
+            problem = "Through a proxy, the API only answers if WEBAPI_AUTH_TOKEN is a secret of at least 24 characters."
+        _raise_auth_error(401, problem, code="web_api_auth_required", headers={"WWW-Authenticate": "Bearer"})
 
     if not is_local_client(request):
         _raise_auth_error(
@@ -309,6 +315,16 @@ def _require_bearer_token(
     )
 
 
+def _require_token_to_store(
+    arguments: Mapping[str, Any], credentials: Optional[HTTPAuthorizationCredentials], *, operation: str
+) -> None:
+    """A forecast that trains its model in the background, or keeps it, does the same as forecast_train."""
+    if parse_bool_like(arguments.get("async_mode") or False) is not False:
+        _require_bearer_token("async_mode=true", credentials, operation=operation)
+    if str(arguments.get("model_cache") or "").strip().lower() == "reuse":
+        _require_bearer_token("model_cache=reuse", credentials, operation=operation)
+
+
 try:
     load_environment()
     app = create_web_api_app()
@@ -347,7 +363,7 @@ def _web_api_gateway():
 
 
 def _readiness_payload() -> tuple[Dict[str, Any], int]:
-    connection_error = mt5_connection_error(_web_api_gateway(), needs_broker=True)
+    connection_error = mt5_connection_error(_web_api_gateway(), needs_broker=True, may_start_terminal=False)
     if connection_error is None:
         return (
             {
@@ -666,8 +682,7 @@ def get_tick(
 def post_forecast_price(
     body: ForecastGenerateRequest, credentials: BearerCredentials = None
 ) -> Dict[str, Any] | SafeJSONResponse:
-    if body.async_mode:
-        _require_bearer_token("async_mode=true", credentials, operation="post_forecast_price")
+    _require_token_to_store(vars(body), credentials, operation="post_forecast_price")
     result = require_success(_run_forecast_generate_impl(body), operation="post_forecast_price")
     if body.async_mode and result.get("task_id") and result.get("status") in {"pending", "running"}:
         return SafeJSONResponse(status_code=202, content=result)
@@ -743,14 +758,14 @@ def get_tool(
 
 
 @api_router.post("/tools/{tool_name}/invoke")
-def invoke_tool(
+async def invoke_tool(
     tool_name: str,
     body: ToolInvokeBody,
     credentials: BearerCredentials = None,
     idempotency_key: Annotated[Optional[str], Header(
         description="A repeated live order with the same key is not sent again. The answer says what became of the first one.",
     )] = None,
-) -> Dict[str, Any]:
+) -> SafeJSONResponse:
     """Invoke a registered MCP tool.
 
     Bearer authentication protects every mutation-capable tool invocation.
@@ -763,14 +778,12 @@ def invoke_tool(
     name = tool_name.strip()
     if name in MUTATING_TOOLS:
         _require_bearer_token(name, credentials, operation=name)
-    # A forecast that trains its model in the background does the same as forecast_train.
-    if parse_bool_like(body.arguments.get("async_mode") or False) is not False:
-        _require_bearer_token("async_mode=true", credentials, operation=name)
-    return _invoke_tool_for_webapi(
-        name,
-        arguments=body.arguments,
-        confirm=bool(body.confirm),
-        idempotency_key=idempotency_key,
+    _require_token_to_store(body.arguments, credentials, operation=name)
+    call = partial(
+        _invoke_tool_for_webapi, name, arguments=body.arguments, confirm=bool(body.confirm), idempotency_key=idempotency_key,
+    )
+    return await to_thread.run_sync(
+        lambda: SafeJSONResponse(call()), limiter=_ACCOUNT_THREADS if name in ACCOUNT_TOOLS else None,
     )
 
 

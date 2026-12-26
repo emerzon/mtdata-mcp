@@ -28,6 +28,7 @@ import requests
 from cachetools import TTLCache, cached
 from holidays import country_holidays
 
+from ..shared.version import install_command
 from ..utils.mt5 import (
     broker_now,
     ensure_mt5_connection_or_raise,
@@ -505,7 +506,7 @@ class YCNBCNewsSource:
         return None
 
     def install_hint(self) -> str:
-        return 'pip install "mtdata-mcp[news-ycnbc]"'
+        return install_command("news-ycnbc")
 
     def steps(self, request: NewsRequest) -> Iterator[Step]:
         for page in _CNBC_PAGES:

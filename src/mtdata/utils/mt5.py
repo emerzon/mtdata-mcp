@@ -120,6 +120,8 @@ def _load_mt5_module() -> Any:
 # Reentrant lock serialising all MT5 COM calls so that concurrent
 # asyncio.to_thread workers (MCP tool dispatch) cannot deadlock the
 # single-threaded COM apartment used by the MetaTrader5 library.
+# While the terminal is busy, the library also keeps Python's own lock. So no other thread runs then, and none of our
+# time limits counts.
 _mt5_lock = threading.RLock()
 
 
@@ -396,8 +398,8 @@ class MT5Adapter:
         while True:
             attempt += 1
             _known_clock(self._module(), symbol)  # This can take seconds, in which others may use the terminal.
+            _enforce_read_spacing()
             with _mt5_lock:
-                _enforce_read_spacing()
                 rows = self._copy(method_name, symbol, arguments, until)
                 if rows is not None:
                     return rows
@@ -1338,16 +1340,20 @@ _READ_RETRY_DELAY = 0.5
 # 0.05 s let a scan see only 600 symbols in 30 s.
 _MT5_READ_MIN_SPACING = 0.01
 _mt5_last_read_ts: float = 0.0  # monotonic timestamp of last read call
+_spacing_lock = threading.Lock()
 
 
 def _enforce_read_spacing() -> None:
-    """Sleep if needed to honour minimum spacing between MT5 read calls."""
+    """Sleep if needed to honour minimum spacing between MT5 read calls.
+
+    Call it without ``_mt5_lock``. During the pause others may use the terminal, orders above all.
+    """
     global _mt5_last_read_ts
-    now = time.monotonic()
-    gap = _MT5_READ_MIN_SPACING - (now - _mt5_last_read_ts)
-    if gap > 0:
-        time.sleep(gap)
-    _mt5_last_read_ts = time.monotonic()
+    with _spacing_lock:
+        gap = _MT5_READ_MIN_SPACING - (time.monotonic() - _mt5_last_read_ts)
+        if gap > 0:
+            time.sleep(gap)
+        _mt5_last_read_ts = time.monotonic()
 
 
 def _terminal_was_unreachable(error_code: Optional[int]) -> bool:
@@ -1695,6 +1701,16 @@ def broker_connection_warning() -> Optional[str]:
         f"{datetime.fromtimestamp(lost_at, timezone.utc):%Y-%m-%d %H:%M} UTC). "
         "Prices, bars and positions may be outdated, and orders cannot be sent."
     )
+
+
+def terminal_is_running() -> bool:
+    """Whether a MetaTrader 5 terminal runs on this computer. Its package cannot tell, because asking it starts one.
+
+    Every terminal opens a pipe with a name of this kind for programs such as mtdata. To list the names takes 2 ms.
+    """
+    with suppress(OSError):
+        return any(name.startswith("MT5.Terminal.") for name in os.listdir(r"\\.\pipe"))
+    return False
 
 
 class MT5Service:

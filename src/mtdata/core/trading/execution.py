@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any, Collection, Dict, List, Optional, Union
 
 from ...bootstrap.settings import trade_guardrails_config
+from ...shared.request_context import mark_as_protective
 from ...shared.trade_limits import TradeLimits
 from ...utils.coercion import exact_integer
 from ...utils.mt5 import ORDER_NOT_SENT
@@ -141,6 +142,8 @@ def _modify(
                 }
         except EndCall as end:
             return end.answer
+        if not change.adds_risk:
+            mark_as_protective()
         reply, last_error = send_order_once(mt5, _request(mt5, change))
         return _outcome(mt5, change, reply, last_error)
 

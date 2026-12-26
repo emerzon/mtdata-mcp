@@ -11,6 +11,7 @@ import pytest
 
 from mtdata.forecast import backtest_engine, forecast_engine, forecast_registry
 from mtdata.forecast.forecast_registry import PRETRAINED_METHODS, ForecastRegistry
+from mtdata.forecast.forecast_validation import forecast_parameter_error
 from mtdata.forecast.gpu_runtime import GPU_BACKED_FORECAST_METHODS
 from mtdata.forecast.methods import pretrained
 from mtdata.forecast.model_cache import model_cache
@@ -173,6 +174,22 @@ def test_any_chronos_checkpoint_can_be_chosen(method, loaded):
 
     assert loaded[0].name == result.params_used["model_name"] == "amazon/chronos-bolt-tiny"
     assert result.forecast.tolist() == pytest.approx([104.0, 105.0, 106.0])
+
+
+@pytest.mark.parametrize("name", [
+    r"\\files.example\share\model", "//files.example/share/model", r"\/files.example\share", r"/\files.example\share",
+    " //files.example/share", "https://files.example/model", "file://files.example/model",
+    r"\??\UNC\files.example\share", r"\\?\UNC\files.example\share",
+])
+@pytest.mark.parametrize("method", ["chronos3", "timesfm"])
+def test_a_model_on_another_computer_is_refused_before_anybody_looks_for_it(method, name, monkeypatch):
+    """For one look at such a folder, Windows sends that computer the login of the user."""
+    monkeypatch.setattr(pretrained.PretrainedMethod, "_load", lambda *_: pytest.fail("The library looked for it."))
+    words = "or a folder on this computer"
+    with pytest.raises(ValueError, match=words):
+        _forecast(method, {"model_name": name})
+    refused = forecast_parameter_error(method, {"model_name": name})
+    assert refused["error_code"] == "invalid_forecast_model" and words in refused["error"]
 
 
 def test_timesfm_reads_a_local_folder_or_downloads_the_weights(loaded, tmp_path):

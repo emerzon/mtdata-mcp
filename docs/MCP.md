@@ -125,7 +125,8 @@ This only shortens the list. To limit trading, use
 Waits, searches and trainings can take minutes, and clients stop waiting at some
 point: many after 60 seconds, some later. mtdata sends a progress message every
 10 seconds. A client that asks for them and counts them as a sign of life, such
-as Claude Code, then waits on.
+as Claude Code, then waits on. While MetaTrader itself is busy, for example with a
+download of old history, the server stands still and sends nothing.
 
 If yours gives up anyway:
 
@@ -143,6 +144,10 @@ If yours gives up anyway:
 - **Train in the background.** `forecast_train` does so by itself, and
   `forecast_generate` with `async_mode=true`. Ask for the result later with
   `forecast_task_status`.
+
+An analysis runs on to its end, even if your client has given up on it. It takes computing
+time, but does not hold up orders, closes and the list of your positions, which have threads
+of their own.
 
 Up to 16 waits run at a time, and one more gets the answer `too_many_waits`. A wait
 that its client has forgotten counts until it ends, at the latest eight days after the

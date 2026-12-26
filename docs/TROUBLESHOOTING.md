@@ -45,6 +45,7 @@ User tour: [WEBUI.md](WEBUI.md).
 | The page does not load any more, although the server still runs | Restart the server. If you start it with the `uvicorn` command, add `--loop asyncio:SelectorEventLoop` or use `mtdata-webapi`: see [Running the server](WEB_API.md#running-the-server). |
 | Chart opens but stays empty | Pick a symbol that exists in MetaTrader 5 Market Watch, then reload. |
 | Connection chip is not ready | MetaTrader 5 must be running, logged in and connected to the broker (its status bar shows that). Check `http://127.0.0.1:8000/api/v1/ready`. |
+| Nothing answers for a while, not even `/health` | MetaTrader is busy, for example with a download of old history, and the whole server [waits for it](DEPLOYMENT.md#health-checks). It goes on by itself. |
 | Overlay or forecast banner error | The rest of the chart can still work. Retry after `/ready` is healthy. |
 | Auth control / 401 | Enter the same token as `WEBAPI_AUTH_TOKEN`. It lives only in this tab. |
 | 403 with `web_api_foreign_site` | Without a token, the API answers only this computer. Open the page as `http://127.0.0.1:8000/app/`, or [set a token](WEB_API.md#authentication) to use another name. |

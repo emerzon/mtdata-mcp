@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import math
 import re
 import threading
 import time
@@ -17,7 +19,7 @@ _REQUEST_ID: ContextVar[Optional[str]] = ContextVar(
 )
 
 
-# Clients give up on a call after 60 seconds or less, and not all of them say so.
+# Programs and assistants give up on a call after 60 seconds or less, and few of them say so.
 ORDER_WAIT_LIMIT_SECONDS = 30.0
 
 
@@ -28,27 +30,84 @@ class CallAbandoned(BaseException):
     """
 
 
-class ClientCall:
-    """One call of a client that can give up on it, as MCP clients do."""
+class _LoopWatch:
+    """Knows when the event loop of a server stood still.
+
+    While MetaTrader is busy, its package lets no other thread of Python run. What came in meanwhile is read afterwards,
+    so a call can be older than it looks, and its cancellation may not have been read yet.
+    """
+
+    _TICK, _LATE, _CATCHING_UP = 0.25, 0.5, 1.0
 
     def __init__(self) -> None:
-        self.arrived = time.monotonic()
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._ticked, self._stopped, self._woke = math.inf, 0.0, -math.inf
+
+    def _tick(self, loop: asyncio.AbstractEventLoop) -> None:
+        if loop is not self._loop:
+            return
+        now = time.monotonic()
+        if now - self._ticked > self._LATE:
+            self._stopped, self._woke = self._ticked, now
+        self._ticked = now
+        loop.call_later(self._TICK, self._tick, loop)
+
+    def arrival(self) -> float:
+        """The earliest moment at which a call that begins now can have come."""
+        now = time.monotonic()
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:  # The command line has none.
+            return now
+        if loop is not self._loop:
+            self._loop, self._ticked, self._woke = loop, now, -math.inf
+            self._tick(loop)
+        if now - self._ticked > self._LATE:
+            return self._ticked
+        return self._stopped if now - self._woke < self._CATCHING_UP else now
+
+    def is_behind(self) -> bool:
+        """Whether the loop may still have to read what came in while it stood still."""
+        now = time.monotonic()
+        return now - self._ticked > self._LATE or now - self._woke < self._CATCHING_UP
+
+
+_loop_watch = _LoopWatch()
+
+
+class ClientCall:
+    """One call of a client, which can give up on it. Only MCP clients can say so."""
+
+    def __init__(self, *, over_mcp: bool) -> None:
+        self.over_mcp = over_mcp
+        self.read, self.arrived = time.monotonic(), _loop_watch.arrival()
         self.cancelled = threading.Event()
+        self.only_protects = False
         self.reached_broker = False
 
 
 _CLIENT_CALL: ContextVar[Optional[ClientCall]] = ContextVar("mtdata_client_call", default=None)
 
 
-def begin_client_call() -> ClientCall:
+def begin_client_call(*, over_mcp: bool = True) -> ClientCall:
     """Bind a new call to the current context, and to the threads that get a copy of it."""
-    call = ClientCall()
+    call = ClientCall(over_mcp=over_mcp)
     _CLIENT_CALL.set(call)
     return call
 
 
 def called_by_mcp_client() -> bool:
-    return _CLIENT_CALL.get() is not None
+    call = _CLIENT_CALL.get()
+    return call is not None and call.over_mcp
+
+
+def mark_as_protective() -> None:
+    """Call this for a close, or a change that raises no risk. Such a request does no harm if it goes out late.
+
+    Over HTTP and on the command line, somebody may wait for just that. An assistant repeats it.
+    """
+    if call := _CLIENT_CALL.get():
+        call.only_protects = True
 
 
 def confirm_first_order() -> None:
@@ -60,12 +119,16 @@ def confirm_first_order() -> None:
     call = _CLIENT_CALL.get()
     if call is None or call.reached_broker:
         return
+    if call.over_mcp and _loop_watch.is_behind():
+        call.cancelled.wait(0.2)  # Time for the server to read what came in meanwhile, such as a cancellation.
     if call.cancelled.is_set():
         raise CallAbandoned("The client cancelled the call before anything was sent to the broker.")
-    waited = time.monotonic() - call.arrived
-    if waited > ORDER_WAIT_LIMIT_SECONDS:
+    # What came during a pause of the server can be as old as the pause, or new. An order counts as old then, but nobody
+    # must wait longer to get out.
+    waited = time.monotonic() - (call.read if call.only_protects else call.arrived)
+    if waited > ORDER_WAIT_LIMIT_SECONDS and (call.over_mcp or not call.only_protects):
         raise CallAbandoned(
-            f"Nothing was sent to the broker. The call had to wait {waited:.0f} s for MetaTrader, "
+            f"Nothing was sent to the broker. The call had to wait {waited:.0f} s for MetaTrader or for other calls, "
             "and by now the price may have moved."
         )
     call.reached_broker = True
@@ -80,8 +143,8 @@ def cancelled_after_first_order() -> bool:
 def pause(seconds: float) -> None:
     """Sleep, but end the call as soon as its client cancels it."""
     call = _CLIENT_CALL.get()
-    if call is None:
-        time.sleep(seconds)
+    if call is None or not call.over_mcp:
+        time.sleep(seconds)  # On Windows, Ctrl+C interrupts this, but no wait for an event.
     elif call.cancelled.wait(min(seconds, threading.TIMEOUT_MAX)):
         raise CallAbandoned("The client cancelled the call.")
 

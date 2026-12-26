@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from ..shared.version import install_command
 from ..utils.coercion import exact_integer, finite_real
 from .forecast_methods import get_forecast_method_names, get_forecast_methods_snapshot
 
@@ -484,14 +485,10 @@ def format_invalid_method_error(method: Any, valid_methods: List[str]) -> str:
     return message
 
 
-_METHOD_DEPENDENCY_INSTALL_HINTS = (
-    # The package "mtdata" on PyPI belongs to another project.
-    (("chronos", "chronos-forecasting"), 'pip install "mtdata-mcp[forecast-foundation]"'),
-    (("timesfm",), 'pip install "mtdata-mcp[forecast-timesfm]"'),
-    (
-        ("statsforecast", "sktime", "mlforecast", "lightgbm"),
-        'pip install "mtdata-mcp[forecast-classical]"',
-    ),
+_EXTRA_OF_PACKAGES = (
+    (("chronos", "chronos-forecasting"), "forecast-foundation"),
+    (("timesfm",), "forecast-timesfm"),
+    (("statsforecast", "sktime", "mlforecast", "lightgbm"), "forecast-classical"),
 )
 
 
@@ -537,9 +534,9 @@ def _install_hint_from_requires(requires: Any) -> Optional[str]:
         if " @ " in token:  # names the address to install from, because it is not on PyPI
             return f'pip install "{token}"'
     blob = " ".join(tokens)
-    for needles, hint in _METHOD_DEPENDENCY_INSTALL_HINTS:
+    for needles, extra in _EXTRA_OF_PACKAGES:
         if any(needle in blob for needle in needles):
-            return hint
+            return install_command(extra)
     return None
 
 

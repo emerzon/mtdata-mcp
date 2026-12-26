@@ -359,7 +359,6 @@ def _run_forecast_payload_direct(operation: str, payload: Dict[str, Any]) -> Dic
         return run_forecast_generate(
             request,
             forecast_impl=_forecast_impl,
-            resolve_sktime_forecaster=_resolve_sktime_forecaster,
             log_events=False,
         )
 
@@ -605,14 +604,6 @@ def _get_library_forecast_capabilities(*args, **kwargs):
     return _forecast_capabilities_module().get_library_capabilities(*args, **kwargs)
 
 
-def _discover_sktime_forecasters():
-    return _forecast_use_cases_module()._discover_sktime_forecasters()
-
-
-def _resolve_sktime_forecaster(*args, **kwargs):
-    return _forecast_use_cases_module()._resolve_sktime_forecaster(*args, **kwargs)
-
-
 def run_forecast_generate(*args, **kwargs):
     return _forecast_use_cases_module().run_forecast_generate(*args, **kwargs)
 
@@ -741,7 +732,6 @@ def forecast_generate(request: ForecastGenerateRequest) -> Dict[str, Any]:
         return run_forecast_generate(
             request,
             forecast_impl=_forecast_impl,
-            resolve_sktime_forecaster=_resolve_sktime_forecaster,
             log_events=False,
         )
 
@@ -769,7 +759,7 @@ def forecast_list_library_models(
     """List registered model names within a forecast library.
 
     - statsforecast: lists `statsforecast.models.*` class names.
-    - sktime: lists supported aliases plus notes for using dotted estimator paths.
+    - sktime: lists the forecasters that calculate from the history alone. Others are refused.
     - show_unavailable: include models missing optional dependencies (default true).
     - limit: page size. Omitted compact output uses 20, distributed round-robin
       across libraries; omitted full output is unbounded.
@@ -1149,9 +1139,7 @@ def _round_robin_library_model_rows(
 
 
 def _library_capability_rows(library: str) -> List[Dict[str, Any]]:
-    capabilities = _get_library_forecast_capabilities(
-        library, discover_sktime_forecasters=_discover_sktime_forecasters,
-    )
+    capabilities = _get_library_forecast_capabilities(library)
     if not isinstance(capabilities, list):
         raise ValueError("Invalid capability catalog.")
     # Remove unrenderable entries before counting and slicing: each model

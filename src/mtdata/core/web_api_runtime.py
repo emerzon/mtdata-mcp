@@ -18,10 +18,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from fastapi.routing import APIRoute
+from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse, Response
 from starlette.staticfiles import StaticFiles
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mtdata.shared.error_envelope import (
     build_error_payload,
@@ -29,6 +32,7 @@ from mtdata.shared.error_envelope import (
     normalize_error_payload,
 )
 from mtdata.shared.request_context import (
+    begin_client_call,
     current_request_id,
     normalize_request_id,
     request_id_scope,
@@ -37,6 +41,9 @@ from mtdata.shared.request_context import (
 from ..bootstrap.runtime import (
     WebApiRuntimeSettings,
     _validate_cors_origins,
+    came_through_a_proxy,
+    crowd_warning,
+    easy_to_guess,
     is_loopback_host,
     load_web_api_runtime_settings,
     server_loop,
@@ -44,7 +51,7 @@ from ..bootstrap.runtime import (
 )
 from ..shared.version import package_version, webui_commit
 from .output_serialization import dumps_json
-from .web_api_errors import error_for_exception, invalid_request
+from .web_api_errors import error_for_exception, http_error, invalid_request
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +84,34 @@ class ApiRoute(APIRoute):
 
         settings["response_model"] = None
         super().__init__(path, endpoint if inspect.iscoroutinefunction(endpoint) else rendered, **settings)
+
+
+class _BodyLimit:
+    """Stops reading a request that is longer than the MCP server allows.
+
+    FastAPI reads the whole body before it asks for the token, so strangers could fill the memory of the computer. Its
+    newer versions have ``max_body_size`` for that, but pyproject.toml allows older ones.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        declared, read = Headers(scope=scope).get("content-length", "") if scope["type"] == "http" else "", 0
+        length = int(declared) if declared.isdecimal() else 0
+
+        async def receive_some() -> Message:
+            nonlocal read
+            message = await receive()
+            read += len(message.get("body", b""))
+            if max(length, read) > DEFAULT_MAX_REQUEST_BODY_SIZE:
+                limit = DEFAULT_MAX_REQUEST_BODY_SIZE // 2**20
+                raise http_error(
+                    f"The request is longer than {limit} MB.", code="request_too_large", status=413, operation="web_api_request",
+                )
+            return message
+
+        await self._app(scope, receive_some, send)
 
 
 @dataclass(frozen=True)
@@ -223,12 +258,15 @@ def create_web_api_app(settings: WebApiRuntimeSettings | None = None) -> FastAPI
         error = invalid_request(errors, operation=_request_operation(request))
         return await http_exception_error(request, error)
 
+    app.add_middleware(_BodyLimit)  # Before the next one, which would wrap its error.
+
     @app.middleware("http")
     async def attach_request_id(request: Request, call_next: Any) -> Response:
         request_id = normalize_request_id(request.headers.get("x-request-id"))
         if request_id is None:
             request_id = new_request_id()
         request.state.request_id = request_id
+        begin_client_call(over_mcp=False)  # Here, so that the time counts in which an order waits for a free thread.
         with request_id_scope(request_id):
             try:
                 response = await call_next(request)
@@ -237,6 +275,9 @@ def create_web_api_app(settings: WebApiRuntimeSettings | None = None) -> FastAPI
                 error = await run_in_threadpool(error_for_exception, exc, operation=_request_operation(request))
                 response = await http_exception_error(request, error)
         response.headers["X-Request-ID"] = request_id
+        if request.url.path.startswith(WEBUI_MOUNT_PATH):
+            # Another website could show the page in a frame that nobody sees, and lead clicks to its buttons.
+            response.headers["Content-Security-Policy"] = "frame-ancestors 'self'"
         return response
 
     origins = list(runtime.cors_origins)
@@ -298,7 +339,7 @@ def resolve_webui_dist(directory: str | Path) -> Path | None:
 
 def is_local_client(request: Request) -> bool:
     """Tell whether the request comes from this computer and not through a proxy."""
-    if any(request.headers.get(name) for name in ("x-forwarded-for", "forwarded", "x-real-ip")):
+    if came_through_a_proxy(request.headers):
         return False
     return request.client is not None and is_loopback_host(request.client.host)
 
@@ -511,4 +552,12 @@ def run_webapi(app: FastAPI, settings: WebApiRuntimeSettings | None = None) -> N
     import uvicorn
 
     runtime = settings or load_web_api_runtime_settings()
+    if easy_to_guess(runtime.auth_token):
+        logger.warning(
+            "WEBAPI_AUTH_TOKEN is missing or easy to guess. Every program on this computer, and everybody whom a proxy "
+            "lets in, can %s.",
+            "use all tools, also for live orders" if runtime.auth_token else "read what the API shows, also your account",
+        )
+    if warning := crowd_warning(runtime.host):
+        logger.warning(warning)
     uvicorn.run(app, host=runtime.host, port=runtime.port, loop=server_loop())

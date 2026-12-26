@@ -2,6 +2,7 @@
 
 import argparse
 import codecs
+import contextvars
 import json
 import logging
 import re
@@ -29,7 +30,7 @@ from mtdata.shared.error_envelope import (
     normalize_error_payload,
 )
 from mtdata.shared.output_contract import resolve_output_contract
-from mtdata.shared.request_context import ensure_request_id_scope
+from mtdata.shared.request_context import begin_client_call, ensure_request_id_scope
 
 from ...bootstrap.settings import load_environment
 from ...bootstrap.tools import bootstrap_tools, cli_tool_module_names
@@ -110,7 +111,9 @@ def _invoke_cli_tool_function(
             _keep_answer_apart(("report_generate progress ",) if progress else ()),
             _local_clock(cmd_name),
         ):
-            result = func(**kwargs)
+            own = contextvars.copy_context()  # so that the time of this command does not count for what comes after it
+            own.run(begin_client_call, over_mcp=False)
+            result = own.run(func, **kwargs)
         failed = _result_has_tool_error(result)
         # The log has the trace of an exception that left the tool.
         if failed and isinstance(result, dict) and result.get("error_code") != "tool_execution_error":

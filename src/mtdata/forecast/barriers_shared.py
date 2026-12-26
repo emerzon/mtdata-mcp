@@ -34,6 +34,7 @@ from .barrier_costs import TradeCosts, quoted_costs, with_given_costs
 from .barrier_entries import BarrierEntry, assumed_quotes
 from .barrier_model import BarrierModel
 from .barrier_paths import normalize_seed
+from .barrier_settings import MOST_PATHS
 from .common import fetch_history as _fetch_history
 from .common import resolve_forecast_symbol
 
@@ -58,8 +59,8 @@ def requested_paths(params: Dict[str, Any], default: int = _DEFAULT_PATHS) -> in
         count = default if value is None else int(value)
     except (TypeError, ValueError):
         count = 0
-    if count < 1:
-        raise ValueError(f"Invalid n_sims: {value}. Must be >= 1.")
+    if not 1 <= count <= MOST_PATHS:
+        raise ValueError(f"Invalid n_sims: {value}. It must be from 1 to {MOST_PATHS:,}.")
     return count
 
 

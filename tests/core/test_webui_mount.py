@@ -50,6 +50,15 @@ def test_resolve_webui_dist_walks_up_from_cwd(tmp_path: Path, monkeypatch):
     assert resolved == dist.resolve()
 
 
+def test_no_other_website_can_show_the_page_in_a_frame(tmp_path: Path):
+    """It could lead clicks to buttons that nobody sees, after the user has entered the token."""
+    (tmp_path / "index.html").write_text("<html><body>ok</body></html>", encoding="utf-8")
+    app = create_web_api_app(settings=WebApiRuntimeSettings())
+    mount_webui(app, directory=str(tmp_path))
+    page = TestClient(app).get("/app/")
+    assert (page.status_code, page.headers["Content-Security-Policy"]) == (200, "frame-ancestors 'self'")
+
+
 def test_mount_webui_missing_serves_html_and_json(tmp_path: Path, caplog):
     missing = tmp_path / "no-dist"
     settings = WebApiRuntimeSettings(webui_directory=str(missing))

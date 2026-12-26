@@ -9,7 +9,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | File | Lines | Domain |
 |------|-------|--------|
 | `data/` | — | Data fetch tools (candles, ticks, wait events) |
-| `forecast.py` | 2019 | Forecast generation, backtest and tuning tools |
+| `forecast.py` | 2007 | Forecast generation, backtest and tuning tools |
 | `forecast_tasks.py` | — | Forecast training/task/model-store tools |
 | `analytics.py` | — | Advanced analytics, strategy validation, portfolio risk |
 | `diagnostics.py` | — | Health checks for price history. The statistics are in `analytics/cycles.py`, `bar_outliers.py` and `volatility_cones.py`, and in `utils/stationarity.py` |
@@ -45,11 +45,11 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `trading/use_cases/` | — | Orchestration layer (place, modify, close, history, query, risk) |
 | `trading/use_cases/keys.py` | — | Idempotency keys: runs a live request once per key |
 | `trading/prepare.py` | — | Every check of a new order and the request for it, the same for preview and live; levels of changed orders |
-| `trading/orders.py` | 497 | Sends new orders and describes what became of them |
+| `trading/orders.py` | 550 | Sends new orders and describes what became of them |
 | `trading/refusals.py` | — | What the broker's return codes mean, and what to do |
 | `trading/outcome.py` | — | Looks for an order if the reply of the broker does not say what became of it |
 | `trading/protection.py` | — | Finds a new position and makes sure that it has its stop and target |
-| `trading/execution.py` | 703 | Changes positions and pending orders. A pending order with another price, limit or end minds the limits of a new one |
+| `trading/execution.py` | 740 | Changes positions and pending orders. A pending order with another price, limit or end minds the limits of a new one |
 | `trading/closing.py` | — | Closes positions and cancels orders: which ones, the requests, and what became of them |
 | `trading/book.py` | — | Reads what is open and waiting, and explains what has become of a ticket |
 | `trading/positions.py` | 1121 | Answers of trade_get_open and trade_get_pending, rows of trade_history |
@@ -57,12 +57,12 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `trading/risk.py` | 102 | Tools about risk. The work is in `use_cases/risk.py`, the statistics are in `../analytics/return_scenarios.py` |
 | `trading/sizing.py` | — | What a price move is worth, the Kelly formula, and the largest volume that fits |
 | `trading/validation.py` | 825 | Input validation |
-| `trading/gateway.py` | 160 | MT5 trade API wrapper, and the refusal after another account was logged in |
-| `trading/account.py` | 443 | Account info queries |
+| `trading/gateway.py` | 185 | MT5 trade API wrapper, and the refusal after another account was logged in |
+| `trading/account.py` | 459 | Account info queries |
 | `trading/common.py` | 381 | Shared trading types |
 | `trading/comments.py` | 33 | Comments of orders and closes: cut to what MetaTrader takes, and what to say if one changes |
-| `trading/time.py` | 267 | Trading time helpers |
-| `trading/requests.py` | 952 | Request models |
+| `trading/time.py` | 302 | Trading time helpers |
+| `trading/requests.py` | 954 | Request models |
 | `trading/ideas.py` | — | Preview-only trade-idea composer |
 | `trading/ideas_requests.py` | — | Trade-idea request model |
 
@@ -98,7 +98,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | File | Purpose |
 |------|---------|
 | `_mcp_instance.py` | Singleton MCP server instance |
-| `_mcp_server.py` | The server class: hands a tool the arguments that the client sent, and refuses unknown names |
+| `_mcp_server.py` | The server class: hands a tool the arguments that the client sent, refuses unknown names, and starts no call that was cancelled before it began |
 | `_mcp_http.py` | The server over HTTP: addresses, token, accepted hosts, idle sessions |
 | `_mcp_tools.py` | Tool registration decorator, type coercion, `shape_public_tool_output` for all transports |
 | `output_profiles.py` | What the short and the full answer of each tool leave out or move to `meta` |
@@ -116,7 +116,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `../shared/execution_logging.py` | Execution/query logging |
 | `../shared/output_contract.py` | Transport-independent output detail and pagination |
 | `../shared/runtime_metadata.py` | Source provenance and runtime timezone metadata |
-| `../shared/request_context.py` | The identifier of a request, and whether its client still waits for the answer |
+| `../shared/request_context.py` | The identifier of a request, how long it has waited, and whether its client still waits for the answer |
 | `../shared/symbol_catalog.py` | Pure symbol classification, matching, and ranking |
 | `../shared/market_sessions.py` | Hours, holidays, and half days of the stock exchanges, from `exchange_calendars` |
 | `../analytics/requests.py` | Validated analytics inputs |
@@ -146,7 +146,10 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
   else, by the rule in `../shared/error_envelope.py`. The Web API answers 422 by the same rule. A test asks about each new
   code that sounds like a wrong request. A wrong name or value is `invalid_input` everywhere.
 - **A new tool** needs a category in `../shared/tool_categories.py`, and a place in `../shared/tool_policy.py` if it
-  changes anything.
+  changes anything, or if it has to answer while analyses occupy all threads.
+- **MetaTrader's package stops the whole process** while it waits: the event loop, all other threads, and all time
+  limits. Tests of what happens meanwhile let the made-up terminal wait with `ctypes.PyDLL("kernel32").Sleep`, which does
+  the same. `time.sleep` and events let others run, so such tests pass although the real case fails.
 
 ## ANTI-PATTERNS
 

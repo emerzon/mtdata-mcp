@@ -150,6 +150,7 @@ def test_heston_uses_the_hours_that_a_stock_trades(market):
     ({"timeframe": "H7"}, "Invalid timeframe"), ({"tp_abs": 0.5, "sl_abs": 90}, "absolute price levels, not offsets"),
     ({"tp_abs": float("nan"), "sl_abs": 90}, "invalid for the current price"), ({"tp_pct": 1, "sl_abs": 90}, "unit"),
     ({"params": {"n_sims": 0}}, "Invalid n_sims"), ({"tp_ticks": 5, "sl_ticks": 5}, "tick"),
+    ({"params": {"n_sims": 1_000_001}}, "It must be from 1 to 1,000,000."),  # Ten million took more than 4 GB.
 ])
 def test_nonsense_is_refused(market, request_changes, words):
     market(walk(), tick=None)

@@ -192,8 +192,9 @@ def test_settings_from_text_and_profiles():
     robust = search_settings({"search_profile": "robust", "enable_drift_stress": False})
     assert robust.enable_oos_validation and not robust.enable_drift_stress
     assert "grid_preset" in SETTING_NAMES and "live_price" in SETTING_NAMES
-    with pytest.raises(ValueError, match="tp_steps"):
-        search_settings({"tp_steps": 0})
+    for wrong in ({"tp_steps": 0}, {"n_sims": 1_000_001}):
+        with pytest.raises(ValueError, match=next(iter(wrong))):
+            search_settings(wrong)
 
 
 def test_past_bars_in_a_check_scale_their_own_grid():

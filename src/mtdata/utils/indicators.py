@@ -400,7 +400,9 @@ def _parse_ti_specs(spec: str) -> List[Tuple[str, List[Any], Dict[str, Any]]]:
 
 @lru_cache(maxsize=512)
 def _is_available_ta_indicator(name: str) -> bool:
-    return callable(getattr(pta, str(name or "").strip(), None))
+    """Whether the library lists it. Its other functions are helpers, and fibonacci(1000000) would take 36 GB of memory."""
+    name = str(name or "").strip()
+    return any(name in names for names in pta.Category.values()) and callable(getattr(pta, name, None))
 
 
 def _find_unknown_ta_indicators(spec: str) -> List[str]:

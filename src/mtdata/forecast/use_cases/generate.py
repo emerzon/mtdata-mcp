@@ -49,10 +49,6 @@ from mtdata.forecast.use_cases.compact import (
     _attach_invalid_method_guidance,
     _library_method_error,
 )
-from mtdata.forecast.use_cases.sktime_index import (
-    _discover_sktime_forecasters,
-    _resolve_sktime_forecaster,
-)
 from mtdata.forecast.volatility_catalog import (
     unknown_params_error as unknown_volatility_params_error,
 )
@@ -93,7 +89,6 @@ def run_forecast_generate(  # noqa: C901
     request: ForecastGenerateRequest,
     *,
     forecast_impl: Any = _forecast_impl,
-    resolve_sktime_forecaster: Any = _resolve_sktime_forecaster,
     log_events: bool = True,
 ) -> Dict[str, Any]:
     started_at = time.perf_counter()
@@ -133,7 +128,6 @@ def run_forecast_generate(  # noqa: C901
             library=requested_library,
             method=method,
             params=params,
-            discover_sktime_forecasters=_discover_sktime_forecasters,
         )
         lib = str(lib or "native").strip().lower() or "native"
         own_name = registered_method_name(requested_library, requested_method)
@@ -149,17 +143,8 @@ def run_forecast_generate(  # noqa: C901
             resolved_method = "statsforecast"
             params.setdefault("model_name", method)
         elif lib == "sktime":
-            query = method.strip() if method else "ThetaForecaster"
-            if "." in query:
-                resolved_method = "sktime"
-                params.setdefault("estimator", query)
-            else:
-                found = resolve_sktime_forecaster(query)
-                if not found:
-                    raise ForecastError(f"Unknown sktime forecaster '{query}'")
-                _, dotted = found
-                resolved_method = "sktime"
-                params.setdefault("estimator", dotted)
+            resolved_method = "sktime"
+            params.setdefault("estimator", method or "ThetaForecaster")
         elif lib == "pretrained":
             if method and method.strip().lower() not in PRETRAINED_METHODS:
                 raise ForecastError(

@@ -213,7 +213,7 @@ mtdata supports multiple forecasting libraries. Use `--library` to select:
 |---------|-------------|----------------|
 | `native` | Built-in implementations | theta, naive, mc_gbm, analog |
 | `statsforecast` | Nixtla's fast statistical models | AutoARIMA, AutoETS, Theta |
-| `sktime` | Scikit-learn style time series | Various forecasters |
+| `sktime` | Scikit-learn style time series | ThetaForecaster, AutoETS, SARIMAX |
 | `mlforecast` | ML models with lag features | LightGBM, RandomForest |
 | `pretrained` | Foundation models | Chronos-3, Timestral, TimesFM |
 
@@ -225,11 +225,8 @@ mtdata-cli forecast_list_library_models sktime
 mtdata-cli forecast_list_library_models pretrained
 ```
 
-The sktime catalog writes a versioned class-name index. Later one-shot
-forecasts using an exact catalog name (for example `NaiveForecaster`) reuse
-that index instead of importing every module under `sktime.forecasting`.
-Registered aliases such as `skt_naive` and exact dotted estimator paths also
-resolve directly.
+From `sktime`, mtdata runs only the forecasters on this list. They calculate from the past prices alone.
+Others would load models or files, or run a text from their settings as a program.
 
 ---
 

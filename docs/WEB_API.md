@@ -54,15 +54,18 @@ routes and invoke read-only tools without a token. Every invocation of a
 mutation-capable tool requires a configured `WEBAPI_AUTH_TOKEN` and a matching
 `Authorization: Bearer <token>` header, including `dry_run=true` previews.
 Loopback location, `X-API-Key`, and `"confirm": true` do not replace that
-credential. The same holds for a forecast with `async_mode=true`, because it
-trains a model in the background like `forecast_train`. Other forecasts need no
-token, also if `model_cache=reuse` keeps the model that they train in the
-[model store](FORECAST.md#background-training--model-store) for later requests.
+credential. The same holds for a forecast with `async_mode=true`, which trains a
+model in the background like `forecast_train`, and with `model_cache=reuse`,
+which keeps the model that it trains in the
+[model store](FORECAST.md#background-training--model-store). Other forecasts need
+no token.
 
 While no token is configured, the API answers only requests that name this computer:
 `localhost`, `127.0.0.1`, or `[::1]`, on any port. A website that you open
-could otherwise point its own name at your computer and read your account.
-Such a request gets HTTP 403 with `error_code=web_api_foreign_site`. If your
+could otherwise point its own name at your computer and read your account, or
+keep the terminal busy with an address of the API that it shows as an image.
+Such a request gets HTTP 403 with `error_code=web_api_foreign_site`, and so does
+a link on another website that leads straight to an address of the API. If your
 own page runs elsewhere, list its address in `CORS_ORIGINS`. To call the API by
 another name, such as that of your PC, set a token.
 
@@ -100,6 +103,9 @@ Security checklist for remote access:
 
 - Keep the default local bind (`127.0.0.1`) unless another machine must connect.
 - Set `WEBAPI_AUTH_TOKEN` before invoking any mutation-capable tool or using `WEBAPI_ALLOW_REMOTE=1`.
+- Set it before you put a [proxy](DEPLOYMENT.md#clients-on-other-computers) in front of the API, too. Some
+  proxies, such as nginx without further settings, make everybody look like a program on this computer.
+  Requests that name a proxy need a token of at least 24 characters.
 - Use explicit `CORS_ORIGINS`; do not rely on browser defaults.
 - Treat API access as sensitive because endpoints can expose account, symbol, and market context from the running MT5 terminal.
 
@@ -138,6 +144,7 @@ status follows from `error_code`, in the same way on every route:
 | 401, 403 | The token or the address of the caller is missing or wrong, see [Authentication](#authentication). |
 | 404 | No such symbol, ticket, model, or tool, or no levels found. |
 | 409 | An order with the same `Idempotency-Key` is still running. |
+| 413 | The request is longer than 4 MB. |
 | 422 | The request is wrong and would fail again: a number outside its limits, too many symbols, a period in the future, an order without its stop, a missing `confirm`. For a wrong name or value, `error_code` is `invalid_input` and `details.issues` lists the fields. A misspelt name is refused, too: the text says what you probably meant, and `valid_arguments` lists all names. |
 | 500 | A bug. The server log has the cause under the `request_id`. |
 | 501 | A Python package that the method needs is not installed. |
@@ -166,7 +173,7 @@ compares it with the one that it was built from, and says so if they differ. Wit
 field is missing.
 
 #### `GET /ready`
-Readiness probe. Returns HTTP 200 when the terminal runs and is connected to the broker, and HTTP 503 otherwise. Also available at `GET /api/ready` and `GET /api/v1/ready`.
+Readiness probe. Returns HTTP 200 when the terminal runs and is connected to the broker, and HTTP 503 otherwise. It never starts a closed terminal, as tools do. Also available at `GET /api/ready` and `GET /api/v1/ready`.
 
 #### `GET /app` · `GET /app/`
 Serves the production chart workspace when `webui/dist/index.html` exists (or `WEBUI_DIST_DIR`). Asset URLs use the `/app/` base. If the dist is missing, responds with HTTP 503 and a professional enablement page (HTML by default; JSON when `Accept: application/json`) describing `npm run build` and restart.
@@ -437,6 +444,8 @@ Generate price forecasts.
   The tool `forecast_task_wait` then returns the forecast as `forecast_answer`.
   If the same model is being trained already, you get the task of the earlier
   request.
+- `model_cache=reuse` keeps the model that it trains for later requests. It needs the
+  token as a Bearer header, too.
 - `model_id` reuses a compatible stored artifact instead of training a new
   one. Use `detail=full` when you need model and runtime diagnostics.
 
@@ -545,6 +554,11 @@ again. Then `success` is `false`, and `result` says what is known:
 Statuses 502, 503, and 504, which many HTTP libraries repeat by themselves, mean
 for an order that nothing was sent. If a proxy stands between you and the server,
 it may use them for other reasons, so do not send orders through it without a key.
+
+An order that had to wait for more than 30 seconds, because MetaTrader or the server
+was busy, is not sent any more: HTTP 400 with `error_code=cancelled_before_send` and
+`order_sent=false`. Its key stays free. Check the price before you send it again.
+[Closes and closer stops](TRADING_SAFETY.md#trade_place) go out however late.
 
 **Give each live order a key of its own.** If the connection breaks before you
 have the answer, the order goes out all the same, and you cannot know. Send the

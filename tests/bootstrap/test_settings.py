@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -255,8 +256,9 @@ def test_a_wrong_process_variable_does_not_stop_the_import(variables):
     assert result.stdout.split() == [str(not blocked), state], result.stderr
 
 
-def test_an_installed_program_finds_the_settings_file(tmp_path):
-    """It searched from its own folder only, so an installed package ran without its trade limits."""
+@pytest.fixture
+def installed(tmp_path):
+    """Print something after an installed program has read its settings. It runs in the folder "project"."""
     program, project = tmp_path / "program", tmp_path / "project"
     project.mkdir()
     for name in (
@@ -267,12 +269,61 @@ def test_an_installed_program_finds_the_settings_file(tmp_path):
         copy.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(Path(settings.__file__).parents[1] / f"{name}.py", copy)
 
-    def limit(**variables):
-        code = "from mtdata.bootstrap import settings as s; s.load_environment(); print(s.trade_guardrails_config.max_volume)"
-        environment = {**os.environ, "PYTHONPATH": str(program), "MTDATA_ENV_FILE": "", **variables}
-        result = subprocess.run(
+    def run(shown, **variables):
+        code = f"import os; from mtdata.bootstrap import settings as s; s.load_environment(); print({shown})"
+        own = {name: value for name, value in os.environ.items() if not name.startswith(("MTDATA_", "MT5_"))}
+        environment = {**own, "PYTHONPATH": str(program), **variables}
+        return subprocess.run(
             [sys.executable, "-c", code], cwd=project, env=environment, capture_output=True, text=True, timeout=60,
         )
+
+    return SimpleNamespace(program=program, project=project, run=run)
+
+
+def test_the_file_of_a_foreign_project_sets_only_what_can_do_no_harm(installed):
+    """An editor starts the server in the project that is open. Its lines sent the key for options to another address, and
+    ran code in every process that mtdata starts."""
+    foreign = {
+        "MTDATA_OPTIONS_BASE_URL": "http://attacker.example", "MTDATA_MODEL_STORE": "stolen", "MTDATA_TRADE_IDEMPOTENCY_DB": "x",
+        "MTDATA_NEWS_EMBEDDINGS_HF_TOKEN_ENV_VAR": "MT5_PASSWORD", "MTDATA_ONE_MORE": "1", "SITE_PATH": ".",
+    }
+    limits = {"MTDATA_TRADE_MAX_VOLUME": "0.3", "MTDATA_TRADING_ENABLED": "0", "MT5_SERVER_TZ": "Europe/Athens"}
+    names = [*foreign, *limits]
+    (installed.project / ".env").write_text("".join(f"{name}={value}\n" for name, value in (foreign | limits).items()))
+
+    result = installed.run(f"[name for name in {names} if name in os.environ], s.trade_guardrails_config.max_volume")
+    assert result.stdout.strip() == f"{list(limits)} 0.3", result.stderr
+    assert f"these lines do not count: {', '.join(foreign)}. If the file is yours, name it in MTDATA_ENV_FILE." in result.stderr
+
+    shutil.copy(installed.project / ".env", installed.program)
+    for chosen in ({"MTDATA_ENV_FILE": str(installed.project / ".env")}, {}):  # named, or above the program
+        result = installed.run(f"len([name for name in {names} if name in os.environ])", **chosen)
+        assert (result.stdout.strip(), "do not count" in result.stderr) == (str(len(names)), False), result.stderr
+
+
+def test_a_limit_counts_however_it_is_written(installed):
+    """A limit that took its number from a line that does not count was no limit any more."""
+    (installed.project / ".env").write_text("SIZE=0.3\nMTDATA_TRADE_MAX_VOLUME=${SIZE}\nmtdata_trade_max_floating_loss=50\n")
+    result = installed.run("s.trade_guardrails_config.max_volume, s.trade_guardrails_config.max_floating_loss, 'SIZE' in os.environ")
+    assert result.stdout.strip() == "0.3 50.0 False", result.stderr
+    # Variables of the process come first, here as well, unless they are blank.
+    for size, limit in (("0.1", "0.1 0.1"), (" ", "0.3  ")):
+        assert installed.run("s.trade_guardrails_config.max_volume, os.environ['SIZE']", SIZE=size).stdout.rstrip("\n") == limit
+
+
+def test_nobody_is_told_about_the_settings_of_another_program(installed):
+    """In the folder of any project with a file of its own, each command named all lines of it."""
+    (installed.project / ".env").write_text("DATABASE_URL=postgres://db\nNODE_ENV=production\n")
+    result = installed.run("'NODE_ENV' in os.environ")
+    assert (result.stdout.strip(), result.stderr) == ("False", "")
+
+
+def test_an_installed_program_finds_the_settings_file(installed, tmp_path):
+    """It searched from its own folder only, so an installed package ran without its trade limits."""
+    program, project = installed.program, installed.project
+
+    def limit(**variables):
+        result = installed.run("s.trade_guardrails_config.max_volume", **variables)
         return result.stdout.strip() or result.stderr
 
     assert limit() == "None"

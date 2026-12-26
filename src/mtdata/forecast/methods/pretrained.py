@@ -77,6 +77,22 @@ class PretrainedMethod(ForecastMethod):
     def supports_future_exog(self) -> bool:
         return self.READS_FEATURES
 
+    def _model_name(self, params: Dict[str, Any]) -> str:
+        """The model that a request names, but never one on another computer.
+
+        The libraries first look whether there is such a folder. For that, Windows would connect to the computer and send it
+        the login of the user, in a form from which the password can be guessed.
+        """
+        name = str(params.get("model_name") or self.MODEL).strip()
+        # Windows reads \??\UNC\server\share as a network path, too. No file and no model has a question mark in its name.
+        if name.replace("/", "\\").startswith("\\\\") or "://" in name or "?" in name:
+            raise ValueError(f"model_name must be a model on Hugging Face, such as {self.MODEL}, or a folder on this computer.")
+        return name
+
+    def settings_for(self, params: Dict[str, Any]) -> List[Dict[str, Any]]:
+        self._model_name(params)
+        return super().settings_for(params)
+
     def load(self, library: Any, model_name: str, device: str) -> Any:
         """The model, ready to use."""
         raise NotImplementedError
@@ -105,7 +121,7 @@ class PretrainedMethod(ForecastMethod):
         if params.get("context_length") is not None:
             history = history[-forecast_count("context_length", params["context_length"]):]
         features = _features(exog_used, exog_future, len(history), horizon) if self.READS_FEATURES else None
-        model_name = str(params.get("model_name") or self.MODEL)
+        model_name = self._model_name(params)
         device = _device(params.get("device"))
         model = model_cache.get_or_load(f"{self.LIBRARY}:{model_name}:{device}", lambda: self._load(model_name, device))
 

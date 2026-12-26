@@ -3,7 +3,11 @@
 import os
 from typing import Any, Sequence
 
-from mtdata.bootstrap.env import SETTING_WITH_SIGN, find_env_file
+from mtdata.bootstrap.env import (
+    SETTING_WITH_SIGN,
+    find_env_file,
+    names_that_do_not_count,
+)
 from mtdata.shared.error_envelope import build_error_payload
 
 CLI_FORMAT_TOON = "toon"
@@ -29,6 +33,8 @@ def read_output_format_from_file() -> None:
     """Take the format from the settings file for the answers that are given before all settings are read."""
     path = find_env_file()
     if os.getenv(CLI_OUTPUT_FORMAT_ENV, "").strip() or path is None or not path.is_file():
+        return
+    if names_that_do_not_count(path, [CLI_OUTPUT_FORMAT_ENV]):
         return
     from dotenv import dotenv_values
 

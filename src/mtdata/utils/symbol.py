@@ -2,6 +2,7 @@ import re
 from typing import Any
 
 from ..shared.symbol_catalog import (
+    _clean_broker_text,
     _extract_group_path,
     _symbol_search_sort_key,
     match_symbol_infos,
@@ -63,8 +64,8 @@ def symbol_suggestions_from_gateway(
         if not symbol:
             continue
         suggestion = {"symbol": symbol}
-        description = str(getattr(info, "description", "") or "").strip()
-        group = _extract_group_path(info)
+        description = _clean_broker_text(str(getattr(info, "description", "") or "")).strip()
+        group = _clean_broker_text(_extract_group_path(info))
         if description:
             suggestion["description"] = description
         if group and group != "Unknown":

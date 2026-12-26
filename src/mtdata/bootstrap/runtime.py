@@ -8,7 +8,8 @@ import platform
 import sys
 from dataclasses import dataclass
 from ipaddress import ip_address
-from typing import Literal, Optional
+from typing import Literal, Mapping, Optional
+from urllib.parse import urlsplit
 
 from .env import get_bool_env, get_csv_env, get_int_env
 
@@ -50,6 +51,17 @@ def server_loop_warning(loop: asyncio.AbstractEventLoop) -> Optional[str]:
     )
 
 
+def crowd_warning(host: str) -> Optional[str]:
+    """Say so if others can end a server that listens to the network, which stops with the loop of ``server_loop``.
+
+    That loop takes 512 to 2,048 connections, depending on who has built Python, and the next one ends the program.
+    """
+    update = _python_that_keeps_listening()
+    if update is None or is_loopback_host(host):
+        return None
+    return f"Everybody in the network can end this server with many open connections. Update Python to {update}."
+
+
 def is_loopback_host(value: Optional[str]) -> bool:
     host = str(value or "").strip().lower()
     if not host:
@@ -76,6 +88,11 @@ def _require_explicit_remote_bind(host: str, *, allow_remote: bool, host_env: st
 def easy_to_guess(token: Optional[str]) -> bool:
     """Tell whether there is no token, a short one, or an example from the documentation."""
     return not token or len(token) < 24 or token.startswith("replace-with-")
+
+
+def came_through_a_proxy(headers: Mapping[str, str]) -> bool:
+    """Whether a proxy has passed the request on, so that it can come from anywhere. Not every proxy says so."""
+    return any(headers.get(name) for name in ("x-forwarded-for", "forwarded", "x-real-ip"))
 
 
 def _token_from_env(name: str, *, host: str) -> Optional[str]:
@@ -145,9 +162,11 @@ def load_mcp_runtime_settings(transport: TransportLiteral = "streamable-http") -
         host_env="FASTMCP_HOST",
         allow_remote_env="FASTMCP_ALLOW_REMOTE",
     )
-    auth_token = _token_from_env("MCP_AUTH_TOKEN", host=host)
     names = ["127.0.0.1", "localhost", "[::1]"]
     allowed_hosts = get_csv_env("MCP_ALLOWED_HOSTS", ())
+    # The name of a proxy on this computer lets others in as well.
+    elsewhere = [name for name in allowed_hosts if not is_loopback_host(urlsplit(f"//{name}").hostname)]
+    auth_token = _token_from_env("MCP_AUTH_TOKEN", host=elsewhere[0].removesuffix(":*") if elsewhere else host)
     if host not in {"0.0.0.0", "::"}:
         names.append(f"[{host}]" if ":" in host else host)
     elif not allowed_hosts:

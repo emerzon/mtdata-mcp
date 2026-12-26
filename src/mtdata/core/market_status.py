@@ -52,6 +52,7 @@ from ..utils.quote import (
     tick_epoch,
     tick_value,
 )
+from ..utils.security import without_hidden_text
 from ..utils.time import (
     _format_datetime_second_explicit,
     format_datetime_utc,
@@ -789,7 +790,7 @@ def _check_symbol_market_status(
         result[key] = turn[key]
     result["trade_mode"] = trade_mode
     result["symbol_info"] = {
-        key: getattr(info, key, None)
+        key: without_hidden_text(getattr(info, key, None))
         for key in (
             "name",
             "description",

@@ -3,7 +3,7 @@ from __future__ import annotations
 import importlib
 import warnings
 from functools import lru_cache
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from .exceptions import ForecastError
 from .forecast_registry import ForecastRegistry, get_forecast_methods_data
@@ -250,30 +250,17 @@ def _statsforecast_capabilities() -> List[Dict[str, Any]]:
     return sorted(capabilities, key=lambda row: str(row.get("display_name")))
 
 
-def _sktime_capabilities(
-    *,
-    discover_sktime_forecasters: Optional[Callable[[], Dict[str, Tuple[str, str]]]] = None,
-) -> List[Dict[str, Any]]:
-    discover = discover_sktime_forecasters
-    if discover is None:
-        from .use_cases import _discover_sktime_forecasters as discover
-    try:
-        mapping = discover() or {}
-    except Exception:
-        return []
+def _sktime_capabilities() -> List[Dict[str, Any]]:
+    from .methods.sktime import FORECASTERS
+
     capabilities: List[Dict[str, Any]] = []
-    seen: set[str] = set()
-    for class_name, dotted_path in sorted({value for value in mapping.values()}, key=lambda item: item[0]):
-        capability_id = f"sktime:{_normalize_concept(class_name)}"
-        if capability_id in seen:
-            continue
-        seen.add(capability_id)
+    for class_name, dotted_path in sorted(FORECASTERS.items()):
         available, requirements, missing = _sktime_dependency_status(dotted_path)
         notes = _LIBRARY_NOTE
         if missing:
             notes = "Unavailable because optional dependencies are missing: " + ", ".join(missing)
         descriptor = ForecastCapabilityDescriptor(
-            capability_id=capability_id,
+            capability_id=f"sktime:{_normalize_concept(class_name)}",
             method=class_name,
             adapter_method="sktime",
             library="sktime",
@@ -301,13 +288,11 @@ def _sktime_dependency_status(
     dotted_path: str,
 ) -> Tuple[bool, Tuple[str, ...], Tuple[str, ...]]:
     """Read an sktime estimator's declared soft dependencies and preflight them."""
-    module_name, separator, class_name = str(dotted_path).rpartition(".")
-    if not separator:
-        return False, (), (str(dotted_path),)
+    module_name, _, class_name = dotted_path.rpartition(".")
     try:
         estimator_class = getattr(importlib.import_module(module_name), class_name)
     except Exception:
-        return False, (), (module_name,)
+        return False, ("sktime",), ("sktime",)
 
     try:
         with warnings.catch_warnings():
@@ -382,18 +367,14 @@ def _mlforecast_capabilities() -> List[Dict[str, Any]]:
     return [descriptor.to_record()]
 
 
-def get_library_capabilities(
-    library: str,
-    *,
-    discover_sktime_forecasters: Optional[Callable[[], Dict[str, Tuple[str, str]]]] = None,
-) -> List[Dict[str, Any]]:
+def get_library_capabilities(library: str) -> List[Dict[str, Any]]:
     library_norm = str(library or "").strip().lower()
     if library_norm == "native":
         return _native_capabilities()
     if library_norm == "statsforecast":
         return _statsforecast_capabilities()
     if library_norm == "sktime":
-        return _sktime_capabilities(discover_sktime_forecasters=discover_sktime_forecasters)
+        return _sktime_capabilities()
     if library_norm == "pretrained":
         return _pretrained_capabilities()
     if library_norm == "mlforecast":
@@ -420,7 +401,6 @@ def resolve_capability_request(
     library: Optional[str],
     method: Optional[str],
     params: Optional[Dict[str, Any]] = None,
-    discover_sktime_forecasters: Optional[Callable[[], Dict[str, Tuple[str, str]]]] = None,
 ) -> Tuple[str, str, Dict[str, Any]]:
     library_explicit = str(library or "").strip() != ""
     library_norm = str(library or "native").strip().lower() or "native"
@@ -538,10 +518,7 @@ def resolve_capability_request(
     if namespace == "native":
         capabilities = _native_capabilities()
     else:
-        capabilities = get_library_capabilities(
-            namespace,
-            discover_sktime_forecasters=discover_sktime_forecasters,
-        )
+        capabilities = get_library_capabilities(namespace)
         if namespace in {"statsforecast", "sktime", "mlforecast", "pretrained"}:
             capabilities = list(capabilities) + [
                 row

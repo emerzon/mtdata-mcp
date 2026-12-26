@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from typing import Any, Optional
 
+from ..utils.security import without_hidden_text
+
 _LEGAL_FORMS = frozenset(
     "inc incorporated corp corporation ltd limited llc plc co company ag se sa nv spa ab asa oyj kgaa".split()
 )
@@ -72,11 +74,11 @@ def _repair_news_mojibake(text: str) -> str:
 
 
 def normalize_news_text(value: Any) -> Any:
-    """Repair common provider mojibake and compact whitespace in news text."""
+    """Repair common provider mojibake, compact whitespace, and drop what nobody can see in news text."""
     if not isinstance(value, str):
         return value
-    text = _repair_news_mojibake(value.strip())
-    text = _CONTROL_RE.sub(" ", text)
+    text = _repair_news_mojibake(without_hidden_text(value).strip())
+    text = _CONTROL_RE.sub(" ", without_hidden_text(text))  # The repair can bring invisible characters back.
     return _WHITESPACE_RE.sub(" ", text).strip()
 
 

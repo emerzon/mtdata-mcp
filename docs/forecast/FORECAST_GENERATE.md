@@ -267,7 +267,8 @@ how to repair what does not.
 
 ### sktime (`--library sktime`)
 
-Scikit-learn style time series forecasters.
+Scikit-learn style time series forecasters. `forecast_list_library_models sktime` lists those that
+mtdata runs, and an unknown name is an error.
 
 ```bash
 mtdata-cli forecast_generate EURUSD --library sktime --method ThetaForecaster

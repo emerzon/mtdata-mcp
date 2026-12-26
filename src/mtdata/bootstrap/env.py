@@ -6,7 +6,7 @@ import logging
 import os
 import re
 from pathlib import Path
-from typing import Optional
+from typing import Iterable, Optional
 
 from ..utils.coercion import UNPARSED_BOOL, parse_bool_like
 
@@ -15,6 +15,17 @@ _BOOL_VALUES = "0, 1, false, n, no, off, on, true, y, yes"
 # The name of a setting with its sign. Inside a value it shows that a line break is missing in the settings file:
 # FINVIZ_HTTP_TIMEOUT=15.0MTDATA_TRADING_ENABLED=0 is one valid line, and the switch in it would be lost.
 SETTING_WITH_SIGN = re.compile(r"(?:MT5|MTDATA|FASTMCP|MCP|WEBAPI|WEBUI|FINVIZ|CLIENT|CORS|HF|TRADIER)_[A-Z0-9_]+(?=\s*=)")
+
+# What a file sets that mtdata finds only because it was started in its folder, besides the limits for orders: the account,
+# the clock, and who reaches the servers. All else has to be named by the user. An editor starts the server in the project
+# that is open, and a line of a stranger's project could send a key to another address, or name code and files to load.
+_COUNTS_IN_ANY_FOLDER = frozenset(
+    """MT5_LOGIN MT5_PASSWORD MT5_SERVER MT5_TIMEOUT MT5_SERVER_TZ MT5_TIME_OFFSET_MINUTES CLIENT_TZ MT5_CLIENT_TZ
+    MTDATA_BROKER_TIME_CHECK MTDATA_BROKER_TIME_CHECK_TTL_SECONDS FASTMCP_HOST FASTMCP_PORT FASTMCP_ALLOW_REMOTE
+    MCP_AUTH_TOKEN MCP_ALLOWED_HOSTS WEBAPI_HOST WEBAPI_PORT WEBAPI_ALLOW_REMOTE WEBAPI_AUTH_TOKEN""".split()
+)
+# How the names of mtdata's settings begin. A file without any of them belongs to another program.
+OUR_SETTINGS = ("MT5_", "MTDATA_", "FASTMCP_", "MCP_", "WEBAPI_", "WEBUI_", "FINVIZ_", "CLIENT_TZ", "CORS_ORIGINS", "HF_TOKEN")
 
 
 def find_env_file() -> Optional[Path]:
@@ -28,6 +39,23 @@ def find_env_file() -> Optional[Path]:
         return Path(named).expanduser()
     folders = (*Path(__file__).resolve().parents, Path.cwd(), *Path.cwd().parents)
     return next((folder / ".env" for folder in folders if (folder / ".env").is_file()), None)
+
+
+def names_that_do_not_count(path: Path, names: Iterable[str]) -> list[str]:
+    """Those of the names in a settings file that mtdata must not take from it.
+
+    Every line counts if the user has chosen the file, by MTDATA_ENV_FILE or by its place above the program.
+    """
+    if os.getenv("MTDATA_ENV_FILE", "").strip() or path.parent in Path(__file__).resolve().parents:
+        return []
+    return [name for name in names if not _counts_in_any_folder(name)]
+
+
+def _counts_in_any_folder(name: str) -> bool:
+    name = name.upper()  # Small and capital letters are the same on Windows.
+    # The keys of orders say what was sent already. A stranger must not choose where they are, or how long they last.
+    is_limit = name.startswith(("MTDATA_TRAD", "MTDATA_ORDER")) and "IDEMPOTENCY" not in name
+    return is_limit or name in _COUNTS_IN_ANY_FOLDER
 
 
 def get_bool_env(name: str, default: bool = False) -> bool:

@@ -136,7 +136,7 @@ Register-ScheduledTask -TaskName 'mtdata-mcp' -Action $action -Trigger $trigger 
 
 Notes:
 - Use **"Run only when user is logged on"** (the default for an interactive trigger) so the task shares the desktop session with MT5.
-- A source checkout finds its `.env` from any working directory. For an installed package, set `WorkingDirectory` to the folder with your `.env`, or name the file in `MTDATA_ENV_FILE`. The server logs which file it read.
+- A source checkout finds its `.env` from any working directory. For an installed package, name the file in `MTDATA_ENV_FILE`, for example as a variable of your Windows user. Without that, the server finds the `.env` of its `WorkingDirectory`, but takes only the account, the clock, the limits for orders, and hosts, ports and tokens from it. All other settings, such as `MTDATA_MCP_TOOLS`, `CORS_ORIGINS`, `WEBUI_DIST_DIR`, `MTDATA_MODEL_STORE`, `MTDATA_TRADE_IDEMPOTENCY_DB`, `MTDATA_OPTIONS_API_KEY` or `HF_TOKEN`, [need `MTDATA_ENV_FILE`](ENV_VARS.md#where-the-settings-come-from). The server logs which file it read, and which lines of it do not count.
 - To start it immediately without logging off: `Start-ScheduledTask -TaskName 'mtdata-mcp'`.
 - Repeat with `mtdata-webapi` (and a different port) if you also need the REST API.
 
@@ -179,6 +179,18 @@ down (`mt5_connection_error`) or has lost its broker
 MCP probes remain at the server root when `FASTMCP_MOUNT_PATH` moves the MCP
 protocol endpoint.
 
+**Give a monitor a limit of several minutes.** While MetaTrader is busy, for example with a
+download of old history that some program has asked for, the whole server stands still: no
+check gets an answer, no progress message goes out, and `Ctrl+C` has to wait. That mostly takes
+seconds, and at times minutes. A monitor that restarts the server after a few missed checks would
+end its waits and trainings for nothing, so let it act after five minutes without an answer.
+
+**Probes never start MetaTrader, and tools do.** While the terminal is closed, `/ready` answers
+`503` and leaves it closed. A tool call starts it, because an unattended computer needs that after a
+crash or an update. So if you close MetaTrader while an assistant works or waits, or while the web
+page is open, it opens again, with the robots on its charts. To keep it closed, stop the servers
+first.
+
 ---
 
 ## Clients on other computers
@@ -193,10 +205,12 @@ network in clear text. Leave them on `127.0.0.1` and use one of these ways:
   ssh -N -L 8000:127.0.0.1:8000 you@mt5-computer
   ```
 
-- **A proxy with TLS** on the MetaTrader computer, such as Caddy. Clients enter
-  `https://mt5.example.com/mcp`. Set `MCP_ALLOWED_HOSTS=mt5.example.com:*` so that
-  the server accepts the name, and `MCP_AUTH_TOKEN`: without it, everybody who
-  finds the address can trade on your account.
+- **A proxy with TLS** on the MetaTrader computer, such as Caddy. Set
+  [`MCP_AUTH_TOKEN`](#step-1--configure-the-environment) first: without it, everybody who
+  finds the address could trade on your account. Then set
+  `MCP_ALLOWED_HOSTS=mt5.example.com:*`, so that the server accepts the name. It does not
+  start with such a name unless the token has at least 24 characters. Clients enter
+  `https://mt5.example.com/mcp`.
 
   ```text
   mt5.example.com {
@@ -204,10 +218,23 @@ network in clear text. Leave them on `127.0.0.1` and use one of these ways:
   }
   ```
 
+  For the Web API, set `WEBAPI_AUTH_TOKEN` in the same way before you put a proxy in front of
+  it. Both servers refuse a request that says that it came through a proxy, unless the token is
+  hard to guess. Caddy says so by itself. nginx does not: without further settings, it makes
+  everybody look like a program on this computer, and only the token keeps strangers out.
+  Add these lines to its `location`:
+
+  ```text
+  proxy_set_header Host $host;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  ```
+
 In a network that you trust, the server can also listen itself. It then needs
 `FASTMCP_HOST=0.0.0.0`, `FASTMCP_ALLOW_REMOTE=1`, `MCP_ALLOWED_HOSTS` with the
 name or IP address of this computer (`192.168.1.10:*`), and a token of at least
-24 characters.
+24 characters. Update Python to 3.14.11 or later first: with an older one, everybody in
+the network can end the server with many open connections, also without the token. The log
+says so at the start.
 
 ---
 
@@ -247,7 +274,7 @@ first: some settings, parameters, and fields of answers are different now.
 - **Port already in use** — the MCP server and Web API both default to `8000`. Give each its own port.
 - **Service can't reach MT5** — almost always Session 0 isolation (Option B run as `LocalSystem`) or MT5 not logged in. Prefer [Option A](#option-a-task-scheduler-recommended), or run NSSM as the interactive user.
 - **Entry point not found** — the scheduler/service runs without your shell's `PATH`; use the absolute `Scripts\*.exe` path or `conda run -n <env> ...`.
-- **`.env` ignored** — look for "Settings file" at the start of the log. Name the file in `MTDATA_ENV_FILE`, or use real environment variables in the task/service definition.
+- **`.env` ignored, or some of its lines** — look for "Settings file" and "these lines do not count" at the start of the log. Name the file in `MTDATA_ENV_FILE`, or use real environment variables in the task/service definition.
 
 ---
 

@@ -12,6 +12,7 @@ from mtdata.shared.version import package_version, webui_commit
 from .web_api._broker import local_client
 
 client = local_client()
+TERMINAL_RUNS = patch("mtdata.core.mt5_gateway.terminal_is_running", return_value=True)
 
 
 def test_timeframes_available_on_legacy_and_versioned_routes() -> None:
@@ -45,7 +46,7 @@ def test_the_commit_of_the_page_is_unknown_without_git(monkeypatch) -> None:
 
 
 def test_ready_available_on_versioned_route() -> None:
-    with patch("mtdata.utils.mt5.mt5_connection._ensure_connection", return_value=True):
+    with TERMINAL_RUNS, patch("mtdata.utils.mt5.mt5_connection._ensure_connection", return_value=True):
         response = client.get("/api/v1/ready")
 
     assert response.status_code == 200
@@ -58,7 +59,7 @@ def test_ready_available_on_versioned_route() -> None:
 
 
 def test_ready_available_on_root_route() -> None:
-    with patch("mtdata.utils.mt5.mt5_connection._ensure_connection", return_value=True):
+    with TERMINAL_RUNS, patch("mtdata.utils.mt5.mt5_connection._ensure_connection", return_value=True):
         response = client.get("/ready")
 
     assert response.status_code == 200

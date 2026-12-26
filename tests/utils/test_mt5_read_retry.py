@@ -97,6 +97,25 @@ def test_concurrent_reads_respect_minimum_spacing():
     assert min(later - earlier for earlier, later in zip(read_at, read_at[1:])) >= 0.015
 
 
+def test_the_pause_between_two_reads_leaves_the_terminal_to_others():
+    """It was slept with the lock that every call needs. While eight threads read bars, a close took 900 ms instead of 1."""
+    module = SimpleNamespace(copy_rates_from_pos=lambda *_args: [], account_info=lambda: "the account")
+    with (
+        patch.object(mt5_mod.MT5Adapter, "_module", lambda _self: module),
+        patch.object(mt5_mod, "_terminal_mode", return_value="native_utc"),
+        patch.object(mt5_mod, "_MT5_READ_MIN_SPACING", 1.0),
+    ):
+        adapter = mt5_mod.MT5Adapter()
+        adapter.copy_rates_from_pos("EURUSD", 1, 0, 5)
+        second = threading.Thread(target=adapter.copy_rates_from_pos, args=("EURUSD", 1, 0, 5))
+        second.start()
+        time.sleep(0.2)
+        asked = time.monotonic()
+        assert adapter.account_info() == "the account"
+        assert time.monotonic() - asked < 0.4
+        second.join()
+
+
 class TestEnforceReadSpacing:
     """Verify minimum-spacing enforcement between reads."""
 

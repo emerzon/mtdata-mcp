@@ -44,6 +44,8 @@ _Positive = Annotated[float, Field(gt=0, allow_inf_nan=False)]
 _Cost = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 _Share = Annotated[float, Field(ge=0, le=1)]
 _Count = Annotated[int, Field(ge=1)]
+MOST_PATHS = 1_000_000  # Simulated prices for 12 bars take 0.8 GB then.
+_Paths = Annotated[int, Field(ge=1, le=MOST_PATHS)]
 _Finite = Annotated[float, Field(allow_inf_nan=False)]
 
 
@@ -105,7 +107,7 @@ class SearchSettings(BaseModel):
     gap_aware_stops: bool = False
     same_bar_policy: Literal["sl_first", "tp_first", "neutral"] = "sl_first"
     # Simulated methods only
-    n_sims: Optional[_Count] = Field(None, validation_alias=AliasChoices("n_sims", "sims"))
+    n_sims: Optional[_Paths] = Field(None, validation_alias=AliasChoices("n_sims", "sims"))
     n_seeds: _Count = 1
     # Search algorithm
     optimizer: Literal["grid", "optuna"] = "grid"
@@ -130,7 +132,7 @@ class SearchSettings(BaseModel):
     enable_sensitivity_analysis: bool = False
     enable_oos_validation: bool = False
     oos_folds: Annotated[int, Field(ge=2, le=10)] = 5
-    oos_n_sims: Annotated[int, Field(ge=100)] = 1_000
+    oos_n_sims: Annotated[int, Field(ge=100, le=MOST_PATHS)] = 1_000
     oos_holdout_bars: _Count = 250
 
     @property

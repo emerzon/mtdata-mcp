@@ -14,6 +14,7 @@ from ..bootstrap.env import find_env_file, get_csv_env
 from ..bootstrap.runtime import (
     McpRuntimeSettings,
     TransportLiteral,
+    crowd_warning,
     easy_to_guess,
     load_mcp_runtime_settings,
     server_loop,
@@ -38,7 +39,7 @@ logger = logging.getLogger(__name__)
 
 def _mcp_readiness_payload() -> tuple[dict[str, Any], int]:
     """Return MCP readiness without invoking a user-facing tool."""
-    connection_error = mt5_connection_error(needs_broker=True)
+    connection_error = mt5_connection_error(needs_broker=True, may_start_terminal=False)
     if connection_error is None:
         return (
             {
@@ -75,7 +76,7 @@ async def _mcp_live(_request: Any):
 
 @mcp.custom_route("/ready", methods=["GET"], include_in_schema=False)
 async def _mcp_ready(_request: Any):
-    """Report whether the MCP process can establish its MT5 dependency."""
+    """Report whether the MCP process reaches a terminal that runs and has its broker."""
     from starlette.concurrency import run_in_threadpool
     from starlette.responses import JSONResponse
 
@@ -122,6 +123,8 @@ def _serve_http(runtime: McpRuntimeSettings) -> None:
             "MCP_AUTH_TOKEN is missing or easy to guess. Every program on this computer, and everybody whom a proxy "
             "lets in, can use all tools, also for live orders."
         )
+    if warning := crowd_warning(runtime.host):
+        logger.warning(warning)
     try:
         uvicorn.run(
             http_app(mcp, runtime), host=runtime.host, port=runtime.port, log_level=runtime.log_level.lower(),

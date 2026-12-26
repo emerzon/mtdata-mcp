@@ -12,6 +12,7 @@ from typing import (
 )
 
 from ..utils.coercion import coerce_optional_bool
+from ..utils.security import without_hidden_text
 from .error_envelope import build_error_payload
 from .symbols import (
     CRYPTO_QUOTE_CODES,
@@ -175,10 +176,10 @@ def match_symbol_infos(
 
 
 def _clean_broker_text(value: Any) -> Any:
-    """Replace invalid Unicode surrogate code points in broker metadata."""
+    """Replace invalid Unicode surrogate code points in broker metadata, and drop what nobody can see."""
     if not isinstance(value, str):
         return value
-    return re.sub(r"[\ud800-\udfff]", "\ufffd", value)
+    return re.sub(r"[\ud800-\udfff]", "\ufffd", without_hidden_text(value))
 
 
 _FOREX_SEARCH_PAIR_PRIORITY = {

@@ -57,7 +57,12 @@ from ..shared.feature_flags import (
     feature_enabled,
 )
 from ..shared.tool_categories import tool_catalog_category
-from ..shared.tool_policy import MUTATING_TOOLS, WAITING_TOOLS
+from ..shared.tool_policy import (
+    ACCOUNT_THREADS,
+    ACCOUNT_TOOLS,
+    MUTATING_TOOLS,
+    WAITING_TOOLS,
+)
 from ..utils.coercion import UNPARSED_BOOL, coerce_scalar, parse_bool_like
 from ..utils.minimal_output import format_result_minimal
 from .output_profiles import apply_public_output_profile
@@ -67,12 +72,13 @@ from .tool_texts import advice_as_arguments
 _ORIG_TOOL_DECORATOR: Any = None
 _REGISTRY_UNSET = object()
 _TOOL_CATALOG_SCHEMA_VERSION = "1.0"
-_PROGRESS_SECONDS = 10.0
+_PROGRESS_SECONDS = 10.0  # Longer while MetaTrader is busy, because nothing else runs then.
 # Not every client says that it has given up on a wait. Threads of their own keep such waits from holding up the other
 # tools, trade_close among them.
 _MOST_WAITS = 16
 _WAIT_THREADS = ThreadPoolExecutor(_MOST_WAITS, thread_name_prefix="mtdata-wait")
 _running_waits: set[asyncio.Future] = set()
+_ACCOUNT_THREADS = ThreadPoolExecutor(ACCOUNT_THREADS, thread_name_prefix="mtdata-account")
 TOOLS_SETTING = "MTDATA_MCP_TOOLS"
 # Tools that the running MCP server does not offer, each with the setting that adds it.
 TOOLS_LEFT_OUT: Dict[str, str] = {}
@@ -1338,6 +1344,15 @@ def refusal(problem: ValueError, *, operation: str) -> Dict[str, Any]:
     return answer
 
 
+def nothing_sent(exc: CallAbandoned, *, operation: str) -> Dict[str, Any]:
+    """The answer to an order that was held back, because nobody may be waiting for it any more."""
+    answer = _error_answer(
+        exc, "cancelled_before_send", operation,
+        "Check the price, and call again if you still want it. An idempotency_key of this call can be used again.",
+    )
+    return {**answer, "order_sent": False}
+
+
 def answer_text(answer: Any, *, as_json: bool) -> str:
     """Write a shaped answer as the text that people read, or as JSON without blanks."""
     if not as_json:
@@ -1361,8 +1376,12 @@ def mcp_result(answer: Any, *, as_json: bool) -> CallToolResult:
     )
 
 
+def _start(call: Callable[[], CallToolResult], threads: Optional[ThreadPoolExecutor] = None) -> asyncio.Future:
+    return asyncio.get_running_loop().run_in_executor(threads, copy_context().run, call)
+
+
 def _start_wait(wait: Callable[[], CallToolResult]) -> asyncio.Future:
-    running = asyncio.get_running_loop().run_in_executor(_WAIT_THREADS, copy_context().run, wait)
+    running = _start(wait, _WAIT_THREADS)
     _running_waits.add(running)
     running.add_done_callback(_running_waits.discard)
     return running
@@ -1445,12 +1464,7 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
                 else:
                     out = func(*a, **kw)
             except CallAbandoned as exc:
-                out = _error_answer(
-                    exc, "cancelled_before_send", operation,
-                    "Check the price, and call again if you still want it. An idempotency_key of this call can be used "
-                    "again.",
-                )
-                out["order_sent"] = False
+                out = nothing_sent(exc, operation=operation)
                 logger.warning("operation=%s request_id=%s %s", operation, out["request_id"], exc)
             except Exception as exc:
                 out = _error_answer(exc, "tool_execution_error", operation)
@@ -1518,11 +1532,12 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
             """Run the tool in a thread, so that the server can answer other requests meanwhile."""
             name = func.__name__
             call = begin_client_call()
+            run = partial(_run_for_client, *a, **kw)
             with ensure_request_id_scope() as request_id:
                 if name not in WAITING_TOOLS:
-                    worker = asyncio.create_task(asyncio.to_thread(_run_for_client, *a, **kw))
+                    worker = _start(run, _ACCOUNT_THREADS if name in ACCOUNT_TOOLS else None)
                 elif len(_running_waits) < _MOST_WAITS:
-                    worker = _start_wait(partial(_run_for_client, *a, **kw))
+                    worker = _start_wait(run)
                 else:
                     full = _error_answer(
                         RuntimeError(f"The server is busy with {_MOST_WAITS} waits and takes no more of them."),

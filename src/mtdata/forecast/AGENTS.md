@@ -10,14 +10,14 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 |------|-------|---------|
 | `forecast_engine.py` | 2058 | Main orchestrator: prep → run → post-process |
 | `price_range.py` | 71 | Range around price and return forecasts, from recent volatility |
-| `range_check.py` | 64 | Tests that range on past forecasts and corrects its width (`forecast_conformal_intervals`) |
+| `range_check.py` | 63 | Tests that range on past forecasts and corrects its width (`forecast_conformal_intervals`) |
 | `forecast_preprocessing.py` | 601 | Data cleaning, normalization, feature extraction |
-| `forecast_validation.py` | 595 | Input validation and sanity checks |
+| `forecast_validation.py` | 592 | Input validation and sanity checks |
 | `lookback.py` | — | How much history a method learns from, unless the request says so |
 | `forecast_methods.py` | 208 | Method dispatch helpers |
 | `forecast.py` | 185 | High-level forecast convenience functions |
 | `use_cases/` | — | Forecast use-case orchestration (`compact`, `generate`, `barriers`, `barrier_answers`, `sktime_index`) |
-| `requests.py` | 1090 | Forecast request models |
+| `requests.py` | 1093 | Forecast request models |
 
 ### Method Registry
 
@@ -33,7 +33,7 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 |------|-------|---------|
 | `barriers_probabilities.py` | 292 | The odds and result of one TP/SL pair, and the odds of one price level |
 | `barriers_optimization.py` | 701 | Search for a TP/SL pair, and checks of the best one |
-| `barriers_shared.py` | 497 | Bars, quotes (`load_market`), costs (`Market.charged`), names and seeds that both share |
+| `barriers_shared.py` | 498 | Bars, quotes (`load_market`), costs (`Market.charged`), names and seeds that both share |
 | `barrier_model.py` | — | What a method learned from a history, ready to score pairs. Every tool uses it |
 | `barrier_analytic.py` | — | Exact odds and results of the default method |
 | `barrier_paths.py`, `barrier_bridge.py` | — | Simulated prices for the other methods, and touches between two closes |
@@ -48,18 +48,18 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 
 | File | Lines | Purpose |
 |------|-------|---------|
-| `volatility.py` | 1641 | Volatility forecasts: requests, history, answers, ensembles |
-| `volatility_models.py` | 268 | Volatility estimators without data access (weights, ranges, HAR, GARCH fits) |
+| `volatility.py` | 1670 | Volatility forecasts: requests, history, answers, ensembles |
+| `volatility_models.py` | 270 | Volatility estimators without data access (weights, ranges, HAR, GARCH fits) |
 | `volatility_catalog.py` | 314 | Volatility methods, their parameters and the defaults in use |
 | `volatility_evidence.py` | 519 | Fingerprints of the numbers behind a volatility forecast, GARCH fit checks |
 | `monte_carlo.py` | 892 | Monte Carlo price simulation |
-| `backtest.py` | 236 | Forecast backtest: request and answer. Trading rules are tested in `analytics/strategy_backtest.py` |
-| `backtest_engine.py` | 511 | Settings, history and repeated forecasts at past points in time, for the backtest and for tuning |
-| `backtest_anchors.py` | 206 | Which past points in time are tested, and how far apart they lie, so that they cover all hours of a day |
+| `backtest.py` | 242 | Forecast backtest: request and answer. Trading rules are tested in `analytics/strategy_backtest.py` |
+| `backtest_engine.py` | 551 | Settings, history and repeated forecasts at past points in time, for the backtest and for tuning |
+| `backtest_anchors.py` | 189 | Which past points in time are tested, and how far apart they lie, so that they cover all hours of a day |
 | `backtest_runs.py` | 240 | One forecast per method and test point, with the prices that followed |
-| `backtest_scores.py` | 198 | Errors, comparison with the benchmark, verdicts, recommendation |
-| `backtest_trades.py` | 133 | The trades that the forecasts would have led to, at real costs. What they prove is judged in `analytics/trade_performance.py`, for the strategy tools alike |
-| `backtest_report.py` | 108 | Table of methods and units |
+| `backtest_scores.py` | 207 | Errors, comparison with the benchmark, verdicts, recommendation |
+| `backtest_trades.py` | 153 | The trades that the forecasts would have led to, at real costs. What they prove is judged in `analytics/trade_performance.py`, for the strategy tools alike |
+| `backtest_report.py` | 113 | Table of methods and units |
 | `tune.py` | 333 | Search for better settings: finds them at earlier test points, checks them at later ones |
 | `tuning_space.py` | 380 | Settings to try per method, own search spaces, search algorithms (Optuna) |
 | `tuning_report.py` | 376 | Choice between default and tuned settings, answers of the three tools |

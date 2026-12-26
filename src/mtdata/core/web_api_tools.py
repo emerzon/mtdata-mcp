@@ -26,6 +26,7 @@ from mtdata.shared.execution_logging import infer_result_success
 from mtdata.shared.output_contract import build_pagination_meta
 
 from ..shared.feature_flags import MARKET_DEPTH_FETCH_ENV
+from ..shared.request_context import CallAbandoned
 from ..shared.tool_categories import TOOL_CATEGORY_IDS, tool_catalog_category
 from ..shared.tool_policy import (
     LIVE_TRADE_MUTATION_TOOLS,
@@ -41,6 +42,7 @@ from ._mcp_tools import (
     _prepare_public_tool_call,
     _request_model_signature_fields,
     get_tool_functions,
+    nothing_sent,
     registered_tool_catalog,
     registered_tool_catalog_entry,
     request_model_of,
@@ -420,6 +422,9 @@ def _run_tool(name: str, call: Callable[[], Any]) -> Dict[str, Any]:
             result = call()
             if not any(sent) and not result.get("duplicate"):
                 return require_success(_task_goes_on(result), operation=name)
+        except CallAbandoned as exc:
+            # HTTP 400, because libraries repeat 502 to 504 by themselves, however much the price has moved.
+            raise http_error(nothing_sent(exc, operation=name), operation=name) from None
         except Exception as exc:
             if not any(sent):
                 error = error_for_exception(exc, operation=name)

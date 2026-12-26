@@ -157,6 +157,7 @@ def parse_kv_or_json(obj: Any) -> Dict[str, Any]:
                 raise ValueError("JSON mapping input must be an object or list of pairs.")
             except json.JSONDecodeError as exc:
                 raise ValueError(f"Malformed JSON mapping: {exc.msg}.") from exc
+        s = " ".join(s.split())  # The pattern below needs minutes for a run of 4,000 blanks.
         # Parse k=v / k:v assignments. Commas split assignments only when a new key follows.
         import re
         if s.startswith(",") or s.endswith(",") or ",," in s:
