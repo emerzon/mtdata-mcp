@@ -36,7 +36,7 @@ _DEFAULT_DB_PATH = os.path.join(
 
 
 def _env_db_path() -> str:
-    return os.environ.get("MTDATA_FORECAST_JOBS_DB", _DEFAULT_DB_PATH)
+    return os.path.expanduser(os.environ.get("MTDATA_FORECAST_JOBS_DB") or _DEFAULT_DB_PATH)
 
 
 @dataclass(frozen=True)

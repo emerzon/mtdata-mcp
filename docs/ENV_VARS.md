@@ -4,7 +4,8 @@
 
 **Plain English:** a `.env` file in the project root is a list of settings
 (login, timezone, optional safety caps). You do not need most of them on day
-one — copy [`.env.example`](../.env.example). This page is the full list.
+one — copy [`.env.example`](../.env.example), which has all of them as comments, those
+for orders first. This page explains them.
 
 **Related:** [Setup](SETUP.md) · [Web API](WEB_API.md) · [Timestamps](TIMESTAMPS.md) · [Trading safety](TRADING_SAFETY.md) · [Troubleshooting](TROUBLESHOOTING.md)
 

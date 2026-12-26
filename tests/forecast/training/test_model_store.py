@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
+from mtdata.forecast import job_store, model_store
 from mtdata.forecast.model_store import ModelStore
 
 DAY = 86400.0
@@ -134,6 +135,16 @@ def test_cleanup_removes_what_ended_programs_left_behind(store):
         *(f"{kept.model_id}/{name}" for name in ("model.bin", "metadata.json")),
     }
     assert not (store.root / "empty").exists()
+
+
+@pytest.mark.parametrize("setting, path_of, default", [
+    ("MTDATA_MODEL_STORE", model_store._env_root, "models"), ("MTDATA_FORECAST_JOBS_DB", job_store._env_db_path, "forecast/jobs.sqlite"),
+])
+def test_the_paths_of_the_settings_can_start_at_home(monkeypatch, setting, path_of, default):
+    """The guide writes them like that. Models went to a folder with the name ~ wherever the program was started."""
+    for text in ("~/.mtdata/" + default, ""):  # A blank value counts as not set.
+        monkeypatch.setenv(setting, text)
+        assert Path(path_of()) == Path.home() / ".mtdata" / default
 
 
 def test_cleanup_leaves_the_files_of_others_alone(store):

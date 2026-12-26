@@ -161,6 +161,13 @@ def test_every_setting_of_the_example_can_be_switched_on_at_once(env_file):
     assert trade_guardrails_config.problem is None and trade_guardrails_config.wrong_names == []
 
 
+def test_the_example_has_every_setting_of_the_guide_once():
+    """It left out 27 of 75, among them the largest volume. Whoever followed the README did not learn that it exists."""
+    guide, example = ((Path(__file__).parents[2] / name).read_text(encoding="utf-8") for name in ("docs/ENV_VARS.md", ".env.example"))
+    described = [name for row in re.findall(r"(?m)^\| (`[A-Z0-9_/` ]+`) \|", guide) for name in re.findall(r"\w+", row)]
+    assert len(described) > 70 and sorted(re.findall(r"(?m)^# ([A-Z0-9_]+)=", example)) == sorted(described)
+
+
 def test_a_line_that_cannot_be_read_does_not_matter_if_the_process_has_the_value(env_file, monkeypatch):
     monkeypatch.setenv("MTDATA_TRADE_MAX_VOLUME", "0.05")
     env_file("MTDATA_TRADE_MAX_VOLUME 0.5\n# MTDATA_TRADING_ENABLED 0\nOTHER 1\n")

@@ -36,7 +36,7 @@ _DAY = 86400.0
 
 
 def _env_root() -> str:
-    return os.environ.get("MTDATA_MODEL_STORE", _DEFAULT_ROOT)
+    return os.path.expanduser(os.environ.get("MTDATA_MODEL_STORE") or _DEFAULT_ROOT)
 
 
 def _env_ttl_seconds() -> float:
