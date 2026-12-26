@@ -122,8 +122,7 @@ def screener(
 ) -> Dict[str, Any]:
     """Screen equities or list valid screener filters.
 
-    Filter keys stay provider-defined. Finviz is the current adapter;
-    ``source="mt5"`` returns a capability error.
+    The filters and the data are those of Finviz.
     """
 
     def _run() -> Dict[str, Any]:

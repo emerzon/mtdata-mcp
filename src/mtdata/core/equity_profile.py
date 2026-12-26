@@ -235,8 +235,8 @@ def equity_profile(
     """Fetch a US-issuer research dossier from available sources.
 
     Default compact output is a fundamentals summary. Add ``sections`` for
-    description, analyst ratings, peers, or insider trades. Finviz is the
-    current adapter; ``source="mt5"`` returns a capability error.
+    description, analyst ratings, peers, or insider trades. The data come from
+    Finviz.
     """
 
     def _run() -> Dict[str, Any]:

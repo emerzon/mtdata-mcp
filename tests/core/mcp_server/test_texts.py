@@ -124,12 +124,22 @@ def test_texts_name_all_values_and_no_others(tool, parameter):
     ("Settings as JSON or k=v pairs.", "shell_form_in_text"),
     ("x" * 401, "long_description"),
     ("Filter by buy or sell.", "value_of_another_tool"),
+    ('Which levels to show; side="top" is refused.', "refused_value_in_text"),
 ])
 def test_the_schema_check_finds_texts_that_do_not_fit(text, code):
     schemas = {"confluence_levels": {"properties": {"side": {"enum": ["above", "below"], "description": text}}}}
     findings = []
     schema_evaluation._evaluate_texts("confluence_levels", schemas, "Show levels.", findings)
     assert {finding.code for finding in findings} == {code}
+
+
+def test_the_schema_check_finds_values_that_a_description_promises_in_vain():
+    """equity_profile and screener spent a sentence on source="mt5", which their schemas do not have."""
+    schemas = {"screener": {"properties": {"source": {"enum": ["auto", "finviz"], "description": "Where data come from."}}}}
+    findings = []
+    for text in ('A screener. ``source="mt5"`` returns an error.', "Data of source=finviz, or source=auto|finviz."):
+        schema_evaluation._evaluate_texts("screener", schemas, text, findings)
+    assert [finding.message for finding in findings] == ["The text at / names source=mt5, which this tool refuses."]
 
 
 @pytest.mark.parametrize("text, expected", [

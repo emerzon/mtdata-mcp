@@ -39,6 +39,16 @@ def words_of_other_tools(name: str, parameter: Mapping[str, Any], definitions: M
     return [word for word in dict.fromkeys(named) if word in _words_of[name] - own]
 
 
+def refused_values(text: str, schema: Mapping[str, Any]) -> list[str]:
+    """Return what a text assigns to parameters of its tool although the tool refuses it, such as source="mt5"."""
+    found = []
+    for name, value in _ARGUMENT.findall(re.sub("[\"'`]", "", text)):
+        accepted = _words(schema["properties"].get(name, {}), schema.get("$defs", {}))
+        if accepted and not accepted.issuperset(value.split("|")):
+            found.append(f"{name}={value}")
+    return found
+
+
 def _words(node: Any, definitions: Mapping[str, Any]) -> set[str]:
     if "$ref" in node:
         node = definitions.get(node["$ref"].rpartition("/")[2], {})

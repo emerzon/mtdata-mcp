@@ -492,10 +492,10 @@ non-nominal. `detail=full` places the basis and measured ages under
   research outputs: they expose `execution_blockers` when an input fails but do
   not publish the execution-sounding readiness boolean.
 
-Historical detection outputs from `patterns_detect`,
-`support_resistance_levels`, and `confluence_levels` disclose their repaint
-boundary with `input_bar_policy: closed_bars_only`,
-`latest_bar_complete: true`, and `forming_candle_status: excluded`. Level tools
+`patterns_detect`, `support_resistance_levels` and `confluence_levels` use closed
+bars only. With `detail=full`, they say so in `input_bar_policy: closed_bars_only`,
+`latest_bar_complete: true`, and `forming_candle_status: excluded`; the short
+answers of the first two have `input_bar_policy`, too. Level tools
 may still use a live quote as their distance reference; check
 `current_price_source` or `reference_price_source` separately from the
 closed-bar structure policy. A closed bar no longer changes, but new ones add
