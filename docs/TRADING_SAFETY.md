@@ -272,10 +272,18 @@ saw; below zero it was better.
 
 Without `--expiration`, or with `GTC` ("good till cancelled"), an order waits until it
 is filled or cancelled. `DAY` ends it with the trading day. You can also give a
-duration such as `"2 hours"`, a time such as `"2027-01-15 18:00"` on the clock of
-`CLIENT_TZ`, UTC epoch seconds, or a date or month, which means its end. As in
-[all commands](CLI.md#date-inputs), slashes put the month first and dots the day:
-`05.01.2027` is 5 January.
+duration such as `"2 hours"`, a time with its zone such as `2027-01-15T18:00Z` (`Z` means
+UTC) or `2027-01-15T18:00-06:00`, UTC epoch seconds, or a date or month, which means its
+end. As in [all commands](CLI.md#date-inputs), slashes put the month first and dots the
+day: `05.01.2027` is 5 January.
+
+**A time or date without a zone** counts on the clock of `CLIENT_TZ` from your settings. The
+answer then shows the end in UTC, and the warning `expiration_without_zone` names the clock.
+If `CLIENT_TZ` is not set, the command line takes the clock of your computer. Over MCP and the
+Web API, such an order is refused, because nobody could tell whether an assistant meant UTC
+or your time: with the wrong one, the order could still be filled hours after the end that
+you wanted. The error shows how to write it. Brokers that end orders only with a date have
+days of their own, so a date needs no zone there.
 
 Brokers end orders at full minutes, at least one minute ahead. So mtdata rounds the end
 up: `"2 hours"`, asked for at 14:00:20, lasts until 16:01. In the answer, as in

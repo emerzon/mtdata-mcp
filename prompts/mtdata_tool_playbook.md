@@ -149,9 +149,10 @@ Example preview payload:
 ```
 
 If a position does not get the stop and target of its order, mtdata closes it
-again. Give a pending order an `expiration`, such as `"2 hours"` or `"DAY"`.
-Brokers end orders at full minutes and at least one minute ahead, so the end in
-the answer can be up to a minute later than you asked.
+again. Give a pending order an `expiration`, such as `"2 hours"` or `"DAY"`. A time
+needs its zone, such as `"2027-01-15T18:00Z"`. Brokers end orders at full minutes and
+at least one minute ahead, so the end in the answer can be up to a minute later than
+you asked.
 
 Use a new idempotency key for each new order, and another one for its close. If the
 answer to an order gets lost, repeat the same payload with the same key: nothing is

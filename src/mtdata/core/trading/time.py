@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import math
 import re
-from contextlib import suppress
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone, tzinfo
-from typing import Any, Dict, NamedTuple, Optional, Tuple, Union
+from typing import Any, Dict, Iterator, NamedTuple, Optional, Tuple, Union
 
 from ...bootstrap.settings import mt5_config
 from ...utils.freshness import closed_session_context
@@ -32,6 +33,17 @@ _MINUTE = 60
 # accepted and 59.5 s refused. The request needs a moment to get there.
 _LEAST_SECONDS_AHEAD = 61
 ENDS_WITH_DAY = {1, 3}  # ORDER_TIME_DAY and ORDER_TIME_SPECIFIED_DAY
+_on_local_clock: ContextVar[bool] = ContextVar("mtdata_on_local_clock", default=False)
+
+
+@contextmanager
+def local_clock() -> Iterator[None]:
+    """Read ends of orders without a zone on the clock of this computer. Only the user of the command line sees that clock."""
+    token = _on_local_clock.set(True)
+    try:
+        yield
+    finally:
+        _on_local_clock.reset(token)
 
 
 class PendingExpirationValidationError(ValueError):
@@ -147,12 +159,23 @@ def _validate_expiration_local_time(
         )
 
 
-def _epoch_of(value: datetime, *, expiration: object) -> int:
-    """Read a time without a zone on the client's clock."""
-    if value.tzinfo is None or value.utcoffset() is None:
-        _validate_expiration_local_time(value, expiration=expiration)
-        value = value.replace(tzinfo=_client_zone())
-    return int(value.timestamp())
+def _end_at(moment: datetime, expiration: object, *, kind: str = "time", any_clock: bool = False) -> PendingExpiration:
+    """An end that somebody has written. Without a zone, it counts on the clock of CLIENT_TZ.
+
+    If that is not set, nobody knows which clock was meant, except on the command line. An agent may think of UTC, and with
+    the clock of this computer, its order could be filled hours after the end that it wanted.
+    """
+    if moment.utcoffset() is not None:
+        return _ends_at(int(moment.timestamp()), expiration, kind)
+    there = moment.replace(tzinfo=_client_zone())
+    if not (any_clock or mt5_config.client_tz_name or _on_local_clock.get()):
+        here = f", or {there.isoformat(timespec='minutes')} for the clock of this computer" if there.utcoffset() else ""
+        raise _invalid_pending_expiration(expiration, reason="zone_missing", message=(
+            f"expiration {expiration} has no time zone. Write {moment:%Y-%m-%dT%H:%M}Z for UTC{here}."
+        ))
+    _validate_expiration_local_time(moment, expiration=expiration)
+    zone = str(there.tzinfo) if there.utcoffset() else None
+    return _ends_at(int(there.timestamp()), expiration, kind)._replace(zone=zone)
 
 
 def _client_zone() -> tzinfo:
@@ -178,19 +201,21 @@ class PendingExpiration(NamedTuple):
 
     kind: str
     ends: Optional[int] = None  # UTC
+    zone: Optional[str] = None  # in which it was read because it names no zone, unless that shows UTC
 
 
-def read_expiration(expiration: Optional[ExpirationValue]) -> Optional[PendingExpiration]:
+def read_expiration(expiration: Optional[ExpirationValue], *, by_date: bool = False) -> Optional[PendingExpiration]:
     """Understand an expiration as people write it. None if there is none.
 
-    A date without a time of day means the end of that day on the client's clock, in every spelling.
+    A date without a time of day means the end of that day, in every spelling. A broker that ends orders ``by_date`` counts
+    its own days, so the date needs no zone then.
     """
     if expiration is None:
         return None
     if isinstance(expiration, bool) or not isinstance(expiration, (int, float, str, datetime)):
         raise TypeError(f"Unsupported expiration type: {type(expiration).__name__}")
     if isinstance(expiration, datetime):
-        return _ends_at(_epoch_of(expiration, expiration=expiration), expiration)
+        return _end_at(expiration, expiration)
     text = str(expiration).strip().strip("\"'")
     if not text:
         return None
@@ -220,9 +245,8 @@ def read_expiration(expiration: Optional[ExpirationValue]) -> Optional[PendingEx
             message=f"Unsupported expiration format: {expiration}. Use '2 hours', a date or time, GTC or DAY.",
         )
     if has_time:
-        return _ends_at(_epoch_of(moment, expiration=expiration), expiration)
-    moment = moment.replace(hour=23, minute=59, second=59, microsecond=0)
-    return _ends_at(_epoch_of(moment, expiration=expiration), expiration, kind="date")
+        return _end_at(moment, expiration)
+    return _end_at(moment.replace(hour=23, minute=59, second=59, microsecond=0), expiration, kind="date", any_clock=by_date)
 
 
 def end_of_broker_day(epoch: int) -> int:
@@ -249,19 +273,30 @@ def _ends_at(epoch: float, expiration: object, kind: str = "time", or_later: boo
 
 def _parse_moment(text: str) -> tuple[Optional[datetime], bool]:
     """Return the moment, and whether the text names a time of day."""
-    now = datetime.fromtimestamp(broker_now_epoch(), _client_zone()).replace(tzinfo=None)
+    present = datetime.fromtimestamp(broker_now_epoch(), _client_zone())
+    now = present.replace(tzinfo=None)
     if text.lower() in ("eod", "end of day", "today"):
         return now, False
     with suppress(ValueError):
         return datetime.fromisoformat(text), len(text) > 10
-    found = _ask_dateparser(
-        text, now, PREFER_DATES_FROM="future", PREFER_DAY_OF_MONTH="last", RETURN_TIME_AS_PERIOD=True,
-    )
+
+    def ask(since: datetime) -> Any:
+        return _ask_dateparser(
+            text, since, PREFER_DATES_FROM="future", PREFER_DAY_OF_MONTH="last", RETURN_TIME_AS_PERIOD=True,
+        )
+
+    found, hour = ask(now), timedelta(hours=1)
+    if found.date_obj and found.date_obj.tzinfo:  # Today is another day there, maybe.
+        return ask(present.astimezone(found.date_obj.tzinfo).replace(tzinfo=None)).date_obj, True
     # "now" is no day, although dateparser calls it one.
-    return found.date_obj, found.period == "time" or found.date_obj == now or bool(_CLOCK_UNIT.search(text))
+    has_time = found.period == "time" or found.date_obj == now or bool(_CLOCK_UNIT.search(text))
+    if has_time and found.date_obj and ask(now + hour).date_obj == found.date_obj + hour:
+        # Such as "1 hour 30 minutes": it counts from now on, whatever a clock shows.
+        return present.astimezone(timezone.utc) + (found.date_obj - now), True
+    return found.date_obj, has_time
 
 
 def _normalize_pending_expiration(expiration: Optional[ExpirationValue]) -> Tuple[Optional[int], bool]:
     """The end of a changed order in UTC, and whether one is given at all. None with True means GTC or DAY."""
-    wanted = read_expiration(expiration)
+    wanted = read_expiration(expiration, by_date=True)  # The broker of the order is not known yet.
     return (None, False) if wanted is None else (wanted.ends, True)

@@ -182,8 +182,9 @@ class _SideNormalizedRequest(BaseModel):
 
 
 EXPIRATION_DESCRIPTION = (
-    "When a pending order ends: '2 hours', a time, a date (its end), UTC epoch seconds, DAY for the end of the trading "
-    "day, or GTC for never, which is the default."
+    "When a pending order ends: '2 hours', a time with its zone such as 2027-01-15T18:00Z, UTC epoch seconds, DAY for the "
+    "end of the trading day, or GTC for never, which is the default. A time or date (its end) without a zone counts on the "
+    "clock of CLIENT_TZ. If that is not set, only the command line takes it, on the clock of the computer."
 )
 
 

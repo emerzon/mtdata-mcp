@@ -28,8 +28,9 @@ Seen from UTC that is 2 hours ahead in winter and 3 hours in summer.
 speaks of UTC, and a few terminals do keep it.)
 
 mtdata converts every time to UTC when it leaves the terminal, and the times in
-your requests, such as the expiration of an order, back again. You only see UTC.
-Do not add an offset yourself.
+your requests back again. Answers show UTC, so do not add an offset yourself. Times in
+requests are UTC, too, if you write no zone, with one exception: the
+[end of an order](TRADING_SAFETY.md#when-a-pending-order-ends).
 
 | Your broker | `MT5_SERVER_TZ` |
 |-------------|-----------------|
@@ -136,7 +137,7 @@ forward. Crypto trades in these hours, which lie on a Sunday.
 |----------|---------|---------|
 | `MT5_SERVER_TZ` | found in the bars | The clock of the broker's server, summer time included. Also decides where trading days, weeks, and H4 bars begin. |
 | `MT5_TIME_OFFSET_MINUTES` | `0` | A fixed offset from UTC. A non-zero value overrides `MT5_SERVER_TZ`. |
-| `CLIENT_TZ` / `MT5_CLIENT_TZ` | timezone of the PC | Timezone for `--timestamp-format iso` and local texts; `CLIENT_TZ` wins if both are set. |
+| `CLIENT_TZ` / `MT5_CLIENT_TZ` | timezone of the PC | Timezone for `--timestamp-format iso`, local texts, and [ends of orders](TRADING_SAFETY.md#when-a-pending-order-ends) without a zone; `CLIENT_TZ` wins if both are set. |
 | `MTDATA_BROKER_TIME_CHECK` | `false` | Checks quotes and bars once more and reports the result in the diagnostics. |
 
 An unknown timezone name stops the start with an error. A running server does not

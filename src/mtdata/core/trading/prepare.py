@@ -961,14 +961,14 @@ def _type_filling(mt5: Any, plan: OrderPlan) -> int:
 
 
 def _set_expiration(mt5: Any, plan: OrderPlan, request: Dict[str, Any], expiration: Any) -> None:
+    flags = validation._safe_int_attr(plan.info, "expiration_mode", 0) or 15
+    kinds = [kind for kind, (_name, bit) in _EXPIRATIONS.items() if flags & 1 << bit]
     try:
-        wanted = time.read_expiration(expiration)
+        wanted = time.read_expiration(expiration, by_date="date" in kinds and "time" not in kinds)
     except time.PendingExpirationValidationError as exc:
         plan.refuse(exc.error_code, str(exc), expiration_context=dict(exc.context))
         return
-    flags = validation._safe_int_attr(plan.info, "expiration_mode", 0) or 15
-    kinds = [kind for kind, (_name, bit) in _EXPIRATIONS.items() if flags & 1 << bit]
-    kind, ends = wanted or time.PendingExpiration("gtc" if "gtc" in kinds or "day" not in kinds else "day")
+    kind, ends, zone = wanted or time.PendingExpiration("gtc" if "gtc" in kinds or "day" not in kinds else "day")
     if wanted is None and kind == "day":
         plan.warn("order_ends_today", f"The broker keeps orders for {plan.symbol} only until the end of the trading day.")
     if kind == "date" and "time" in kinds:
@@ -996,6 +996,10 @@ def _set_expiration(mt5: Any, plan: OrderPlan, request: Dict[str, Any], expirati
     plan.expiration_shown = {
         **time.expiration_preview(ends), "expiration_policy": {"time": "ends_at", "date": "ends_with_date"}.get(kind, kind),
     }
+    if zone and kind == "time":
+        plan.warn("expiration_without_zone", (
+            f"The expiration has no time zone, so it counts on the clock of {zone}: the order ends at {format_epoch_utc(ends)}."
+        ))
     clock = describe_mt5_time_normalization()
     if clock.get("clock_basis") == "assumed":
         offset = clock.get("broker_utc_offset_seconds")

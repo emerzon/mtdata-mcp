@@ -96,7 +96,7 @@ stored bars ([how](TIMESTAMPS.md#how-mtdata-finds-the-clock)).
 |----------|---------|-------------|
 | `MT5_SERVER_TZ` | found in the bars | The clock of your broker's server: `America/New_York+7` for most forex brokers, or an IANA timezone such as `Europe/London`. Handles summer time automatically. |
 | `MT5_TIME_OFFSET_MINUTES` | `0` | Fixed broker offset from UTC in minutes, at most 14 hours. A non-zero value overrides `MT5_SERVER_TZ`. |
-| `MT5_CLIENT_TZ` / `CLIENT_TZ` | auto-detect | IANA timezone of the local machine. `CLIENT_TZ` takes precedence if both are set. |
+| `MT5_CLIENT_TZ` / `CLIENT_TZ` | auto-detect | IANA timezone of the local machine. `CLIENT_TZ` takes precedence if both are set. An [end of an order](TRADING_SAFETY.md#when-a-pending-order-ends) without a zone counts on this clock, and assistants can only give one if it is set. |
 
 Explicit timezone names are validated during startup. An unknown IANA name is
 rejected with the variable name and value instead of silently changing trading

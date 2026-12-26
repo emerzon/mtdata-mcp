@@ -887,7 +887,7 @@ mtdata-cli trade_place EURUSD --volume 0.01 --order-type BUY --stop-loss 1.00 --
 | `--magic` | `trade_place`, `trade_get_open`, `trade_get_pending`, `trade_close`, `trade_history`, `trade_journal_analyze` | MT5 unsigned 64-bit magic number (`0..18446744073709551615`); zero is a valid exact filter. History and journal filtering happens before pagination and aggregation. |
 | `--require-stop-loss` | `trade_place` | Refuse an order without a stop-loss (default `true`). A take-profit is optional. |
 | `--deviation` | `trade_place`, `trade_close` | Slippage to allow, in points ([defaults and what it does](TRADING_SAFETY.md#slippage)). |
-| `--expiration` | `trade_place`, `trade_modify` | End of a pending order: `"2 hours"`, a date or time, UTC epoch seconds, `DAY`, or `GTC` for none ([more](TRADING_SAFETY.md#when-a-pending-order-ends)). |
+| `--expiration` | `trade_place`, `trade_modify` | End of a pending order: `"2 hours"`, a time (with its zone, or else on the clock of your computer), a date, UTC epoch seconds, `DAY`, or `GTC` for none ([more](TRADING_SAFETY.md#when-a-pending-order-ends)). |
 | `--idempotency-key` | `trade_place`, `trade_modify`, `trade_close` | A repeated request with the same key does not trade twice ([how it works](TRADING_SAFETY.md#trade_place)). |
 | `--target` | `trade_close` | Select `positions` (default), `pending`, or `all_exposure`. |
 | `--side` | `trade_get_open`, `trade_close`, `trade_history`, `trade_journal_analyze` | Filter by direction; `trade_close` accepts `BUY`/`LONG` and `SELL`/`SHORT` for open positions only. |
