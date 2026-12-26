@@ -21,7 +21,7 @@ The UI should not be a thin demo. It should be the default interactive surface f
 | Modular chart workspace with dedicated panels, feature hooks, and pure client helpers | Keep boundaries clear as dedicated research experiences grow |
 | Core routes and the generic Tools runner cover the documented Web API | Preserve complete route classification and add custom UI only where it improves a workflow |
 | Responsive toolbar and adaptive panels support desktop, tablet, and mobile widths | Finish keyboard, accessibility, and small-screen polish across every panel |
-| Pure Vitest coverage, strict TypeScript, typecheck, and build checks are established | Add component/e2e confidence and a frontend lint gate without slowing iteration |
+| Vitest covers helpers, panels, and the whole page with recorded answers of the API; strict TypeScript, typecheck, and build checks are established | Add a frontend lint gate without slowing iteration |
 | The API exposes a broader catalog than should become custom chart widgets | Prioritize high-value read-only research surfaces and keep mutations explicitly guarded |
 
 ---
@@ -88,12 +88,15 @@ generic tool result:
 
 | Priority | Domain | User value |
 |---|---|---|
-| P1 | Regime overlays and high-signal pattern markers | Put forecast trust and event context on the chart |
+| P1 | Regime overlays | Put forecast trust and event context on the chart |
 | P1 | Backtest result visualization | Make reliability, history sufficiency, and trade metrics easier to compare |
 | P2 | Report export / snapshot | Produce a shareable research artifact from the current workspace |
 | P2 | Screener and news discovery | Move from a watchlist to broader read-only symbol discovery |
 | P3 | Multi-forecast comparison | Compare a small, bounded set of methods without chart clutter |
 | — | Dedicated live-order UI | Out of scope until it has a separate safety-reviewed interaction design |
+
+Markers for chart patterns are not planned: in our tests, no kind of pattern told the next
+move better than a coin ([why](forecast/PATTERN_SEARCH.md)).
 
 Expansion always lands as: **backend route contract → client types → UI surface → tests → docs**.
 
@@ -111,7 +114,7 @@ Expansion always lands as: **backend route contract → client types → UI surf
 - **Usability:**
   - Keyboard: focus order, Esc closes panels/modals, `/` or `s` focuses symbol search where safe
   - Feedback: toast or inline status for long forecast/backtest jobs; never silent failure
-  - Persistence: symbol, timeframe, denoise, panel prefs in localStorage (token never persisted—already correct)
+  - Persistence: localStorage keeps what the user has changed: symbol, timeframe, clock, lines, levels, filter, indicators, forecast settings (token never persisted—already correct)
   - Accessibility: labels, `aria-*` on toggles, contrast on overlays, reduced-motion respect
 
 ### 3. Performance and perceived speed
@@ -127,11 +130,11 @@ Expansion always lands as: **backend route contract → client types → UI surf
 
 | Gap | Target |
 |---|---|
-| Tests emphasize pure lib/API helpers | Add component tests for critical panels and an optional Playwright smoke for `/app` load + symbol select |
+| New panels need tests, too | Test them in jsdom with the recorded answers in `webui/src/test`; no browser test in the repository |
 | No frontend lint in package scripts | Add ESLint (TS + React hooks) or Biome; wire `npm run lint` |
 | File-map drift as the UI grows | Keep `webui/AGENTS.md` aligned with feature hooks, panels, and pure helpers |
 | Some large hooks and panels remain | Continue extracting feature-owned state and shared UI primitives |
-| Types hand-maintained vs API | Keep `types.ts` aligned with compact Web API payloads; document any intentional subset |
+| Types hand-maintained vs API | `types.ts` names the fields that the page reads, and the typecheck compares them with recorded answers |
 | No visual regression | Not required day one; snapshot only if it pays for itself |
 | Docs | This goal + WEB_API stay the source of truth for “what the UI should expose” |
 
@@ -167,11 +170,9 @@ The inventory, route parity, responsive shell, and generic catalog bridge in
 [Tracking](#tracking) are complete. Continue in this order unless a user-facing
 defect takes priority:
 
-1. Add regime/pattern context and improve backtest reliability visualization.
-2. Finish keyboard, screen-reader, reduced-motion, and narrow-screen passes on
-   every dedicated panel.
-3. Add a frontend lint command, critical component tests, and one optional
-   browser smoke against a mocked or local API.
+1. Add regime context and improve backtest reliability visualization.
+2. Finish the reduced-motion pass and a shortcut for the symbol search.
+3. Add a frontend lint command.
 4. Audit query cancellation, long-session memory, and code-splitting; record a
    small performance budget.
 5. Add further dedicated research modules only as vertical slices: API
@@ -214,10 +215,10 @@ Use this document as the north star. Practical tracking options:
 |---|---|---|
 | 0 Inventory | Done | Coverage matrix in `docs/WEBUI_API_COVERAGE.md`; `webui/AGENTS.md` refreshed |
 | 1 Parity & reliability | Done | `/models`, health/ready chip, pivot method + S/R params, partial-failure banners |
-| 2 Responsive & modern shell | Done | Breakpoint helpers; toolbar More overflow; forecast bottom sheet / drawer; Esc closes panels/modals |
+| 2 Responsive & modern shell | Done | Panels beside the chart, sheets on phones; menus and dialogs (Radix UI) stay on the screen, take the focus and close with Esc (2026-12-25) |
 | 3 Chart research depth | Partial | On-chart EMA/RSI/MACD/volume, confluence, volume profile, idea TP/SL, read-only exposure (2026-08-18). Regime tint still later. |
 | 4 Backend feature bridge | Done | Full MCP catalog via `GET/POST /api/v1/tools*`; SPA Tools runner; watchlist radar + session strip (2026-08-18) |
-| 5 Hardening & speed | Partial | Pure unit tests + typecheck/build; no e2e CI |
+| 5 Hardening & speed | Partial | Tests of helpers, panels and the page + typecheck/build; error boundaries; a line if page and server differ. No lint yet |
 
 ---
 
