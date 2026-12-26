@@ -190,7 +190,8 @@ still waits for MetaTrader. An order, change or close that was not sent yet then
 stays unsent. The same holds if a live call had to wait for more than 30 seconds:
 it answers `error_code=cancelled_before_send` with `order_sent=false`, because the
 price may have moved and nobody may be waiting for the answer any more. A request
-that has gone out is completed, and a position that is open gets its stop. A close of
+that has gone out is completed, and a position that is open gets its stop. If the broker
+refuses an order because the price has moved, mtdata does not try it again. A close of
 several positions or orders ends where it is: the rest stays as it was, and the log of
 the server names it. Only `--target all_exposure` runs to its end, because the orders that
 it has cancelled by then may have protected your positions. After
@@ -243,7 +244,7 @@ If `success=false`, look at `error_code`, and at `remediation`, which names the 
 | `position_levels_lost` | The order added to a position on a netting account, and the position has lost its stop or target. Set them at once. |
 | `opened_instead_of_reduced` | On a netting account, the position that your order should make smaller was already smaller or gone when the order arrived, for example because its stop was hit. The order has opened a new position without a stop. Close it, or give it a stop. |
 | `price_moved_beyond_deviation` | The price moved further than you allow before the broker filled the order. Nothing was bought or sold. |
-| `position_changed` | On a netting account, the position changed while the broker asked for a new price, so the order would have done something else, such as opening a new position instead of closing the old one. Nothing was bought or sold. |
+| `position_changed` | On a netting account, the position changed while the broker asked for a new price, so the order would have done something else, such as opening a new position instead of closing the old one. Or another program kept changing a position that your order would have added to. Nothing was bought or sold. |
 | `order_not_sent` | The order did not leave your computer. |
 | `account_changed` | [Another account is logged in](#if-another-account-is-logged-in) in MetaTrader. If `order_sent=true`, that happened during the call: its requests went to the first account, so look there what has become of them. |
 | `cancelled_before_send` | Only over MCP: the call was cancelled, or had to wait too long for MetaTrader. Nothing was sent. |

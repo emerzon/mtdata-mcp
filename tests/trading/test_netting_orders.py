@@ -208,6 +208,43 @@ def test_after_a_requote_the_order_takes_over_the_stop_as_it_is_now(broker):
     assert [request["sl"] for request in broker.sent] == [1.095, 1.098] and broker.book == [("BUY", 0.6, 1.098, 1.11)]
 
 
+@pytest.mark.parametrize("requoted", [False, True])
+@pytest.mark.parametrize("change, book", [
+    ({"sl": 1.098}, ("BUY", 0.6, 1.098, 1.11)), ({"tp": 0.0}, ("BUY", 0.6, 1.095, 0.0)),
+    ({"volume": 0.3}, ("BUY", 0.4, 1.095, 1.11)),
+])
+def test_what_others_change_while_an_addition_is_checked_stays(broker, monkeypatch, change, book, requoted):
+    """The order put the old stop back, for the larger position. The answer said protected, and named the old one."""
+    others_change_it_during_the_check(broker, monkeypatch, [change])
+    broker.replies = [broker.TRADE_RETCODE_REQUOTE] if requoted else []
+    answer = place()
+    assert answer["protection_status"] == "protected" and broker.book == [book], answer
+    assert (answer["stop_loss"], answer["position_volume"]) == (book[2], book[1]) and len(broker.sent) == 1 + requoted
+
+
+def test_a_position_that_keeps_changing_is_not_enlarged(broker, monkeypatch):
+    others_change_it_during_the_check(broker, monkeypatch, [{"sl": 1.09 + step / 1000} for step in range(1, 9)])
+    answer = place()
+    assert (answer["error_code"], answer["retryable"]) == ("position_changed", True) and not broker.sent
+
+
+def test_a_stop_that_is_removed_while_an_addition_is_checked_stops_the_order(broker, monkeypatch):
+    """The order brought it back."""
+    others_change_it_during_the_check(broker, monkeypatch, [{"sl": 0.0}])
+    assert place()["error_code"] == "position_without_stop_loss" and not broker.sent
+
+
+def others_change_it_during_the_check(broker, monkeypatch, changes):
+    """Another program changes the position between mtdata's first look at it and the request."""
+    changes, check = iter(changes), broker.order_check
+
+    def order_check(request):
+        broker._change(1001, **next(changes, {}))
+        return check(request)
+
+    monkeypatch.setattr(broker, "order_check", order_check)
+
+
 def test_an_order_that_closes_a_position_opens_none_if_it_is_gone_after_a_requote(broker):
     broker.replies = [requoted_while(broker, lambda: broker.hit_stop(1001))]
     answer = place(order_type="SELL", volume=0.5, require_stop_loss=False)

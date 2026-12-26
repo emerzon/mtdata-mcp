@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time as _stdlib_time
 from contextlib import suppress
 from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
+from ...shared.request_context import cancelled_after_first_order
 from ...utils.mt5 import ORDER_NOT_SENT, broker_now_epoch
 from ...utils.mt5_enums import deal_entry_action
 from ...utils.time import format_epoch_utc
@@ -29,7 +31,7 @@ from .outcome import (
 from .prepare import _OPPOSITE, OrderPlan, name_the_quote, prepare_order, refusal
 from .protection import protect_fill
 from .refusals import explain_refusal
-from .safety import _estimate_order_risk_currency
+from .safety import _estimate_order_risk_currency, _resolve_existing_symbol_net
 
 logger = logging.getLogger(__name__)
 _TRADE_DECISION_LOCK = threading.RLock()
@@ -109,7 +111,7 @@ def _place(send: Callable[..., Dict[str, Any]], gateway: Optional[MT5TradingGate
     # one process-wide critical section so concurrent tool calls cannot spend
     # the same exposure or wallet-risk headroom.
     with _TRADE_DECISION_LOCK:
-        plan = prepare_order(mt5, **wanted)
+        plan = _prepare(mt5, wanted)
         answer = refusal(plan.problems) if plan.problems else send(mt5, plan, wanted)
     refused = plan.problems or answer.get("order_accepted") is False or answer.get("order_sent") is False
     if plan.switched_on and refused:  # Nobody needs its quotes then.
@@ -121,6 +123,29 @@ def _place(send: Callable[..., Dict[str, Any]], gateway: Optional[MT5TradingGate
 def _prepare_order_gateway(
     gateway: Optional[MT5TradingGateway] = None,
 ) -> tuple[Optional[MT5TradingGateway], Optional[Dict[str, Any]]]:
+def _prepare(mt5: Any, wanted: Dict[str, Any]) -> OrderPlan:
+    """Check the order. One that adds to a netting position sends the levels of that along, so nobody may move them now."""
+    for _attempt in range(3):
+        plan = prepare_order(mt5, **wanted)
+        if plan.problems or plan.effect != "increases" or _is_as_planned(mt5, plan):
+            return plan
+    plan.refuse(
+        "position_changed", f"Another program keeps changing the {plan.symbol} position, so nothing was sent.",
+        "Try again in a moment.", retryable=True,
+    )
+    return plan
+
+
+def _is_as_planned(mt5: Any, plan: OrderPlan) -> bool:
+    """Look again right before the send whether the position still has the volume and the levels that the order was made for."""
+    rows = mt5.positions_get(symbol=plan.symbol) or ()
+    side, volume = _resolve_existing_symbol_net(symbol=plan.symbol, existing_positions=rows)
+    if side != plan.side or not math.isclose(volume, plan.held_volume, abs_tol=1e-9):
+        return False
+    levels = dict(zip(("sl", "tp"), validation._position_protection_levels(rows[0])))
+    return {name: level for name, level in levels.items() if level is not None} == plan.kept_levels
+
+
     mt5 = create_trading_gateway(gateway=gateway)
     connection_error = trading_connection_error(mt5)
     return (None, connection_error) if connection_error is not None else (mt5, None)
@@ -136,7 +161,13 @@ def _send_market_order(mt5: Any, plan: OrderPlan, wanted: Dict[str, Any]) -> Dic
     def refresh_price(request: Dict[str, Any], _refusal: Any) -> bool:
         """After a requote, check the order again. The allowed slippage counts from the first quote."""
         nonlocal plan
-        again = prepare_order(mt5, **wanted)
+        if cancelled_after_first_order():  # Nothing is open yet, so nobody needs another try.
+            stopped.update(
+                success=False, error="The client cancelled the call before the broker took the order. Nothing was bought or sold.",
+                error_code="cancelled_by_client", remediation="Send the order again if you still want it.",
+            )
+            return False
+        again = _prepare(mt5, wanted)
         if not again.problems and again.effect != plan.effect:
             again.refuse(
                 "position_changed", f"The {plan.symbol} position has changed in the meantime, so the order would do something else.",
