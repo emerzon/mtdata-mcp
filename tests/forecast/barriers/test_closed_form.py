@@ -10,7 +10,7 @@ from mtdata.forecast.barriers_probabilities import (
 )
 from mtdata.forecast.monte_carlo import gbm_single_barrier_upcross_prob
 
-from ._helpers import RESEARCH, SHARED, walk
+from ._helpers import RESEARCH, SHARED, by_the_clock, walk
 
 
 @pytest.mark.parametrize("direction", ["long", "short"])
@@ -49,8 +49,19 @@ def test_more_volatility_is_no_trend_of_its_own(market):
         forecast_barrier_closed_form("BTCUSD", barrier=120, params=params, **RESEARCH) for params in ({}, {"sigma": 2.0})
     )
     assert wild["trend_pct_per_bar"] == pytest.approx(calm["trend_pct_per_bar"])
-    # A yearly volatility is scaled to the coming hours, which hardly differ here.
-    assert wild["sigma_annual"] == pytest.approx(2.0, rel=0.05) and wild["prob_hit"] > calm["prob_hit"]
+    assert wild["sigma_annual"] == pytest.approx(2.0) and wild["prob_hit"] > calm["prob_hit"]
+
+
+@pytest.mark.parametrize(("last_hour", "level"), [(11, 101), (23, 100.2)])
+def test_the_yearly_numbers_of_an_answer_give_the_same_odds_again(market, last_hour, level):
+    """A given sigma stands for an average bar. The answer named the volatility of the coming hours: for US500 before New
+    York opens, a level with odds of 30% had 52% with that number."""
+    market(by_the_clock(last_hour))
+    first = forecast_barrier_closed_form("BTCUSD", barrier=level, **RESEARCH)
+    yearly = {"mu": first["mu_annual"], "sigma": first["sigma_annual"]}
+    again = forecast_barrier_closed_form("BTCUSD", barrier=level, params=yearly, **RESEARCH)
+    assert 0.01 < first["prob_hit"] < 0.99 and again["prob_hit"] == pytest.approx(first["prob_hit"])
+    assert (again["mu_annual"], again["sigma_annual"]) == pytest.approx(tuple(yearly.values()))
 
 
 @pytest.mark.parametrize(("factor", "side"), [(1.0, "at_spot"), (1.05, "upper"), (0.95, "lower")])

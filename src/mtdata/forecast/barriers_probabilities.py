@@ -276,7 +276,9 @@ def forecast_barrier_closed_form(
             "reference_price": market.costs.entry_price, "reference_price_source": market.source,
             "simulation_reference_price": closing,
             "trend_pct_per_bar": 100 * inputs.price_drift, "volatility_pct_per_bar": 100 * inputs.sigma,
-            "mu_annual": inputs.mu * bars_per_year, "sigma_annual": inputs.sigma * bars_per_year**0.5,
+            "mu_annual": inputs.mu * bars_per_year,
+            # That of an average bar, like the sigma of a request. So passing both on gives the same odds.
+            "sigma_annual": inputs.sigma / history.liveliness(horizon) * bars_per_year**0.5,
             "bars_per_year": float(bars_per_year), "annualization_basis": annualization_basis,
             "warnings": market.warnings,
         })
