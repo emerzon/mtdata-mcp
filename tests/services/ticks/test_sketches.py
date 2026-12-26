@@ -29,6 +29,15 @@ def test_as_many_ticks_as_asked_for(ticks, method, points):
     assert found["columns"][:2] == ["bid", "ask"] and not {"target_points", "per_column_target"} & set(found)
 
 
+@pytest.mark.parametrize("simplify", [{"mode": "select"}, {"mode": "approximate"}])
+@pytest.mark.parametrize("detail", ["compact", "standard"])
+def test_ticks_that_need_no_shortening_say_so(ticks, simplify, detail):
+    answer = ticks.ticks(limit=100, simplify=simplify, detail=detail)
+    assert len(answer["data"]) == 100 and answer["simplified"] is False
+    assert answer["simplify_note"].startswith("All 100 rows are shown, because simplify keeps up to 200.")
+    assert "simplify_note" not in ticks.ticks(limit=100, detail=detail)
+
+
 def test_ratio_and_distance_work_for_ticks_as_well(ticks):
     """A distance was followed by a cut to 200 rows, which nobody had asked for."""
     assert len(ticks.ticks(limit=600, simplify={"ratio": 0.1})["data"]) == 60

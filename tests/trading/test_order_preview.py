@@ -88,7 +88,7 @@ def bars_with_spread(broker, points):
     broker.bars["EURUSD", 1]["spread"] = np.where(np.arange(1499) % 3, points, 0)
 
 
-@pytest.mark.parametrize("spread, usual, warned", [(46, 1, True), (46, 12, False), (8, 0, False), (10, 1, True)])
+@pytest.mark.parametrize("spread, usual, warned", [(46, 1, True), (46, 0, True), (46, 12, False), (8, 0, False), (10, 1, True)])
 def test_a_spread_far_above_the_usual_one_is_named(monkeypatch, spread, usual, warned):
     """In the hour after the daily break an order costs many times as much as at other times."""
     broker = Broker().add(spread=spread).install(monkeypatch)
@@ -96,7 +96,9 @@ def test_a_spread_far_above_the_usual_one_is_named(monkeypatch, spread, usual, w
     warnings = preview(volume=1.0, stop_loss=1.095, take_profit=1.11).get("warnings", ())
     messages = [row["message"] for row in warnings if row["code"] == "wide_spread"]
     assert bool(messages) is warned
-    if spread == 46 and warned:
+    if usual == 0 and warned:
+        assert "came down to 0. This order" in messages[0]  # "0 or less" is no spread.
+    elif spread == 46 and warned:
         assert "The spread is 46 points. In most minutes of the last day it came down to 1 or less. This order costs about 45.00 more" in messages[0]
 
 

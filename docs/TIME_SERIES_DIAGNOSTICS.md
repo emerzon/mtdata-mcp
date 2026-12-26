@@ -174,6 +174,6 @@ stationary, too.
 - **Three tests:** ADF and Phillips-Perron (`pp`) ask whether the series could be a random walk, and KPSS asks whether it
   could be stationary. So they check each other. `--tests adf,kpss` leaves one out. `pp` needs the Python package `arch`.
 - **`p_value_bound`:** the p-values of KPSS come from a table that ends at 0.01 and 0.1. `>0.1` means that the real value is
-  larger, so nothing speaks against a stationary series.
+  larger, so nothing speaks against a stationary series. ADF and Phillips-Perron give `<0.0001` where their own table ends.
 - `--trend ct` allows for a straight trend around which the series may vary. `--significance 0.01` asks for clearer evidence.
 - `--lookback` takes 500 bars by default and needs at least 21. Longer histories give clearer answers.

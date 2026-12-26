@@ -126,6 +126,7 @@ _COMPACT_TICK_TOP_LEVEL_FIELDS = (
     "suggestion",
     "simplified",
     "simplify",
+    "simplify_note",
     "query_applied",
     "history_window_truncated",
     "history_window_limit_days",
@@ -2388,7 +2389,7 @@ def _tick_valid_spread_sample_pct(payload: Dict[str, Any]) -> Optional[float]:
     return round((float(valid) / float(total)) * 100.0, 2)
 
 
-def _compact_tick_quality(payload: Dict[str, Any]) -> Any:
+def _compact_tick_quality(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     notes: List[str] = []
     data_quality = payload.get("data_quality")
     total = None
@@ -2415,17 +2416,10 @@ def _compact_tick_quality(payload: Dict[str, Any]) -> Any:
     warnings = payload.get("warnings")
     if not notes and isinstance(warnings, list) and warnings:
         notes.append(f"warnings={len(warnings)}")
-    if valid is not None and total is not None:
-        quality: Dict[str, Any] = {
-            "valid_spread_ticks": valid,
-            "ticks_total": total,
-        }
-        if notes:
-            quality["notes"] = "; ".join(notes)
-        return quality
+    counts = {"valid_spread_ticks": valid, "ticks_total": total} if valid is not None and total is not None else {}
     if notes:
-        return "; ".join(notes)
-    return "ok" if quote_only else None
+        return {"status": "limited", **counts, "notes": "; ".join(notes)}
+    return {"status": "ok", **counts} if counts or quote_only else None
 
 
 def _as_nonnegative_int(value: Any) -> Optional[int]:

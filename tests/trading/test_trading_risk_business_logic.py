@@ -366,6 +366,8 @@ def test_the_short_answer_begins_with_the_size() -> None:
             "sl_distance_pct": 8.0,
             "reward_risk_ratio": 2.0,
         },
+        "empty": True,
+        "status": "no_open_positions",
         "message": "No open positions or pending orders in the analyzed scope.",
         "account": {"equity": 1000.0, "currency": "USD", "margin_free": 0.0},
     }
@@ -571,6 +573,8 @@ def test_an_empty_book_gives_a_short_answer_without_advice_about_sizes(symbol, i
     del out["as_of"], out["source"]
     assert out == {
         "success": True,
+        "empty": True,
+        "status": "no_open_positions",
         "message": f"{nothing} in the analyzed scope.",
         "account": {"equity": 1000.0, "currency": "USD", "margin_free": 0.0},
     }

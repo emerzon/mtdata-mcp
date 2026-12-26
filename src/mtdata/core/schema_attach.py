@@ -151,7 +151,7 @@ def _set_simplify_param(
     params["simplify"] = {
         "description": (
             "Return fewer rows: a method such as lttb, or {\"method\":\"lttb\",\"points\":100}. "
-            "true picks the method itself, false switches this off."
+            "true picks the method itself and keeps up to 200 rows, false switches this off."
         ),
         "anyOf": options,
         "examples": ["lttb", {"method": "lttb", "points": 100}, True],

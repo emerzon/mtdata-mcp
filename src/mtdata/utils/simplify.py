@@ -45,6 +45,13 @@ def complete_simplify_spec(simplify: Dict[str, Any], rows: int) -> Dict[str, Any
     return spec
 
 
+def nothing_left_out(spec: Dict[str, Any], rows: int) -> Dict[str, Any]:
+    """What an answer says if it was to be shortened and has all its rows."""
+    points = spec.get("points")
+    why = f"simplify keeps up to {points}. Set fewer points for fewer rows" if points and rows <= points else "these settings leave none out"
+    return {"simplified": False, "simplify_note": f"All {rows} rows are shown, because {why}."}
+
+
 def _corners(x: np.ndarray, y: np.ndarray, points: Optional[int], epsilon: float) -> List[int]:
     """Ramer, Douglas and Peucker: keep the row that is furthest from the line through its neighbours, and look again.
 

@@ -54,7 +54,12 @@ from ...utils.quote import (
     tick_epoch,
 )
 from ...utils.quote import tick_value as _tick_field_value
-from ...utils.simplify import choose_shared_rows, complete_simplify_spec, simplify_rows
+from ...utils.simplify import (
+    choose_shared_rows,
+    complete_simplify_spec,
+    nothing_left_out,
+    simplify_rows,
+)
 from ...utils.statistics import (
     sample_mean,
 )
@@ -1197,6 +1202,8 @@ def fetch_ticks(  # noqa: C901
             if simplify_meta is not None and original_count > len(rows):
                 payload["simplified"] = True
                 payload["simplify"] = {**simplify_meta, "columns": list(sketched)}
+            else:
+                payload.update(nothing_left_out(spec, original_count))
             _add_tick_data_quality(payload)
             _add_tick_last_quality(payload)
             _add_tick_context_fields(payload)
@@ -1293,6 +1300,8 @@ def fetch_ticks(  # noqa: C901
                 "mode": spec["mode"], "method": spec["method"], **sizes, "columns": list(sketched),
                 "original_rows": original_count, "returned_rows": len(rows),
             }
+        elif spec:
+            payload.update(nothing_left_out(spec, original_count))
         return _normalize_tick_missing_values(payload)
     except Exception as e:
         return {"error": f"Error getting ticks: {str(e)}"}

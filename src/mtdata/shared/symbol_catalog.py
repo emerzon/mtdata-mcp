@@ -672,13 +672,16 @@ _COMMON_QUOTE_CURRENCIES = (
 )
 
 def _infer_symbol_base_from_name(symbol_name: Any, quote_currency: Any) -> Optional[str]:
-    name = re.sub(r"[^A-Z0-9]", "", str(symbol_name or "").upper())
+    # What follows a separator names a variant of the contract, as in XAUUSD-24_7.
+    name = re.sub(r"[^A-Z0-9]", "", re.sub(r"(?<=[A-Z]{6})[-._].*", "", str(symbol_name or "").upper()))
     quote = str(quote_currency or "").strip().upper()
     if not name or quote not in _COMMON_QUOTE_CURRENCIES:
         return None
     if not name.endswith(quote):
         return None
     base = name[: -len(quote)]
+    if base in _METAL_CODES:
+        return base
     for crypto_base in CRYPTO_SYMBOL_HINTS:
         if base == crypto_base or base.endswith(crypto_base):
             return crypto_base

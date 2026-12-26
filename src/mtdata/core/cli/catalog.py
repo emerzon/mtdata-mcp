@@ -7,7 +7,7 @@ catalog against drift from the dynamically registered MCP tools.
 from __future__ import annotations
 
 import os
-from difflib import get_close_matches
+from difflib import SequenceMatcher, get_close_matches
 from typing import Any, Collection, Sequence
 
 from mtdata.shared.error_envelope import build_error_payload
@@ -162,9 +162,19 @@ def split_global_options(argv: Sequence[str]) -> tuple[list[str], list[str]]:
 
 
 def similar_commands(name: str, known: Collection[str] | None = None) -> list[str]:
-    """Commands with a name like this one."""
-    names = sorted({*CLI_COMMAND_NAMES, "shell"} if known is None else known)
-    return get_close_matches(name.lower().replace("-", "_"), names, n=3, cutoff=0.45)
+    """Commands that are spelled nearly like this one, or that have a word in common with it."""
+    wanted = name.lower().replace("-", "_")
+    alike = {
+        known_name: SequenceMatcher(None, known_name, wanted).ratio()
+        for known_name in ({*CLI_COMMAND_NAMES, "shell"} if known is None else known)
+    }
+    words = [word for word in wanted.split("_") if len(word) > 2]
+    # Without a common word, a likeness of 0.5 is chance: frobnicate was taken for report_generate.
+    near = [
+        item for item in alike
+        if alike[item] >= 0.6 or any(get_close_matches(word, item.split("_"), cutoff=0.8) for word in words)
+    ]
+    return sorted(near, key=lambda item: (-alike[item], item))[:3]
 
 
 def unknown_command_error(name: str, program: str) -> dict[str, Any]:

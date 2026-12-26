@@ -217,6 +217,18 @@ def test_unknown_command_candles_suggests_data_fetch_candles(capsys):
     assert "Did you mean: data_fetch_candles" in captured.out
 
 
+@pytest.mark.parametrize("typed, meant", [
+    ("ticks", "data_fetch_ticks"), ("forcast_generate", "forecast_generate"), ("place-order", "trade_place"),
+    ("list_symbols", "symbols_list"), ("frobnicate", None), ("notacommand", None),
+])
+def test_a_command_is_suggested_only_if_it_resembles_the_typed_one(typed, meant):
+    """frobnicate was taken for report_generate."""
+    from mtdata.core.cli.catalog import similar_commands
+
+    found = similar_commands(typed)
+    assert (meant in found) if meant else not found
+
+
 def test_unknown_command_path_does_not_import_cli_api(capsys):
     from mtdata.core.cli import main
 

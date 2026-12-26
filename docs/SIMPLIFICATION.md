@@ -48,7 +48,7 @@ The size is up to you. One of these is enough:
 A setting that would change nothing is refused, so you never get another sketch than the one you asked for.
 
 The answer has `simplified: true` and a block `simplify` with the mode, the method, the settings that were used,
-`original_rows`, and `returned_rows`.
+`original_rows`, and `returned_rows`. If no row was left out, it has `simplified: false`, and `simplify_note` says why.
 
 ---
 

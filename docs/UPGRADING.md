@@ -277,7 +277,8 @@ day, month, or year that it names; "Dec 4" used to be its first moment. Dates wi
 | `portfolio_mark_unusable` because a market is closed, for example on weekends | no error any more: the last quotes count, with the warning `market_closed` |
 
 **Fields.** `market_ticker`, `data_fetch_ticks`, `symbols_list`, and `market_depth_fetch` have the same as
-before. Those of the order tools are [above](#fields-of-the-order-tools).
+before, except for `quality` in the short answer of `data_fetch_ticks`: it was a text or an object, and is always an
+object with `status` now. Those of the order tools are [above](#fields-of-the-order-tools).
 
 | Tool | Before | Now |
 |------|--------|-----|

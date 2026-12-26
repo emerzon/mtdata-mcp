@@ -33,7 +33,12 @@ def test_a_short_answer_stays_as_it_is(market, mode):
     """150 candles are fewer than the 200 points of the default. Some buckets still held two of them."""
     market = market()
     market.load("EURUSD", "H1", 20)
-    assert market.ask(limit=150, simplify={"mode": mode})["data"] == market.ask(limit=150)["data"]
+    answer, whole = market.ask(limit=150, simplify={"mode": mode}), market.ask(limit=150)
+    assert answer["data"] == whole["data"]
+    # It said nothing, as if the option had been overlooked.
+    assert answer["simplified"] is False and "simplify" not in answer
+    assert answer["simplify_note"].startswith("All 150 rows are shown, because simplify keeps up to 200.")
+    assert not {"simplified", "simplify_note"} & whole.keys()
 
 
 def test_fewer_rows_are_no_shortfall(market):

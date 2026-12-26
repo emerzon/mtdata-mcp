@@ -12,7 +12,7 @@ from mtdata.analytics.requests import MarketMicrostructureRequest
 
 from ..services.data_service import TicksUnavailable
 from ..shared.market_units import forex_points_per_pip
-from ..utils.coercion import finite_real
+from ..utils.coercion import finite_real, round_significant
 from ..utils.freshness import (
     closed_session_context,
     forex_closure_window,
@@ -31,7 +31,11 @@ from ..utils.quote import (
     tick_value,
 )
 from ..utils.tick_flags import TRADE_FLAGS
-from ..utils.time import format_datetime_utc, format_epoch_utc
+from ..utils.time import (
+    format_datetime_utc,
+    format_epoch_utc,
+    format_observation_utc,
+)
 from ..utils.utils import (
     validate_historical_range,
 )
@@ -101,14 +105,16 @@ def _time_buckets(millis: pd.Series, quotes: pd.DataFrame, seconds: int) -> List
     return [
         {
             "bucket": int(number),
-            "start": format_epoch_utc(row.first / 1000, timespec="auto"),
-            "end": format_epoch_utc(row.last / 1000, timespec="auto"),
+            "start": format_observation_utc(row.first / 1000),
+            "end": format_observation_utc(row.last / 1000),
             "start_epoch": row.first / 1000,
             "end_epoch": row.last / 1000,
             "ticks": int(row.ticks),
             "quotes": int(row.quotes) if row.quotes > 0 else 0,
             "mid_return_observations": int(row.observations) if row.observations > 0 else 0,
-            "ticks_per_second": (row.ticks - 1) * 1000 / (row.last - row.first) if row.last > row.first else None,
+            "ticks_per_second": (
+                round_significant((row.ticks - 1) * 1000 / (row.last - row.first)) if row.last > row.first else None
+            ),
             "spread_median": finite_real(row.median),
             "spread_p95": finite_real(row.p95),
             "mid_log_return_std_per_quote_update": finite_real(row.deviation) if row.observations > 1 else None,
@@ -253,7 +259,7 @@ def analyze_microstructure(  # noqa: C901
             "max_ticks": int(request.max_ticks),
             "truncated": bool(truncated),
             "last_tick_time": (
-                format_epoch_utc(last_tick_epoch, timespec="auto")
+                format_observation_utc(last_tick_epoch)
                 if last_tick_epoch is not None
                 else None
             ),
@@ -339,7 +345,7 @@ def analyze_microstructure(  # noqa: C901
     )
     elapsed_ms = millis - millis.iloc[0]
     duration = float(elapsed_ms.iloc[-1]) / 1000
-    tick_rate = (len(df) - 1) / duration if duration > 0 else None
+    tick_rate = round_significant((len(df) - 1) / duration) if duration > 0 else None
     requested_duration = max(0.0, float((end - start).total_seconds()))
     temporal_coverage_pct = (
         min(100.0, (duration / requested_duration) * 100.0)
@@ -418,7 +424,7 @@ def analyze_microstructure(  # noqa: C901
         "requested_end": format_datetime_utc(end),
         "requested_duration_seconds": requested_duration,
         "observed_duration_seconds": duration,
-        "temporal_coverage_pct": temporal_coverage_pct,
+        "temporal_coverage_pct": round(temporal_coverage_pct, 2),
         "observed_start_epoch": float(df["epoch"].iloc[0]),
         "observed_end_epoch": float(df["epoch"].iloc[-1]),
     }
@@ -487,13 +493,11 @@ def analyze_microstructure(  # noqa: C901
                 "tick_rate_basis": "broker_tick_updates_per_second",
                 spread_key: {
                     "latest": _round_execution_stat(latest_spread),
-                    "latest_as_of": format_epoch_utc(latest_quote_epoch, timespec="auto"),
+                    "latest_as_of": format_observation_utc(latest_quote_epoch),
                     "spread_valid": latest_spread_quality == "two_sided",
                     "spread_quality": latest_spread_quality,
                     "raw_update_quality": latest_quote["raw_update_quality"],
-                    "raw_update_as_of": format_epoch_utc(
-                        float(latest_quote["raw_update_epoch"]), timespec="auto",
-                    ),
+                    "raw_update_as_of": format_observation_utc(float(latest_quote["raw_update_epoch"])),
                     "recent_5m_median": _round_execution_stat(
                         recent_spreads.median() if len(recent_spreads) else None
                     ),
@@ -515,8 +519,8 @@ def analyze_microstructure(  # noqa: C901
                 },
             },
             "observed_window": {
-                "start": format_epoch_utc(float(df["epoch"].iloc[0]), timespec="auto"),
-                "end": format_epoch_utc(float(df["epoch"].iloc[-1]), timespec="auto"),
+                "start": format_observation_utc(float(df["epoch"].iloc[0])),
+                "end": format_observation_utc(float(df["epoch"].iloc[-1])),
             },
             "units": {
                 "ticks_per_second": "broker_tick_updates_per_second",

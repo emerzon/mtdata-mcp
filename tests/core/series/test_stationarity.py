@@ -64,4 +64,12 @@ def test_the_end_of_the_table_is_a_bound_and_no_warning(pair):
     row = next(row for row in _ask(target="close")["items"] if row["test"] == "kpss")
     assert (row["p_value"], row["p_value_bound"]) == (0.01, "<0.01")
     assert "warnings" not in _ask()
-    assert all("p_value_bound" not in row for row in _ask()["items"] if row["test"] != "kpss")
+
+
+
+def test_no_p_value_is_exactly_zero(pair):
+    """ADF and Phillips-Perron gave 0.0 for a statistic beyond the end of their table."""
+    rows = {row["test"]: row for row in _ask()["items"]}
+    for test in ("adf", "pp"):
+        assert (rows[test]["p_value"] == 0) is (rows[test].get("p_value_bound") == "<0.0001")
+    assert rows["adf"]["p_value_bound"] == "<0.0001"

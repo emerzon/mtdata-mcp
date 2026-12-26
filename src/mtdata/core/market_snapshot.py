@@ -625,6 +625,8 @@ def _snapshot_summary_payload(sections: Dict[str, Any]) -> Dict[str, Any]:  # no
         out["pattern_is_signal"] = False
         rows = patterns.get("patterns")
         if isinstance(rows, list) and rows:
+            if out.get("pattern_count", 0) > len(rows):
+                out["patterns_shown"] = len(rows)
             out["patterns"] = rows
     if isinstance(regime, dict):
         compact_regime = {key: regime[key] for key in ("current_regime", "trend") if key in regime}

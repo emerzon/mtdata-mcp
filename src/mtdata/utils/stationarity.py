@@ -45,6 +45,13 @@ def _verified_counts(test: str, samples: Any, lags: Any, observations: int) -> t
     return n, lag
 
 
+def _p_value_bound(test: str, p: float | None) -> str | None:
+    """What is known if the table behind the p-value ends before the statistic. No p-value is exactly 0."""
+    if test == "kpss":
+        return _KPSS_BOUNDS.get(p)
+    return "<0.0001" if p == 0 else None
+
+
 def stationarity_result(
     test: str, statistic: Any, p_value: Any, samples: int, alpha: float,
     *, lags: int, observations: int, critical_values: Any = None,
@@ -72,7 +79,7 @@ def stationarity_result(
         "test": test,
         "statistic": round(stat, 6) if stat is not None else None,
         "p_value": round_significant(p, 3) if p is not None else None,
-        **({"p_value_bound": _KPSS_BOUNDS[p]} if test == "kpss" and p in _KPSS_BOUNDS else {}),
+        **({"p_value_bound": bound} if (bound := _p_value_bound(test, p)) else {}),
         "samples": samples,
         "lags": lags,
         "stationary": vote,

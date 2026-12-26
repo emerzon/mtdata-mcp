@@ -128,7 +128,7 @@ from ...utils.ohlcv import (
     validate_and_clean_ohlcv_frame,
 )
 from ...utils.quote import tick_epoch
-from ...utils.simplify import complete_simplify_spec, simplify_rows
+from ...utils.simplify import complete_simplify_spec, nothing_left_out, simplify_rows
 from ...utils.time import (
     _format_time_minimal,
     _format_time_minimal_local,
@@ -2134,9 +2134,8 @@ def fetch_candles(  # noqa: C901
         simplify_meta = None
         if simplify is not None:
             try:
-                df, simplify_meta = simplify_rows(
-                    df, complete_simplify_spec(simplify, original_rows), bar_seconds=int(expected_bar_seconds),
-                )
+                simplify_spec = complete_simplify_spec(simplify, original_rows)
+                df, simplify_meta = simplify_rows(df, simplify_spec, bar_seconds=int(expected_bar_seconds))
             except ValueError as exc:
                 return build_error_payload(
                     str(exc), code="invalid_input", operation="data_fetch_candles", details={"parameter": "simplify"},
@@ -2403,6 +2402,8 @@ def fetch_candles(  # noqa: C901
             client_tz=client_tz,
             fallback="local",
         )
+        if simplify is not None and simplify_meta is None:
+            payload.update(nothing_left_out(simplify_spec, original_rows))
         if simplify_meta is not None:
             payload["simplified"] = True
             averages = [name for name in simplify_meta.pop("segment_mean_columns", ()) if name in headers]

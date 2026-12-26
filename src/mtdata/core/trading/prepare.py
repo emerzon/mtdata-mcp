@@ -525,7 +525,7 @@ def _compare_spread(mt5: Any, plan: OrderPlan, quote: Dict[str, float]) -> None:
         stop_loss=entry - (now - usual) * point,
     )[0]
     plan.warn("wide_spread", (
-        f"The spread is {now:.0f} points. In most minutes of the last day it came down to {usual:.0f} or less."
+        f"The spread is {now:.0f} points. In most minutes of the last day it came down to {usual:.0f}{' or less' if usual > 0 else ''}."
         + (f" This order costs about {extra:,.2f} more than at such a moment." if extra else "")
         + " Consider waiting, or a limit order."
     ))

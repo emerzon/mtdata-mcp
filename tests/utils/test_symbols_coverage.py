@@ -1850,3 +1850,16 @@ class TestSymbolsDescribe:
             "swap_mode",
         ):
             assert raw_key not in compact
+
+
+@pytest.mark.parametrize("name, base, inferred", [
+    ("XAUUSD-24_7", "USD", "XAU"), ("BTCUSD", "USD", "BTC"), ("BTCUSD.r", "USD", "BTC"), ("XAGUSD", "XAG", None),
+    ("TSLA.NAS-24", "USD", None), ("EURUSD.r", "EUR", None),
+])
+def test_the_base_of_a_variant_is_read_from_its_name(name, base, inferred):
+    """The broker says that gold which trades on weekends is made of dollars. Only coins were corrected."""
+    from mtdata.shared.symbol_catalog import _add_symbol_currency_diagnostics
+
+    row = {"symbol": name, "currency_base": base, "currency_profit": "USD"}
+    _add_symbol_currency_diagnostics(row)
+    assert row.get("currency_base_inferred") == inferred

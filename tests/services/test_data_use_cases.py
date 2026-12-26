@@ -2229,7 +2229,7 @@ def test_run_data_fetch_ticks_compact_prunes_row_diagnostics():
         },
         "volume_fields": ["volume", "volume_real"],
         "quote_completeness_pct": 50.0,
-        "quality": "partial_quotes=1/2; last=unavailable",
+        "quality": {"status": "limited", "notes": "partial_quotes=1/2; last=unavailable"},
         "warnings": [
             "Some tick snapshots omitted a bid or ask value.",
             "Broker tick data did not provide a usable last price; last is null.",
@@ -2531,7 +2531,7 @@ def test_run_data_fetch_ticks_compact_summarizes_quality_without_verbose_warning
         },
     )
 
-    assert result["quality"] == "partial_quotes=3/5; last=unavailable"
+    assert result["quality"] == {"status": "limited", "notes": "partial_quotes=3/5; last=unavailable"}
     assert result["quote_completeness_pct"] == 40.0
     assert result["data"][3]["mid"] == 1.10006
     assert result["data"][4]["mid"] == 1.10007
@@ -2576,7 +2576,7 @@ def test_run_data_fetch_ticks_compact_marks_normal_quote_only_feed_ok():
     )
 
     assert result["feed_tier"] == "quote_only"
-    assert result["quality"] == "ok"
+    assert result["quality"] == {"status": "ok"}
     assert "last_unavailable" not in result
     assert "warnings" not in result
 
@@ -2611,11 +2611,11 @@ def test_run_data_fetch_ticks_compact_quality_uses_valid_spreads_not_field_prese
     assert result["valid_spread_sample_pct"] == 25.0
     assert result["spread_quality_basis"] == "valid_two_sided_quote_snapshots"
     assert result["quality"] == {
+        "status": "limited",
         "valid_spread_ticks": 1,
         "ticks_total": 4,
         "notes": "valid_spreads=1/4",
     }
-    assert result["quality"] != "ok"
     eligible = sum(
         1
         for row in result["data"]
@@ -2657,6 +2657,7 @@ def test_run_data_fetch_ticks_compact_downgrades_one_crossed_quote_in_three():
     assert result["valid_spread_sample_pct"] == 66.67
     assert result["spread_quality_basis"] == "valid_two_sided_quote_snapshots"
     assert result["quality"] == {
+        "status": "limited",
         "valid_spread_ticks": 2,
         "ticks_total": 3,
         "notes": "valid_spreads=2/3",
