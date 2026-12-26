@@ -94,8 +94,21 @@ def test_a_date_needs_no_zone_if_the_broker_has_days_of_its_own(monkeypatch, clo
         assert "expiration_without_zone" not in codes(answer)
 
 
-@pytest.mark.parametrize("end, ends", [("18:00 UTC", "2026-12-22T18:00:00Z"), ("tomorrow 17:00 UTC", "2026-12-23T17:00:00Z")])
-def test_a_time_with_a_zone_counts_from_the_date_there(clocks, end, ends):
-    """In Tokyo it is the next day already, so the order ended 24 hours later."""
-    clocks(computer="Asia/Tokyo")
+@pytest.mark.parametrize("computer", ["Asia/Tokyo", "America/Los_Angeles"])
+@pytest.mark.parametrize("end, ends", [
+    ("18:00 UTC", "2026-12-22T18:00:00Z"), ("17:00 +02:00", "2026-12-22T15:00:00Z"), ("15:00 +02:00", "2026-12-23T13:00:00Z"),
+    ("23:30 UTC+9", "2026-12-22T14:30:00Z"), ("8:00 GMT+9", "2026-12-22T23:00:00Z"), ("tomorrow 17:00 UTC", "2026-12-23T17:00:00Z"),
+    ("tomorrow 9:00 +12:00", "2026-12-23T21:00:00Z"),
+])
+def test_a_time_with_a_zone_counts_from_the_present_there(clocks, computer, end, ends):
+    """In Tokyo it was the next day already, so an order ended 24 hours later. The same with offsets, on every computer."""
+    clocks(computer=computer)
+    assert place(**WAITING, expiration=end)["expiration"] == ends
+
+
+@pytest.mark.parametrize("end, ends", [
+    ("2026-12-23 UTC", "2026-12-24T00:00:00Z"), ("friday UTC", "2026-12-26T00:00:00Z"), ("today UTC", "2026-12-23T00:00:00Z"),
+    ("23 Dec 2026 CET", "2026-12-23T23:00:00Z"),
+])
+def test_a_date_with_a_zone_means_its_end_there(clocks, end, ends):
     assert place(**WAITING, expiration=end)["expiration"] == ends

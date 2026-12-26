@@ -287,9 +287,9 @@ def _parse_moment(text: str) -> tuple[Optional[datetime], bool]:
 
     found, hour = ask(now), timedelta(hours=1)
     if found.date_obj and found.date_obj.tzinfo:  # Today is another day there, maybe.
-        return ask(present.astimezone(found.date_obj.tzinfo).replace(tzinfo=None)).date_obj, True
-    # "now" is no day, although dateparser calls it one.
-    has_time = found.period == "time" or found.date_obj == now or bool(_CLOCK_UNIT.search(text))
+        now = present.astimezone(found.date_obj.tzinfo)
+        found = ask(now)
+    has_time = found.period == "time" or bool(_CLOCK_UNIT.search(text))
     if has_time and found.date_obj and ask(now + hour).date_obj == found.date_obj + hour:
         # Such as "1 hour 30 minutes": it counts from now on, whatever a clock shows.
         return present.astimezone(timezone.utc) + (found.date_obj - now), True
