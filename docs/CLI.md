@@ -890,7 +890,7 @@ mtdata-cli trade_place EURUSD --volume 0.01 --order-type BUY --stop-loss 1.00 --
 | `--expiration` | `trade_place`, `trade_modify` | End of a pending order: `"2 hours"`, a time (with its zone, or else on the clock of your computer), a date, UTC epoch seconds, `DAY`, or `GTC` for none ([more](TRADING_SAFETY.md#when-a-pending-order-ends)). |
 | `--idempotency-key` | `trade_place`, `trade_modify`, `trade_close` | A repeated request with the same key does not trade twice ([how it works](TRADING_SAFETY.md#trade_place)). |
 | `--target` | `trade_close` | Select `positions` (default), `pending`, or `all_exposure`. |
-| `--side` | `trade_get_open`, `trade_close`, `trade_history`, `trade_journal_analyze` | Filter by direction; `trade_close` accepts `BUY`/`LONG` and `SELL`/`SHORT` for open positions only. |
+| `--side` | `trade_get_open`, `trade_close`, `trade_history`, `trade_journal_analyze` | Filter by direction; `trade_close` accepts `BUY`/`LONG` and `SELL`/`SHORT` for open positions only, `trade_journal_analyze` only `long` and `short`. |
 | `--close-all` | `trade_close` | Select the whole account when ticket, symbol, side, and magic are omitted. |
 | `--confirm-close-all` | `trade_close` | Confirm any ticketless live bulk operation. |
 | `--pnl-filter` | `trade_close`, `trade_get_open` | Filter positions by `all`, `profit`, or `loss`. Swap counts. |
@@ -946,10 +946,10 @@ Use `--magic` to isolate one strategy on shared accounts.
 `--detail summary` returns period aggregates (counts, net P&L for deals, period
 bounds) without a row tape.
 `--side long|short` selects deals of positions in this direction, `--side buy|sell`
-deals in this direction: a sale closes a long position. If one order closes a
-position and opens the opposite one, the journal counts it for the closed side.
-`side_filter.dimension` names what was selected. Order history accepts only
-`buy|sell`.
+deals in this direction: a sale closes a long position. `side_filter.dimension` names
+what was selected. Order history accepts only `buy|sell`, and the journal, which counts
+positions, only `long|short`. If one order closes a position and opens the opposite one,
+the journal counts it for the closed side.
 Order-history `order_type` values use canonical uppercase tokens such as `BUY`
 and `SELL_LIMIT`; deal `fill_side` and `position_side` remain lower-case because
 they are separate fill-direction and economic-position enums.

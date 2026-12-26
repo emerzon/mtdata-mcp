@@ -958,7 +958,7 @@ def test_trade_history_request_normalizes_buy_sell_aliases() -> None:
         TradeHistoryRequest(side="weird")
     assert TradeHistoryRequest(side="long").side == "LONG"
     assert TradeHistoryRequest(side="short").side == "SHORT"
-    assert TradeJournalAnalyzeRequest(side="long").side == "LONG"
+    assert TradeJournalAnalyzeRequest(side="LONG").side == "long"
     assert TradeGetOpenRequest(side="long").side == "BUY"
     assert TradeGetPendingRequest(side="short").side == "SELL"
     assert TradeHistoryRequest().detail == "compact"
@@ -1697,7 +1697,7 @@ def test_trade_history_rejects_overflowing_minutes_back() -> None:
 def test_trade_journal_request_rejects_invalid_side() -> None:
     with pytest.raises(
         ValidationError,
-        match="side must be BUY, SELL, LONG, or SHORT",
+        match="write long or short",
     ):
         TradeJournalAnalyzeRequest(side="sideways")
 

@@ -449,7 +449,6 @@ def trade_journal_analyze(request: TradeJournalAnalyzeRequest) -> Dict[str, Any]
     - Costs of opening count with the part that is closed, also if the position was opened
       before the period. `entry_cost_coverage` says if some are not known.
     - A position of which only a part is closed is in the sums, but not in the averages.
-    - `side=long|short` selects by position, `buy|sell` by closing deal.
     """
     return run_mt5_logged_operation(
         logger,
