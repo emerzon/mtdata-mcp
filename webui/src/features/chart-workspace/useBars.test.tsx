@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Failure, serve, sentTo, type SentRequest } from '../../test/page'
 import type { HistoryBar } from '../../types'
 import { useBars, type ChartRequest } from './useBars'
@@ -141,6 +141,26 @@ describe('older pages', () => {
     expect(pages().map((params) => params.end)).toEqual(['1970-01-01 15:00:00', '1970-01-01 05:00:00'])
     act(() => result.current.loadOlder())
     expect(pages()).toHaveLength(2)
+  })
+
+  it('are not asked for with every move of the mouse after a failure', async () => {
+    const { market, result, sent } = openChart({ live: false })
+    await waitFor(() => expect(hours(result.current.bars)).toEqual(range(1990, 2000)))
+    const pages = () => sentTo(sent, 'history').filter((params) => params.end)
+    market.isUp = false
+    act(() => result.current.loadOlder())
+    await waitFor(() => expect(result.current.olderError).toBe('MT5 is not connected.'))
+    await act(async () => {
+      result.current.loadOlder()
+      await new Promise((resolve) => setTimeout(resolve, 30))
+    })
+    expect(pages()).toHaveLength(1)
+    market.isUp = true
+    const later = Date.now() + 6_000
+    vi.spyOn(Date, 'now').mockReturnValue(later)
+    act(() => result.current.loadOlder())
+    await waitFor(() => expect(hours(result.current.bars)).toEqual(range(1980, 2000)))
+    vi.restoreAllMocks()
   })
 
   it('are left out if the chart has begun with later bars meanwhile', async () => {

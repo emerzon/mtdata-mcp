@@ -12,6 +12,7 @@ const NO_BARS: HistoryBar[] = []
 /** By default, each request starts again, and one that takes longer than the time between two updates would never end. */
 const UNLESS_RUNNING = { cancelRefetch: false }
 const OLDER = ['history-older']
+const PAUSE_AFTER_FAILURE_MS = 5_000
 
 /** What makes up a chart. With another one, everything loaded so far is void. */
 export type ChartRequest = Pick<HistoryParams, 'symbol' | 'timeframe' | 'denoise' | 'indicators' | 'ohlcv'>
@@ -106,12 +107,14 @@ export function useBars(request: ChartRequest, { enabled, live, pollMs }: { enab
     if (live && isError && latestAt > failedAt) void refetch(UNLESS_RUNNING) // The server is back.
   }, [failedAt, isError, latestAt, live, refetch])
 
-  const { mutate, isPending: isLoadingOlder } = older
+  const { mutate, isPending: isLoadingOlder, isError: hasFailed, submittedAt } = older
+  /** The chart calls this with every move at its left edge, also several times before React has drawn the answer. */
   const loadOlder = useCallback(() => {
     const { bars, complete } = knownRef.current
-    // The chart can ask several times before React has drawn that a page is on its way.
-    if (bars.length && !complete && !queryClient.isMutating({ mutationKey: OLDER })) mutate({ chart, end: bars[0].time })
-  }, [chart, mutate, queryClient])
+    const isPausing = hasFailed && Date.now() - submittedAt < PAUSE_AFTER_FAILURE_MS
+    if (!bars.length || complete || isPausing || queryClient.isMutating({ mutationKey: OLDER })) return
+    mutate({ chart, end: bars[0].time })
+  }, [chart, hasFailed, mutate, queryClient, submittedAt])
 
   const bars = known.bars.length ? known.bars : newestAnswer?.data ?? NO_BARS
   const finished = useMemo(
