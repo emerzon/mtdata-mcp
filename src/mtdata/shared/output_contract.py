@@ -2,9 +2,9 @@
 
 Two layers of "detail" exist and must not be conflated:
 
-1. **Tool-local detail** — many tools accept ``detail`` with richer labels
-   (e.g. patterns: compact / standard / summary / full) and implement their own
-   payload shaping before returning.
+1. **Tool-local detail** — a tool shapes its own payload for the levels that
+   ``core/detail_levels.py`` lists for it, such as summary for patterns. Every
+   other level reaches it as compact.
 
 2. **Shared compact/full strip** — ``normalize_output_verbosity_detail`` and
    ``apply_output_verbosity`` collapse any non-``full`` value to ``compact`` and
