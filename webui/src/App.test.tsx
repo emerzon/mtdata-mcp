@@ -2,6 +2,7 @@
 import { focusManager } from '@tanstack/react-query'
 import { act, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { answers } from './test/answers'
 import { Failure, sentTo, type SentRequest } from './test/page'
 import { CLOSED, LIVE, openWorkspace } from './test/workspace'
 
@@ -13,6 +14,7 @@ describe('messages of the chart', () => {
   /** What stands on the chart besides the connection. */
   const messages = () => [...screen.queryAllByRole('alert'), ...screen.queryAllByRole('status')]
     .filter((box) => !box.hasAttribute('data-connection-kind')).map((box) => box.textContent)
+  const refresh = () => act(() => { focusManager.setFocused(false); focusManager.setFocused(true) })
 
   it('are none in an open market', async () => {
     await openWorkspace()
@@ -25,12 +27,36 @@ describe('messages of the chart', () => {
     expect(messages()[0]).toMatch(/^Market closed since \w+, 1[89] Dec 2026, \d\d:59\.$/)
   })
 
+  it('are one line while nobody trades, which stays the same and can be put away', async () => {
+    let seconds = 600
+    const history = () => {
+      seconds += 5
+      return { ...answers.history, warnings: [{ code: 'data_stale', message: `The last quote is ${seconds} s old.` }] }
+    }
+    const { user, sent } = await openWorkspace({ history, tick: answers.tick_quiet })
+    await waitFor(() => expect(messages()).toHaveLength(1))
+    expect(messages()[0]).toMatch(/^No new quote since \w+, 2[23] Dec 2026, \d\d:50\.$/)
+    await user.click(screen.getByRole('button', { name: 'Hide messages' }))
+    const before = sentTo(sent, 'history').length
+    refresh()
+    await waitFor(() => expect(sentTo(sent, 'history').length).toBeGreaterThan(before + 1))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(messages()).toEqual([])
+  })
+
+  it('say that Live is off, because the browser remembers that', async () => {
+    const { user, press } = await openWorkspace()
+    await press('Lines')
+    await user.click(screen.getByRole('checkbox', { name: 'Live' }))
+    await user.keyboard('{Escape}')
+    expect(messages()).toEqual(['Live is off, so the chart does not move. You can switch it on under Lines.'])
+  })
+
   it('say that an update failed, and leave the chart as it is', async () => {
     let isUp = true
     const { bars } = await openWorkspace({
       history: (request: SentRequest) => (isUp ? LIVE(request) : new Failure(503, { success: false, error: 'MT5 terminal is not connected.' })),
     })
-    const refresh = () => act(() => { focusManager.setFocused(false); focusManager.setFocused(true) })
     isUp = false
     refresh()
     await waitFor(() => expect(messages()).toHaveLength(1))

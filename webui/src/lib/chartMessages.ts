@@ -4,35 +4,48 @@ import { outputWarningMessage } from './compactForecast'
 type Answer = { warnings?: OutputWarningLike[] } | undefined
 
 /** What any chart has now and then, and nobody can change. */
-const ROUTINE = ['forming_candle_included', 'indicators_include_forming_bar', 'missing_bars']
-const MARKET_CLOSED = 'market_closed'
-/** How old the newest bar is. The latest answer knows best. */
-const FRESHNESS = ['data_stale', MARKET_CLOSED]
+const ROUTINE = ['forming_candle_included', 'indicators_include_forming_bar', 'missing_bars', 'data_delayed']
+const CLOSED = 'market_closed'
+const STALE = 'data_stale'
 
 const codeOf = (warning: OutputWarningLike) => (typeof warning === 'string' ? '' : warning.code ?? '')
 
-/** Warnings that the user can do something about, each once. */
-export function chartWarnings({ window, live, others = [] }: { window: Answer; live?: Answer; others?: Answer[] }): string[] {
-  const newest = live ?? window
+/** The time that the first of the answers with this warning names, in epoch seconds. */
+function since(code: string, answers: Answer[]): number | undefined {
+  for (const warning of answers.flatMap((answer) => answer?.warnings ?? [])) {
+    if (typeof warning !== 'string' && warning.code === code && typeof warning.data_as_of === 'string') {
+      return Date.parse(warning.data_as_of) / 1000
+    }
+  }
+  return undefined
+}
+
+type Answers = { window: Answer; live?: Answer; quote?: Answer }
+
+/**
+ * Why no new prices come, in one line that stays the same until they do. The words of the server count the seconds.
+ * The quote knows best since when.
+ */
+export function pauseNote({ window, live, quote }: Answers, moment: (epochSeconds: number) => string): string | undefined {
+  const closed = since(CLOSED, [quote, live, window])
+  if (closed !== undefined) return `Market closed since ${moment(closed)}.`
+  const stale = since(STALE, [quote])
+  return stale === undefined ? undefined : `No new quote since ${moment(stale)}.`
+}
+
+/** Warnings that the user can do something about, each once. Pauses stand in their own note. */
+export function chartWarnings({ window, live, quote, others = [] }: Answers & { others?: Answer[] }): string[] {
+  const quoteIsOld = [CLOSED, STALE, 'data_delayed'].some((code) => since(code, [quote]) !== undefined)
+  const ignored = [...ROUTINE, CLOSED, ...(quoteIsOld ? [STALE] : [])]
   const warnings = [
-    ...(window?.warnings ?? []).filter((warning) => window === newest || !FRESHNESS.includes(codeOf(warning))),
-    ...(live?.warnings ?? []),
-    ...others.flatMap((answer) => answer?.warnings ?? []),
-  ].filter((warning) => ![...ROUTINE, MARKET_CLOSED].includes(codeOf(warning)))
+    // How old the newest bar is, the latest answer knows best.
+    ...(window?.warnings ?? []).filter((warning) => !live || codeOf(warning) !== STALE),
+    ...[live, quote, ...others].flatMap((answer) => answer?.warnings ?? []),
+  ].filter((warning) => !ignored.includes(codeOf(warning)))
   return [...new Set(warnings.map(outputWarningMessage))]
 }
 
 /** Gaps in the bars, such as holidays, for whoever looks for them. */
 export function barNotes(window: Answer): string {
   return (window?.warnings ?? []).filter((warning) => codeOf(warning) === 'missing_bars').map(outputWarningMessage).join(' ')
-}
-
-/** When the market closed, in epoch seconds. The quote knows it to the second. */
-export function closedSince(...answers: Answer[]): number | undefined {
-  for (const warning of answers.flatMap((answer) => answer?.warnings ?? [])) {
-    if (typeof warning !== 'string' && warning.code === MARKET_CLOSED && typeof warning.data_as_of === 'string') {
-      return Date.parse(warning.data_as_of) / 1000
-    }
-  }
-  return undefined
 }

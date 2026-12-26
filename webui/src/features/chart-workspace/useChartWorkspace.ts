@@ -9,7 +9,7 @@ import { useLevels } from '../../hooks/useLevels'
 import { useRun } from '../../hooks/useRun'
 import { useStoredFilter } from '../../hooks/useStoredFilter'
 import { barClock, knownZone } from '../../lib/barClock'
-import { barNotes, chartWarnings, closedSince } from '../../lib/chartMessages'
+import { barNotes, chartWarnings, pauseNote } from '../../lib/chartMessages'
 import { liveQuotePriceLines } from '../../lib/chartPriceLines'
 import { forecastCheck, forecastCurves } from '../../lib/compactForecast'
 import { priceDecimals } from '../../lib/decimals'
@@ -141,16 +141,20 @@ export function useChartWorkspace() {
   ])
 
   const live = isLive ? latest.data : undefined
-  const closedAt = closedSince(quote, live, window)
   // Minutes count here, also on a daily chart.
   const moment = barClock('H1', displayTimeZone, 'UTC').label
+  const pause = pauseNote({ window, live, quote }, moment)
   const linesAreHidden = (showBid || showAsk || showLast) && quote !== undefined && quote.usable_for_live_trading !== true
   const isMessage = (message: string | null | undefined | false): message is string => Boolean(message)
 
   const workspaceWarnings = [
-    ...chartWarnings({ window, live, others: [quote, volumeProfile.data] }),
+    ...chartWarnings({ window, live, quote, others: [volumeProfile.data] }),
     denoiseFeedback.warning,
-    linesAreHidden && closedAt === undefined && 'Bid, Ask and Last are hidden until the quote can be used again.',
+    linesAreHidden && !pause && 'Bid, Ask and Last are hidden until the quote can be used again.',
+  ].filter(isMessage)
+  const workspaceNotes = [
+    pause,
+    !isLive && 'Live is off, so the chart does not move. You can switch it on under Lines.',
   ].filter(isMessage)
 
   const updatedAt = Math.max(newest.dataUpdatedAt, latest.dataUpdatedAt)
@@ -201,7 +205,7 @@ export function useChartWorkspace() {
     historyError: filterProblem ?? (newest.error ? getErrorMessage(newest.error) : null),
     workspaceErrors,
     workspaceWarnings,
-    workspaceNotes: closedAt === undefined ? [] : [`Market closed since ${moment(closedAt)}.`],
+    workspaceNotes,
     barNotes: barNotes(window),
     setAnchor,
     setFilter,
