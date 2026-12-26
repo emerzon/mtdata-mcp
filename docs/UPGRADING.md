@@ -190,6 +190,10 @@ Some values are gone, too:
 Some settings inside `params` are gone as well; the error `unknown_parameter` lists those that a method
 takes. On the command line, `--precision` only knows `auto` and `full`, and `--print-config` is gone.
 
+With `quantity=volatility`, `forecast_generate` refuses `target_spec`, `features`, `model_id`, `async_mode=true`,
+and any `model_cache` but the default. Without it, `proxy` is refused. They never had an effect there, and
+nothing said so.
+
 ## Defaults that have changed
 
 The same call gives another result here. The last column brings the old one back.
@@ -224,6 +228,8 @@ day, month, or year that it names; "Dec 4" used to be its first moment. Dates wi
 - **The default is short.** `detail=compact` has the result and what is unusual. What is normal is
   left out, so an answer without `warnings` is good news. For more, ask for `detail=standard` or
   `detail=full`, or name a field in [`output_fields`](OUTPUT.md#field-selection-output_fields).
+- **The schema of a tool lists the levels of `detail`** that change its answer. The others still work, and mean
+  `compact`.
 - **Numbers** have as many digits as they are worth, and a missing one is `null`. The first candles
   without enough bars for an indicator have `null`, too; they were left out before.
 - **Times** in UTC end in `Z`. Others name their distance from UTC, such as `-06:00`, so read them as times
@@ -238,7 +244,9 @@ day, month, or year that it names; "Dec 4" used to be its first moment. Dates wi
 | Before | Now |
 |--------|-----|
 | `cli_invalid_arguments`, `cli_missing_required`, `tool_param_error`, `web_api_validation_error` | `invalid_input` |
-| `tool_error` for a date that cannot be read | `invalid_datetime` |
+| `tool_error`, `data_fetch_candles_invalid_date`, `data_fetch_ticks_invalid_date` for a date that cannot be read | `invalid_datetime` |
+| `forecast_as_of_in_future`, `report_end_in_future`, `trade_idea_as_of_in_future`, `invalid_input` for a time in the future | `future_date_range` |
+| `history_unavailable`, `insufficient_data`, `no_data_for_range`, `tool_error` for a period without bars | `no_data`. If MetaTrader is still loading the bars, it is `stale_data`: try again in a few seconds. |
 | `market_ticker_mt5_connection`, `MT5_CONNECTION`; `trade_session_context` called it a success | `mt5_connection_error` if no terminal answers. If the terminal has lost its broker, it is `mt5_broker_connection_error`: an error for orders, and a warning next to prices. |
 
 **Fields.** `market_ticker`, `data_fetch_ticks`, `symbols_list`, `symbols_describe`, and `market_depth_fetch`
@@ -249,7 +257,7 @@ have the same as before. Those of the order tools are [above](#fields-of-the-ord
 | `market_status` | `data_age_seconds`, `usable_for_live_trading` | `quote_age_seconds`, `can_open_new_positions` |
 | `market_scan`, `symbols_top_markets`, `market_radar` | the live change counted from the close before the last one, to the middle of the quote | `live_price_change_pct` counts from the last close, to the bid |
 | `data_fetch_candles` | `data.spread`, `data.spread_points`; `truncated`, `limit_reached` | `data.spread_low`, `data.spread_low_points`, because it is the lowest spread inside the bar; `range_complete`, `pagination.has_more` |
-| `forecast_generate` | the forecast went on from the last close; `forecast_vs_last_price.direction_status`, `forecast_vs_last_price.horizon_delta` | it goes on from `current_price`, the price of the running bar; `forecast_vs_last_price.direction_actionable`, `forecast_vs_last_price.horizon_delta_pct` |
+| `forecast_generate` | the forecast went on from the last close, `last_price`; `forecast_vs_last_price.direction_status`, `forecast_vs_last_price.horizon_delta` | it goes on from `current_price`, the price of the running bar; `forecast_vs_last_price.direction_actionable`, `forecast_vs_last_price.horizon_delta_pct` |
 | `forecast_volatility_estimate` | `data_window`, `bars_per_year`, `last_bar_open` | only with `detail=standard`. New is `expected_move`, in units of the price. |
 | `forecast_conformal_intervals` | `empirical_coverage`, such as 0.95 | `range_check.inside_pct`, such as 95 |
 | `forecast_backtest_run` | `results`, by the name of the method | `ranked_methods`; `recommendation` says whether one beat the simplest forecast |
@@ -259,7 +267,7 @@ have the same as before. Those of the order tools are [above](#fields-of-the-ord
 | `support_resistance_levels`, `confluence_levels` | `score`, and rows in its order; distances from the middle of the quote | no score, and the nearest row comes first; distances from the bid, like the prices of candles |
 | `pivot_compute_points` | `pivot`, `levels.PP`, `levels.R1` | rows of `levels` with `level` and `price` |
 | `volume_profile_levels` | `poc.price`, `vah.price`, `val.price` | `poc`, `vah`, `val` |
-| `patterns_detect` | `top_patterns`, `highlights`, or one section for each mode; `match_score`, `confidence`, `bias` | one list, `patterns`; `direction`, and no score |
+| `patterns_detect` | `top_patterns`, `highlights`, or one section for each mode; `match_score`, `confidence`, `bias` | one list, `patterns`; `direction`, and no score. For all modes together, `detail=full` has the first 20 rows of each; `top_k` asks for more. |
 | `regime_detect` | labels such as `ranging`, `bullish`, or `low_vol`; `regime_confidence`, `trend_strength` | `current_regime.label` is `calm`, `normal`, or `volatile`; `trend.direction` tells where the price went |
 | `temporal_analyze` | `best.group_label`; weekdays and hours as numbers | `best` is a name such as "08:00", or `null` |
 | `trade_var_cvar_calculate` | `summary.horizon_bars`, `summary.timeframe` | `summary.holding_period`; `summary.var` and `summary.cvar` have kept their names |
