@@ -1,14 +1,17 @@
 """The version of mtdata, for the command line, the MCP server and the Web API."""
 
+import subprocess
+from functools import cache
 from importlib import metadata as importlib_metadata
 from pathlib import Path
 from typing import Optional
 
+_ROOT = Path(__file__).resolve().parents[3]
+
 
 def _read_local_project_version() -> Optional[str]:
-    pyproject_path = Path(__file__).resolve().parents[3] / "pyproject.toml"
     try:
-        for line in pyproject_path.read_text(encoding="utf-8").splitlines():
+        for line in (_ROOT / "pyproject.toml").read_text(encoding="utf-8").splitlines():
             if line.strip().startswith("version"):
                 _, raw_value = line.split("=", 1)
                 return raw_value.strip().strip('"').strip("'") or None
@@ -23,3 +26,21 @@ def package_version() -> str:
         return importlib_metadata.version("mtdata-mcp")
     except importlib_metadata.PackageNotFoundError:
         return _read_local_project_version() or "unknown"
+
+
+@cache
+def webui_commit() -> Optional[str]:
+    """Return the last commit that changed webui/, if this is a checkout.
+
+    The build writes the same into the page. The folder also holds the answers of the API that the page is tested with,
+    so a change of the API that the page has to follow changes the commit, too.
+    """
+    command = ["git", "log", "-1", "--format=%H", "--", "webui"]
+    try:
+        done = subprocess.run(
+            command, cwd=_ROOT, capture_output=True, text=True, timeout=10, check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout.strip() or None

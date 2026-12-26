@@ -167,7 +167,7 @@ Remove later with `nssm stop mtdata-mcp` then `nssm remove mtdata-mcp confirm`.
 
 | Service | Check | Healthy response |
 |---------|-------|------------------|
-| `mtdata-webapi` | `GET http://<host>:<port>/health` | `{"service":"mtdata-webui","status":"ok"}` |
+| `mtdata-webapi` | `GET http://<host>:<port>/health` | `200` with `"status": "ok"`, and the version |
 | `mtdata-webapi` | `GET http://<host>:<port>/ready` | `200` when the terminal runs and is connected to the broker; `503` otherwise |
 | MCP server | `GET http://<host>:<port>/live` | `200` while the MCP process can serve HTTP requests |
 | MCP server | `GET http://<host>:<port>/ready` | `200` when the terminal runs and is connected to the broker; `503` otherwise |
