@@ -1,5 +1,5 @@
-import { useRef } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef } from 'react'
+import { hashKey, useMutation, useQueryClient } from '@tanstack/react-query'
 import { invokeLive, type LiveOutcome } from '../api/client'
 
 /** A request that changes orders or positions. */
@@ -23,7 +23,7 @@ export function useLiveRun() {
   const { mutate, reset, variables, data } = useMutation({
     mutationKey: LIVE,
     mutationFn: async (request: LiveRequest): Promise<LiveOutcome> => {
-      const content = JSON.stringify(request)
+      const content = hashKey([request]) // the same in whatever order the fields were filled in
       const earlier = unclearKeys.current.get(content)
       const key = earlier ?? newKey()
       unclearKeys.current.set(content, key)
@@ -40,6 +40,13 @@ export function useLiveRun() {
       void queryClient.invalidateQueries({ queryKey: ['session-strip'] })
     },
   })
+  useEffect(() => {
+    if (!variables) return
+    // A reload would forget the request and its key, so the browser asks first.
+    const askFirst = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener('beforeunload', askFirst)
+    return () => window.removeEventListener('beforeunload', askFirst)
+  }, [variables])
   return {
     request: variables,
     outcome: data,

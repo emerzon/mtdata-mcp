@@ -156,19 +156,47 @@ describe('a live order', () => {
     expect(later).toBe(first)
   })
 
+  const renderLiveRun = () => {
+    const client = new QueryClient()
+    return renderHook(useLiveRun, {
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    }).result
+  }
+
   it('goes out once, however fast a button is pressed', async () => {
     const sent = serve({ [INVOKE]: answers.order_filled })
-    const client = new QueryClient()
-    const { result } = renderHook(useLiveRun, {
-      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
-    })
+    const run = renderLiveRun()
     const order = { tool: 'trade_place', args: { volume: 0.1 } }
     act(() => {
-      result.current.send(order)
-      result.current.send(order)
+      run.current.send(order)
+      run.current.send(order)
     })
-    await waitFor(() => expect(result.current.outcome?.kind).toBe('done'))
+    await waitFor(() => expect(run.current.outcome?.kind).toBe('done'))
     expect(sent).toHaveLength(1)
+  })
+
+  it('lets nobody reload the page by mistake before its outcome was seen', async () => {
+    serve({ [INVOKE]: answers.order_filled })
+    const run = renderLiveRun()
+    const isAsked = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+    expect(isAsked()).toBe(false)
+    act(() => run.current.send({ tool: 'trade_place', args: {} }))
+    await waitFor(() => expect(run.current.outcome?.kind).toBe('done'))
+    expect(isAsked()).toBe(true)
+    act(() => run.current.dismiss())
+    await waitFor(() => expect(isAsked()).toBe(false))
+  })
+
+  it('is the same in whatever order its fields were filled in', async () => {
+    const sent = serve({ [INVOKE]: answers.order_unclear })
+    const run = renderLiveRun()
+    for (const args of [{ symbol: 'EURUSD', volume: 0.1 }, { volume: 0.1, symbol: 'EURUSD' }]) {
+      act(() => run.current.send({ tool: 'trade_place', args }))
+      await waitFor(() => expect(run.current.outcome?.kind).toBe('unclear'))
+      act(() => run.current.dismiss())
+    }
+    expect(sent).toHaveLength(2)
+    expect(sent[1].headers['Idempotency-Key']).toBe(sent[0].headers['Idempotency-Key'])
   })
 
   it('tells a clear refusal from an unclear outcome', async () => {
