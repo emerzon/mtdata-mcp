@@ -203,11 +203,6 @@ def _patch_indicators_describe_schema(schema: Dict[str, Any]) -> None:
 
 def _patch_data_fetch_candles_schema(schema: Dict[str, Any]) -> None:
     params, required_params = _schema_params(schema)
-    if "cursor" in params:
-        params["cursor"]["description"] = (
-            "Opaque continuation cursor from pagination.next_cursor; reuse it "
-            "with the same symbol, timeframe, start, and end. It needs start or end."
-        )
     if "indicators" in params:
         indicator_options = [
             {"type": "string"},
@@ -215,7 +210,7 @@ def _patch_data_fetch_candles_schema(schema: Dict[str, Any]) -> None:
         ]
         if "indicators" not in required_params:
             indicator_options.append({"type": "null"})
-        params["indicators"] = {"anyOf": indicator_options}
+        params["indicators"] = {"anyOf": indicator_options, "description": params["indicators"]["description"]}
     _set_denoise_param(params, required_params)
     _set_simplify_param(params, required_params, {"$ref": "#/$defs/SimplifySpec"}, _SIMPLIFY_MODES)
     _append_schema_rules(
@@ -236,11 +231,6 @@ def _patch_data_fetch_candles_schema(schema: Dict[str, Any]) -> None:
 def _patch_data_fetch_ticks_schema(schema: Dict[str, Any]) -> None:
     params, required_params = _schema_params(schema)
     _set_simplify_param(params, required_params, tick_simplify_definition(), TICK_SIMPLIFY_MODES)
-    if "cursor" in params:
-        params["cursor"]["description"] = (
-            "Opaque continuation cursor from pagination.next_cursor; reuse it "
-            "with the same symbol, start, and end."
-        )
     _append_schema_rules(
         schema,
         {"dependentRequired": {"cursor": ["start", "end"]}},
@@ -255,11 +245,6 @@ def _constrain_minutes_back(params: Dict[str, Any]) -> None:
 
 def _patch_trade_history_schema(schema: Dict[str, Any]) -> None:
     params, _required_params = _schema_params(schema)
-    if "cursor" in params:
-        params["cursor"]["description"] = (
-            "Opaque keyset cursor from pagination.next_cursor; reuse it with "
-            "the same history kind, filters, time controls, and order."
-        )
     _constrain_minutes_back(params)
     side = params.get("side")
     if isinstance(side, dict):
@@ -414,11 +399,7 @@ def _patch_trade_place_schema(schema: Dict[str, Any]) -> None:
         params["order_type"] = {
             "type": "string",
             "enum": list(_SUPPORTED_ORDER_TYPE_ORDER),
-            "description": (
-                "Order type: BUY/SELL for market orders, or "
-                "BUY_LIMIT/BUY_STOP/BUY_STOP_LIMIT/SELL_LIMIT/SELL_STOP/"
-                "SELL_STOP_LIMIT for pending orders."
-            ),
+            "description": params["order_type"]["description"],
         }
     if "expiration" in params:
         params["expiration"] = {
@@ -1524,7 +1505,6 @@ def _enforce_public_output_contract(schema: Dict[str, Any]) -> None:
         {
             "type": "boolean",
             "default": False,
-            "description": "Return structured JSON instead of default TOON text.",
         },
     )
     props.setdefault(
@@ -1537,7 +1517,6 @@ def _enforce_public_output_contract(schema: Dict[str, Any]) -> None:
                 },
                 {"type": "string"},
             ],
-            "description": "Output fields to keep, expressed as names or dotted paths.",
         },
     )
 

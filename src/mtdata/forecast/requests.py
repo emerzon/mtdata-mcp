@@ -296,8 +296,9 @@ class ForecastGenerateRequest(_PublicForecastRequest):
     method: Optional[str] = Field(
         None,
         description=(
-            f"Forecast method. By default {DEFAULT_FORECAST_METHOD}, {DEFAULT_TARGET_METHOD} with a target_spec, and "
-            f"{DEFAULT_VOLATILITY_METHOD} for volatility. forecast_list_methods names all."
+            f"Forecast method, such as theta. The default, {DEFAULT_FORECAST_METHOD}, combines several. For volume and "
+            f"other targets of target_spec it is {DEFAULT_TARGET_METHOD}, and for volatility {DEFAULT_VOLATILITY_METHOD}. "
+            "forecast_list_methods names all, and forecast_backtest_run shows which one did better than the last price."
         ),
     )
     horizon: int = Field(
@@ -305,11 +306,7 @@ class ForecastGenerateRequest(_PublicForecastRequest):
         ge=1,
         le=MAX_FORECAST_HORIZON,
         description=(
-            "Number of target bar closes to forecast, counted from the open of "
-            "the current forming bar unless as_of or a historical range is set. "
-            "With closed-bar inputs, the first target is the currently forming "
-            "bar when one is open; each row's bar_state identifies forming "
-            "versus future targets."
+            "Bars to forecast. The first is the rest of the running bar, unless as_of or a historical range is set."
         ),
     )
     lookback: Optional[int] = Field(None, ge=1, le=MAX_HISTORY_BARS)
@@ -337,7 +334,7 @@ class ForecastGenerateRequest(_PublicForecastRequest):
         False,
         description=(
             "Train the model in the background and return a task_id at once. forecast_task_wait then returns "
-            "the forecast. Only for methods that train a model."
+            "the forecast. Only for methods that train a model, and not in one-shot commands."
         ),
     )
     model_id: Optional[str] = Field(
@@ -350,9 +347,8 @@ class ForecastGenerateRequest(_PublicForecastRequest):
     model_cache: ModelCacheLiteral = Field(
         "use_existing",
         description=(
-            "What to do with stored models. use_existing takes a fitting one, or trains a model for this forecast "
-            "only. reuse also stores that model for later. ephemeral always trains and leaves the store alone. "
-            "require_existing fails if no stored model fits."
+            "Stored models: use_existing takes a fitting one or trains for this forecast only, reuse also stores what "
+            "it trains, ephemeral ignores the store, and require_existing never trains."
         ),
     )
     detail: DetailLiteral = "compact"
@@ -605,7 +601,10 @@ class ForecastConformalIntervalsRequest(_RollingWindowForecastRequest):
         None,
         ge=1,
         le=MAX_HISTORY_BARS,
-        description="Bars that each forecast learns from.",
+        description=(
+            "Historical bars that each forecast learns from. By default 1,000 bars, 4,000 for pretrained models, five "
+            "years of weekly bars, or 100 to 300 monthly ones."
+        ),
     )
     steps: Optional[Annotated[int, Field(ge=1, le=MAX_BACKTEST_STEPS)]] = Field(
         None,
@@ -1050,10 +1049,9 @@ class ForecastVolatilityEstimateRequest(_PublicForecastRequest):
     method: str = Field(
         DEFAULT_VOLATILITY_METHOD,
         description=(
-            "Volatility method. The default, adaptive, suits most uses and leaves "
-            "nothing to tune. Others include har_rv, garch, ewma, yang_zhang, arima "
-            "and ensemble. Use forecast_list_methods with detail=standard and "
-            "search_term to see them all."
+            "Volatility method. The default, adaptive, suits most uses; others include har_rv, garch, ewma, yang_zhang, "
+            "arima and ensemble. forecast_list_methods with category=volatility names all, and with detail=full their "
+            "settings."
         ),
     )
     proxy: Optional[VolatilityProxyLiteral] = Field(
@@ -1070,10 +1068,8 @@ class ForecastVolatilityEstimateRequest(_PublicForecastRequest):
         ge=1,
         le=MAX_HISTORY_BARS,
         description=(
-            "Closed bars to use. By default at least 2,000, and at least four "
-            "weeks. Conflicts with params.lookback when the two values disagree. "
-            "HAR-RV rejects lookback; use params.days and optionally "
-            "params.rv_timeframe for its intraday fit window."
+            "Closed bars to use. By default at least 2,000, and at least four weeks. HAR-RV rejects lookback, so set "
+            "params.days and optionally params.rv_timeframe for its intraday fit window."
         ),
     )
     as_of: Optional[str] = None

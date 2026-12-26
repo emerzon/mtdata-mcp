@@ -23,11 +23,7 @@ from .sizing import MAX_KELLY_R_MULTIPLE
 from .time import ExpirationValue
 from .validation import OrderTypeLiteral
 
-MAGIC_NUMBER_DESCRIPTION = (
-    "MT5 magic number: integer strategy/order identifier used to group EA or "
-    "strategy trades. Accepted range is 0..18446744073709551615; zero is valid. "
-    "Use as a filter for one strategy; omit for all magic numbers."
-)
+MAGIC_NUMBER_DESCRIPTION = "Only positions and orders of one strategy or EA, by their MT5 magic number."
 IDEMPOTENCY_KEY_DESCRIPTION = (
     "Any text that you use for this live request only. If the answer gets lost, repeat the request with the same key: "
     "within 24 hours, it does not trade twice, but says what the first one did and how things are now. After a clear "
@@ -198,9 +194,7 @@ class TradePlaceRequest(BaseModel):
     )
     order_type: OrderTypeLiteral = Field(
         description=(
-            "Order type: BUY/SELL for market orders, or "
-            "BUY_LIMIT/BUY_STOP/BUY_STOP_LIMIT/SELL_LIMIT/SELL_STOP/"
-            "SELL_STOP_LIMIT for pending orders."
+            "Order type: BUY/SELL for market orders, or pending types such as BUY_LIMIT and SELL_STOP."
         ),
     )
     price: Optional[TradePrice] = Field(
@@ -211,10 +205,7 @@ class TradePlaceRequest(BaseModel):
     )
     stop_limit_price: Optional[TradePrice] = Field(
         default=None,
-        description=(
-            "Limit price activated after the trigger for BUY_STOP_LIMIT or "
-            "SELL_STOP_LIMIT. Required for stop-limit orders and invalid otherwise."
-        ),
+        description="Limit price activated by a BUY_STOP_LIMIT or SELL_STOP_LIMIT trigger.",
     )
     stop_loss: Optional[TradePrice] = None
     take_profit: Optional[TradePrice] = None
@@ -236,11 +227,7 @@ class TradePlaceRequest(BaseModel):
     )
     dry_run: StrictTradeBool = Field(
         default=True,
-        description=(
-            "Preview the order without sending it to the broker. Defaults to "
-            "true; set dry_run=false explicitly to place a live order. "
-            "Accepts only true or false."
-        ),
+        description="Preview the order without sending it to the broker.",
     )
     detail: DetailLiteral = "compact"
     require_stop_loss: StrictTradeBool = Field(
@@ -282,46 +269,33 @@ class TradeModifyRequest(BaseModel):
     stop_limit_price: Optional[TradePrice] = Field(
         default=None,
         description=(
-            "New limit leg for a stop-limit pending order. When omitted, an existing "
-            "stop-limit order preserves its broker price_stoplimit value."
+            "New limit leg for a stop-limit pending order; omitted values preserve the existing broker price."
         ),
     )
     stop_loss: Optional[TradePrice] = Field(
         default=None,
         description=(
-            "New stop-loss price. Zero is rejected; pass clear_stop_loss=true "
-            "to remove an existing stop."
+            "New stop-loss price. Omit to leave the existing stop unchanged; clear_stop_loss=true removes it."
         ),
     )
     take_profit: Optional[TradePrice] = Field(
         default=None,
         description=(
-            "New take-profit price. Zero is rejected; pass clear_take_profit=true "
-            "to remove an existing take-profit."
+            "New take-profit price. Omit to leave the existing target unchanged; clear_take_profit=true removes it."
         ),
     )
     clear_stop_loss: StrictTradeBool = Field(
         default=False,
-        description=(
-            "Explicitly remove stop-loss protection from the ticket. "
-            "Accepts only true or false."
-        ),
+        description="Explicitly remove stop-loss protection from the ticket.",
     )
     clear_take_profit: StrictTradeBool = Field(
         default=False,
-        description=(
-            "Explicitly remove take-profit protection from the ticket. "
-            "Accepts only true or false."
-        ),
+        description="Explicitly remove take-profit protection from the ticket.",
     )
     expiration: Optional[ExpirationValue] = None
     dry_run: StrictTradeBool = Field(
         default=True,
-        description=(
-            "Preview the modification without sending it to the broker. Defaults "
-            "to true; set dry_run=false explicitly to modify a live order or "
-            "position. Accepts only true or false."
-        ),
+        description="Preview the modification without sending it to the broker.",
     )
     idempotency_key: Optional[str] = Field(
         default=None,
@@ -338,19 +312,14 @@ class TradeCloseRequest(_SideNormalizedRequest):
     target: Literal["positions", "pending", "all_exposure"] = Field(
         default="positions",
         description=(
-            "Object class to act on. positions closes open positions only; "
-            "pending cancels pending orders only; all_exposure cancels the orders, "
-            "closes the positions, and then checks that nothing is left."
+            "Object class: positions, pending, or all_exposure, which cancels the orders first and then closes the "
+            "positions. The default positions target never cancels pending orders."
         ),
     )
     detail: DetailLiteral = "compact"
     close_all: StrictTradeBool = Field(
         default=False,
-        description=(
-            "Select the whole account when ticket, symbol, and magic are omitted. "
-            "Symbol or magic already defines a matching bulk scope. "
-            "Accepts only true or false."
-        ),
+        description="Select the whole account when ticket, symbol, and magic are omitted.",
     )
     symbol: Optional[str] = Field(default=None, min_length=1)
     side: Optional[Literal["BUY", "SELL"]] = Field(
@@ -368,32 +337,21 @@ class TradeCloseRequest(_SideNormalizedRequest):
     )
     dry_run: StrictTradeBool = Field(
         default=True,
-        description=(
-            "Preview the close request without sending it to the broker. Defaults "
-            "to true; set dry_run=false explicitly to close positions or cancel "
-            "pending orders selected by target. Accepts only true or false."
-        ),
+        description="Preview the close request without sending it to the broker.",
     )
     confirm_close_all: StrictTradeBool = Field(
         default=False,
-        description=(
-            "Required for any ticketless live bulk operation, including symbol- "
-            "or magic-scoped requests and target=all_exposure. "
-            "Accepts only true or false."
-        ),
+        description="Confirm any live ticketless bulk operation, including symbol and magic scopes.",
     )
     pnl_filter: Literal["all", "profit", "loss"] = Field(
         default="all",
-        description="Restrict matching positions to those in profit or in loss, with swap included.",
+        description="Position P&L filter: all, profit, or loss. Swap counts.",
     )
     close_priority: Optional[
         Literal["loss_first", "profit_first", "largest_first"]
     ] = Field(
         default=None,
-        description=(
-            "When multiple positions match, choose close order by loss_first, "
-            "profit_first (both with swap), or largest_first."
-        ),
+        description="When multiple positions match, close loss_first, profit_first, or largest_first.",
     )
     comment: Optional[str] = None
     deviation: Optional[TradeDeviation] = Field(
@@ -451,9 +409,8 @@ class TradeHistoryRequest(_SideNormalizedRequest):
     side: Optional[str] = Field(
         default=None,
         description=(
-            "For deal history, buy/sell filters execution fill direction while "
-            "long/short filters derived position direction. Order history accepts "
-            "buy/sell only."
+            "For deals, buy/sell filters fill_side and long/short filters position_side. Order history accepts buy/sell "
+            "only."
         ),
     )
     position_ticket: Optional[MT5Ticket] = None
@@ -462,9 +419,7 @@ class TradeHistoryRequest(_SideNormalizedRequest):
     minutes_back: Optional[TradeHistoryMinutes] = Field(
         default=None,
         description=(
-            "History lookback in minutes. Defaults to 10080 minutes (7 days) "
-            "when start, end, and minutes_back are omitted. Maximum is "
-            f"{MAX_TRADING_MINUTES_BACK} minutes (20 years)."
+            "History lookback in minutes. Defaults to 10080 minutes (7 days) when start/end and minutes_back are omitted."
         ),
     )
     limit: TradeCount = Field(
@@ -472,15 +427,14 @@ class TradeHistoryRequest(_SideNormalizedRequest):
         ge=1,
         le=500,
         description=(
-            "Maximum rows returned per page. Defaults to 20; the safety cap is "
-            "500. Use cursor pagination for larger result sets."
+            "Maximum rows returned per page. Defaults to 20; the safety cap is 500. Use cursor for additional pages."
         ),
     )
     cursor: Optional[str] = Field(
         default=None,
         description=(
-            "Opaque keyset continuation token from pagination.next_cursor. "
-            "Reuse it with the same history kind, filters, time controls, and order."
+            "Opaque keyset cursor from pagination.next_cursor; reuse it with the same history kind, filters, time "
+            "controls, and order."
         ),
     )
     order: Literal["desc", "asc"] = Field(
@@ -555,10 +509,9 @@ class TradeRiskAnalyzeRequest(BaseModel):
     sizing: Optional[RiskSizing] = Field(
         default=None,
         description=(
-            "Optional fixed-fraction or Kelly position-sizing inputs. Kelly "
-            "avg_win and avg_loss are stake-normalized R-multiples "
-            f"(each <= {MAX_KELLY_R_MULTIPLE:g}), not account-currency PnL "
-            "from trade_journal_analyze."
+            "{\"method\":\"fixed_fraction\",\"risk_pct\":1} risks 1% of equity. "
+            "{\"method\":\"kelly\",\"win_rate\":0.55,\"avg_win\":1.5,\"avg_loss\":1} derives the risk from past results, in "
+            "multiples of the risk per trade and not in money; fraction_multiplier (0.5) and max_risk_pct (2) limit it."
         ),
     )
     strict_risk: bool = Field(
@@ -700,12 +653,9 @@ class TradeStressTestRequest(BaseModel):
     shocks: Optional[Dict[str, float]] = Field(
         default=None,
         description=(
-            "Per-symbol percentage price shocks, for example {'EURUSD': -2.0}. "
-            "Use '*' as a fallback shock for symbols without an explicit entry. "
-            "Each shock must be finite and greater than -100. A total wipeout "
-            "is not representable at -100 because that would imply a zero or "
-            "negative price; use a near-total shock such as -99.99 instead. "
-            "Omit when shock_pct is set."
+            "Percent change of each symbol, such as {\"EURUSD\":-2,\"*\":-1}, where * stands for all others. shock_pct "
+            "applies one change to all. -100 is refused, because no price falls to zero; -99.99 models an almost "
+            "complete loss."
         ),
         json_schema_extra={
             "additionalProperties": {
@@ -717,8 +667,7 @@ class TradeStressTestRequest(BaseModel):
     shock_pct: Optional[float] = Field(
         default=None,
         description=(
-            "Uniform percentage shock applied to every open position. "
-            "Equivalent to shocks={'*': shock_pct}."
+            "Uniform percentage shock for every open position, for example -2."
         ),
     )
     include_unshocked: bool = False
@@ -859,8 +808,7 @@ class TradeGetPendingRequest(_SideNormalizedRequest):
     ] = Field(
         default=None,
         description=(
-            "Optional pending order type filter: buy_limit, sell_limit, "
-            "buy_stop, sell_stop, buy_stop_limit, or sell_stop_limit."
+            "Pending-order filter: BUY_LIMIT, BUY_STOP, BUY_STOP_LIMIT, SELL_LIMIT, SELL_STOP, or SELL_STOP_LIMIT."
         ),
     )
     magic: Optional[MT5Magic] = Field(default=None, description=MAGIC_NUMBER_DESCRIPTION)

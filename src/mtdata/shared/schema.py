@@ -263,7 +263,7 @@ PARAM_HINTS = {
         "Smooth the prices first: a method of denoise_list_methods such as kalman, or "
         "{\"method\":\"ema\",\"params\":{\"span\":10}}."
     ),
-    "include_incomplete": "Include the latest forming candle; defaults to false. Compact candle responses expose forming_candle_status=skipped and an inclusion hint when a forming bar is omitted; full detail also includes forming-candle counts and booleans.",
+    "include_incomplete": "Use the bar that is still forming, too.",
     "method": "Method/algorithm for this tool.",
     "adapter": "Optional forecast adapter-family filter, such as statsforecast or sktime.",
     "library": "Forecast library/group (e.g. native, statsforecast, sktime).",

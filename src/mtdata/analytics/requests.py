@@ -105,9 +105,7 @@ class MarketMicrostructureRequest(BaseModel):
         gt=0,
         le=MAX_TRADING_MINUTES_BACK,
         description=(
-            "Look back this many minutes from end/now instead of using start. "
-            "Defaults to 60 when start/end are omitted. Maximum is "
-            f"{MAX_TRADING_MINUTES_BACK} minutes (20 years)."
+            "Look back this many minutes from end/now instead of using start. Defaults to 60 when start/end are omitted."
         ),
     )
     # In 15 markets, only BTCUSD had hours with more bid updates than this: 51% and 91% of the hours in two halves of
@@ -497,8 +495,8 @@ class PortfolioRiskDecomposeRequest(BaseModel):
         DEFAULT_VOLATILITY_HALF_LIFE,
         gt=1.0,
         description=(
-            "EWMA volatility half-life in bars of the requested timeframe. "
-            "Applies only to method=filtered_historical."
+            "EWMA volatility half-life in bars of the requested timeframe. Used only by method=filtered_historical; omit it "
+            "for bootstrap_historical."
         ),
     )
     simulations: _Count = Field(

@@ -138,8 +138,8 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 - **`__init__.py` is intentionally minimal** — import modules directly to avoid circular deps.
 - **`_` prefix** on `_mcp_instance.py` and `_mcp_tools.py` signals internal infrastructure.
 - **Texts are read by assistants**: the first sentences of a docstring, up to 400 characters, describe a tool to MCP
-  clients. Say what it does, what it returns, and whether it only previews. Texts of parameters come from the request
-  model or `param_help.py`, are published whole, and may have 400 characters at most. `scripts/schema_evaluate.py`
+  clients. Say what it does, what it returns, and whether it only previews. The text of a parameter stands in the request
+  model, or in `param_help.py` if there is no model or it says nothing. It is published whole, and may have 400 characters at most. `scripts/schema_evaluate.py`
   refuses longer ones, shell forms, and values that the tool does not accept.
 - **Trading commands start without the libraries for analysis** (SciPy, statsmodels, the loader of candles), so that no
   order waits for them, and positions can be closed if one is broken. Import those where they are used.

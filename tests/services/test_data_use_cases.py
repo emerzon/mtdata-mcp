@@ -451,11 +451,10 @@ def test_data_fetch_candles_schema_documents_ohlcv():
     schema = DataFetchCandlesRequest.model_json_schema()
     ohlcv = schema["properties"]["ohlcv"]
 
-    assert "Returned candle fields to include" in ohlcv["description"]
-    assert "after denoise and indicator calculation" in ohlcv["description"]
-    assert "full source OHLCV" in ohlcv["description"]
+    assert "Price columns to return" in ohlcv["description"]
+    assert "Indicators and denoise use the others anyway" in ohlcv["description"]
     assert "ohlcv" in ohlcv["examples"]
-    assert "open,high,low,close,volume" in ohlcv["description"]
+    assert "open,close,volume" in ohlcv["description"]
 
 
 def test_data_fetch_candles_schema_documents_inclusive_date_bounds():

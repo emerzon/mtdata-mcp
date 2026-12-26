@@ -254,7 +254,7 @@ def test_a_single_number_can_stand_alone_or_in_a_list(tool, name, listed, alone)
     """The two tools for the value at risk answer the same question, but one took only numbers and the other only lists."""
     more = {"symbol": "XRPUSD"} if tool == "volatility_term_structure" else {}
     in_a_list, as_number = (json_answer(tool, lookback=300, **more, **{name: value}) for value in (listed, alone))
-    volatile = {"request_id", "as_of"}
+    volatile = {"request_id", "as_of", "valuation_time"}
     assert in_a_list["success"] is True
     assert {key: value for key, value in in_a_list.items() if key not in volatile} == {
         key: value for key, value in as_number.items() if key not in volatile

@@ -28,7 +28,7 @@ PARAMETER_HELP: Final[dict[str, str]] = {
     "overbought": "RSI overbought threshold.",
     "max_hold_bars": "Maximum bars to hold each simulated trade.",
     "proxy": "Volatility proxy source or model.",
-    "json": "Return structured JSON instead of default TOON text.",
+    "json": "Answer in JSON instead of text.",
     "output_fields": "Output fields to keep, as names or dotted paths, in a list or separated by commas.",
     "currency": "Currency filter or account currency code, such as USD, EUR, or GBP.",
 }

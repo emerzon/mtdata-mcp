@@ -12,15 +12,19 @@ import re
 import sys
 import types
 from datetime import datetime, timezone
+from functools import cache
 from typing import Annotated, Any, Dict, List, Literal, Optional, Tuple, Union
 from unittest.mock import MagicMock, call, patch
 
 import pytest
 from pydantic import Field, ValidationError
 
+from mtdata.bootstrap.tools import bootstrap_tools
 from mtdata.core.data.requests import DataFetchCandlesRequest
 from mtdata.core.patterns_requests import PatternsDetectRequest
+from mtdata.core.schema_attach import get_public_tool_schemas
 from mtdata.core.symbols import scan as symbols_scan
+from mtdata.core.tool_texts import as_flags
 from mtdata.core.trading.requests import (
     TradeCloseRequest,
     TradeGetOpenRequest,
@@ -57,9 +61,7 @@ from mtdata.core.cli.parsing.discovery import (
     add_dynamic_arguments,
     apply_schema_overrides,
     get_function_info,
-)
-from mtdata.core.cli.parsing.discovery import (
-    resolve_param_kwargs as _resolve_param_kwargs,
+    resolve_param_kwargs,
 )
 from mtdata.core.cli.runtime.commands import (
     coerce_cli_scalar as _coerce_cli_scalar,
@@ -1233,6 +1235,22 @@ class TestParseKvString:
 # ========================================================================
 
 
+@cache
+def _published_texts() -> dict[str, dict[str, str]]:
+    bootstrap_tools()
+    return {
+        tool: {name: part["description"] for name, part in schema["properties"].items()}
+        for tool, schema in get_public_tool_schemas().items()
+    }
+
+
+def _resolve_param_kwargs(param, param_docs, *, cmd_name=None):
+    """As a command does it: with the texts that its tool publishes, and with their arguments as flags."""
+    texts = _published_texts().get(cmd_name, {})
+    kwargs, is_mapping = resolve_param_kwargs(param, param_docs or texts, cmd_name=cmd_name)
+    return {**kwargs, "help": as_flags(kwargs["help"], texts)}, is_mapping
+
+
 class TestResolveParamKwargs:
     def test_forecast_method_profile_help_matches_public_choices(self):
         kwargs, _ = _resolve_param_kwargs(
@@ -1259,13 +1277,13 @@ class TestResolveParamKwargs:
             (
                 "forecast_models_delete",
                 "confirm_model_id",
-                "required with --dry-run false",
+                "--dry-run false requires it",
             ),
             ("volatility_term_structure", "horizons", "horizons in bars"),
             ("market_relative_strength", "weights", "each of the --horizons"),
             ("market_relative_strength", "limit", "ranked symbols"),
             ("patterns_detect", "include_completed", "hidden_patterns counts the others"),
-            ("patterns_detect", "top_k", "Full detail returns every row"),
+            ("patterns_detect", "top_k", "--detail full shows all, but with --mode all the first 20"),
             ("options_chain", "limit", "option contracts"),
             ("volume_profile_levels", "lookback", "Bars of the timeframe to cover"),
             ("forecast_generate", "lookback", "1,000 bars"),
@@ -1650,7 +1668,7 @@ class TestResolveParamKwargs:
     @pytest.mark.parametrize(
         ("param_name", "expected"),
         [
-            ("lookback", "the last ones of the time window"),
+            ("lookback", "By default all since start"),
             ("as_of", "Cannot be combined with start/end"),
             ("start", "Cannot be combined with as_of"),
             ("end", "Cannot be combined with as_of"),
@@ -1690,7 +1708,7 @@ class TestResolveParamKwargs:
         [
             ("market_status", "allow_partial", "strict completion"),
             ("patterns_detect", "allow_partial", "strict completion"),
-            ("forecast_task_wait", "timeout_seconds", "Maximum 86400"),
+            ("forecast_task_wait", "timeout_seconds", "not a time limit for the training"),
         ],
     )
     def test_help_of_partial_results_and_waits_is_command_specific(
@@ -1715,8 +1733,8 @@ class TestResolveParamKwargs:
     @pytest.mark.parametrize(
         ("cmd_name", "param_name", "expected"),
         [
-            ("data_fetch_candles", "timestamp_format", "ISO in CLIENT_TZ"),
-            ("data_fetch_ticks", "timestamp_format", "ISO in CLIENT_TZ"),
+            ("data_fetch_candles", "timestamp_format", "iso in the time zone of CLIENT_TZ"),
+            ("data_fetch_ticks", "timestamp_format", "iso in the time zone of CLIENT_TZ"),
             ("market_ticker", "price_field", "default bid/ask/spread quote snapshot"),
             ("patterns_detect", "timeframe", "elliott scans H1/H4/D1"),
             ("symbols_list", "universe", "searches use the full broker catalog"),
@@ -1913,7 +1931,7 @@ class TestResolveParamKwargs:
             ("data_fetch_candles", "limit", "the first 300 by default"),
             ("data_fetch_ticks", "limit", "maximum 50000"),
             ("market_status", "symbol", "static major-equity-exchange calendar"),
-            ("forecast_task_cancel_all", "status_filter", "all, pending, or running"),
+            ("forecast_task_cancel_all", "status_filter", "pending, running, or all of both"),
             ("trade_history", "side", "position_side"),
             ("asset_performance", "option", "latest buys/sales"),
         ],
@@ -2078,7 +2096,7 @@ class TestResolveParamKwargs:
         }
         kwargs, _ = _resolve_param_kwargs(param, None, cmd_name="symbols_top_markets")
         assert kwargs["help"] == (
-            "Max symbols for the selected ranking; per leaderboard when rank_by=all. (default: 10)"
+            "Max symbols for the selected ranking; per leaderboard when --rank-by all. (default: 10)"
         )
 
     def test_symbols_top_markets_rank_by_help_lists_actual_options(self):
@@ -2237,7 +2255,7 @@ class TestResolveParamKwargs:
 
         assert expected in kwargs["help"]
 
-    def test_include_incomplete_help_names_compact_forming_status(self):
+    def test_include_incomplete_help_says_when_it_has_an_effect(self):
         param = {
             "name": "include_incomplete",
             "type": bool,
@@ -2252,8 +2270,7 @@ class TestResolveParamKwargs:
         )
         help_text = kwargs["help"]
 
-        assert "forming_candle_status=skipped" in help_text
-        assert "full detail" in help_text
+        assert "only if the request ends now" in help_text
 
     def test_denoise_help_mentions_json_example(self):
         param = {

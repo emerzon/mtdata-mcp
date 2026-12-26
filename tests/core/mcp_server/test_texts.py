@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import re
 from importlib import metadata
@@ -13,6 +14,8 @@ import pytest
 
 from mtdata.bootstrap.tools import bootstrap_tools
 from mtdata.core import schema_evaluation, tool_texts
+from mtdata.core._mcp_tools import get_tool_functions, request_model_of
+from mtdata.core.param_help import COMMAND_PARAM_HELP_OVERRIDES
 from mtdata.core.schema_attach import get_public_tool_schemas
 from mtdata.shared.tool_policy import MUTATING_TOOLS
 from tests.core._terminal import Terminal, connect
@@ -44,6 +47,20 @@ def test_long_texts_reach_the_client(offered, tool, parameter, words):
     """Everything after 180 characters was cut, among it units and the names of the settings."""
     text = offered[tool].inputSchema["properties"][parameter]["description"]
     assert all(word in text for word in words)
+
+
+def test_the_text_of_a_request_model_is_the_only_one():
+    """Other texts replaced 58 of them, so whoever corrected a model saw no effect, and both drifted apart."""
+    count, hidden, twice = 0, [], []
+    for tool, function in get_tool_functions().items():
+        model = request_model_of(inspect.unwrap(function))
+        for name, field in model.model_fields.items() if model and tool != "report_generate" else ():
+            if text := field.description:
+                count += 1
+                shown = SCHEMAS[tool]["properties"][field.alias or name]["description"]
+                hidden += [(tool, name)] * (shown != " ".join(tool_texts.as_arguments(text).split()))
+                twice += [(tool, name)] * ((tool, name) in COMMAND_PARAM_HELP_OVERRIDES)
+    assert count > 250 and hidden == [] and twice == []
 
 
 def test_descriptions_say_that_trade_tools_preview_by_default(offered):
