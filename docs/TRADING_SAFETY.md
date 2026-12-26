@@ -60,6 +60,7 @@ refuse the same things:
   "dry_run": true,
   "would_send_order": false,
   "blockers": [],             // the codes of everything that would stop the order
+  "account": "demo, ICMarketsSC-Demo",
   "estimated_fill_price": 1.1001,
   "sl_distance_pips": 51.0,   // in points if the symbol has no pips
   "candidate_risk": {         // in the currency of your account

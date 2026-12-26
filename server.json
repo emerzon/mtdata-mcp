@@ -30,14 +30,14 @@
         },
         {
           "name": "MT5_PASSWORD",
-          "description": "MetaTrader 5 account password",
+          "description": "Its password, if mtdata shall log in itself. Without it, mtdata works on this account only and never logs in",
           "isRequired": false,
           "isSecret": true,
           "format": "string"
         },
         {
           "name": "MT5_SERVER",
-          "description": "Broker server name",
+          "description": "Server of the account, such as YourBroker-Demo. It is needed with MT5_LOGIN",
           "isRequired": false,
           "isSecret": false,
           "format": "string"
