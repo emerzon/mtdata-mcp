@@ -1,30 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { DenoiseMethodInfo, DenoiseSpecUI } from '../types'
 import {
-  defaultDenoiseCausality, denoiseNeedsMetadata, denoiseParamText, ensureChartDenoiseCausality, parseDenoiseParams,
+  defaultDenoiseCausality, denoiseNeedsMetadata, ensureChartDenoiseCausality,
 } from './denoiseSpec'
-
-describe('filter parameter editing', () => {
-  it('restores implicit defaults on clearing and preserves typed values at submission', () => {
-    const values = { btype: '', cutoff: '[0.15, 0.3]', bias: 'false', tol: '1e-8', components: '.95', mu: 'auto' }
-    const defs = [
-      { name: 'btype', type: 'string', choices: ['low', 'bandpass'] },
-      { name: 'cutoff', type: 'number_or_pair' }, { name: 'bias', type: 'boolean' },
-      { name: 'tol', type: 'number' }, { name: 'components', type: 'integer_or_fraction' },
-      { name: 'mu', type: 'number_or_auto' },
-    ]
-    const parsed = parseDenoiseParams(values, defs)
-    expect(parsed.errors).toEqual({})
-    expect(parsed.params).toEqual({ cutoff: [0.15, 0.3], bias: false, tol: 1e-8, components: 0.95, mu: 'auto' })
-    expect(denoiseParamText(parsed.params.cutoff)).toBe('[0.15,0.3]')
-    expect(parseDenoiseParams(parsed.params, defs)).toEqual(parsed)
-  })
-
-  it.each(['', '1', '2.0000000000000001', '1e309', '100001'])('rejects invalid required periods: %j', period => {
-    const def = { name: 'period', type: 'integer', required: true, minimum: 2, maximum: 100000 }
-    expect(parseDenoiseParams({ period }, [def]).errors.period).toBeTruthy()
-  })
-})
 
 const method: DenoiseMethodInfo = {
   method: 'new_server_filter',

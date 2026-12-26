@@ -45,7 +45,7 @@ from ..utils.time import (
     format_epoch_utc,
     lies_in_the_future,
 )
-from ..utils.time_of_day import broker_clock
+from ..utils.time_of_day import broker_clock, next_openings
 from ..utils.utils import _parse_end_datetime, _parse_start_datetime, parse_kv_or_json
 from .common import (
     _normalize_weights,
@@ -94,7 +94,6 @@ from .volatility_evidence import (
 )
 from .volatility_models import (
     decay_weights,
-    finer_bars_ahead,
     fit_garch,
     garch_path,
     garch_scale,
@@ -106,6 +105,7 @@ from .volatility_models import (
     range_variances,
     realized_kernel_variance,
     recency_weights,
+    short_openings,
     usual_variances,
     variance_left,
     yang_zhang_inputs,
@@ -668,8 +668,15 @@ def _load(request: _Request) -> _Inputs:
     if not returns.any() and request.method not in RANGE_METHODS:
         raise _no_movement(request, len(frame))
 
-    clock = request.settings["time_of_day"]
-    usual = usual_variances(returns, times, request.horizon, seconds, time_of_day=clock)
+    clock, now, last_open = request.settings["time_of_day"], frame.attrs.get("asked_at"), float(times[-1])
+    if har:
+        last_open = _last_requested_bar(request, timeframe, last_open)
+        start = bar_close_epoch(last_open, request.timeframe)
+        opens = short_openings(times, start, request.horizon, request.seconds, seconds, now=now)
+    else:
+        opens = next_openings(times, request.horizon, seconds, now=now)
+    count = request.horizon if opens is None else len(opens)
+    usual = usual_variances(returns, times, count, seconds, time_of_day=clock, opens=opens)
     if usual.warning:
         advice = "If it was a stock split or a wrong price, leave it out with a later start or a smaller lookback."
         warnings.append(f"{usual.warning} {advice}")
@@ -677,38 +684,36 @@ def _load(request: _Request) -> _Inputs:
         warnings.append("With less than a week of history, the forecast ignores the time of day.")
     inputs = _Inputs(
         frame=frame, timeframe=timeframe, columns=columns, raw_columns=raw_columns, times=times, returns=returns,
-        usual=usual.scale, ahead=usual.ahead, adjusted=usual.adjusted, warnings=warnings, last_open=float(times[-1]),
+        usual=usual.scale, ahead=usual.ahead, adjusted=usual.adjusted, warnings=warnings, last_open=last_open,
     )
-    if har:
-        _look_ahead_in_short_bars(request, inputs, usual.past)
+    if har and opens is None:
+        # Weeks and months contain every hour, so average bars can stand for theirs.
+        inputs.ahead = np.ones(round(len(times) * request.horizon * request.seconds / np.ptp(times)))
     return inputs
 
 
-def _look_ahead_in_short_bars(request: _Request, inputs: _Inputs, usual: np.ndarray) -> None:
-    """Find the short bars that make up the next bars of the requested timeframe, and their usual variance."""
-    if inputs.timeframe != request.timeframe:
-        opened, problem = _requested_timeframe_grid_anchor(
-            request.symbol, TIMEFRAME_MAP[request.timeframe], timeframe=request.timeframe,
-            as_of=request.as_of, end=request.end,
-        )
-        if problem or opened is None:
-            raise _failure(
-                f"HAR-RV could not find the last closed {request.timeframe} bar: {problem or 'no bars'}",
-                "forecast_grid_unavailable",
-                requested_timeframe=request.timeframe, observed_timeframe=inputs.timeframe,
-                remediation=f"Check that MT5 has {request.timeframe} bars for the same period.",
-            )
-        inputs.last_open = opened
-    inputs.ahead = finer_bars_ahead(
-        usual, inputs.times[1:], bar_close_epoch(inputs.last_open, request.timeframe),
-        request.horizon, request.seconds,
+def _last_requested_bar(request: _Request, timeframe: str, newest: float) -> float:
+    """When the last closed bar of the requested timeframe opened. ``newest`` is when the last short one did."""
+    if timeframe == request.timeframe:
+        return newest
+    opened, problem = _requested_timeframe_grid_anchor(
+        request.symbol, TIMEFRAME_MAP[request.timeframe], timeframe=request.timeframe,
+        as_of=request.as_of, end=request.end,
     )
-    if not inputs.ahead.size:
+    if problem or opened is None:
         raise _failure(
-            f"{inputs.timeframe} history ends too early to forecast the next {request.timeframe} bars.",
-            "insufficient_history",
-            remediation=f"Check that MT5 has recent {inputs.timeframe} bars for {request.symbol}.",
+            f"HAR-RV could not find the last closed {request.timeframe} bar: {problem or 'no bars'}",
+            "forecast_grid_unavailable",
+            requested_timeframe=request.timeframe, observed_timeframe=timeframe,
+            remediation=f"Check that MT5 has {request.timeframe} bars for the same period.",
         )
+    if request.seconds <= _DAY and newest < bar_close_epoch(opened, request.timeframe) - 7 * _DAY:
+        raise _failure(
+            f"{timeframe} history ends too early to forecast the next {request.timeframe} bars.",
+            "insufficient_history",
+            remediation=f"Check that MT5 has recent {timeframe} bars for {request.symbol}.",
+        )
+    return opened
 
 
 def _describe_inputs(
@@ -1104,6 +1109,7 @@ def _volatility_input_context(
             symbol=symbol,
             timeframe=timeframe,
             observed_times=observed_times,
+            now=df.attrs.get("asked_at"),
         )
         if tf_secs > 0
         else []
@@ -1176,6 +1182,7 @@ def _next_volatility_times_on_grid(
     symbol: str,
     timeframe: str,
     observed_times: Any = None,
+    now: Optional[float] = None,
 ) -> List[float]:
     """Project targets from a requested-timeframe grid, not the input cadence."""
     skip_weekends = not trades_on_weekends(symbol, observed_times)
@@ -1193,6 +1200,7 @@ def _next_volatility_times_on_grid(
             timeframe=timeframe,
             symbol=symbol,
             observed_times=observed_times,
+            now=now,
         )
     if normalized_timeframe not in CALENDAR_TIMEFRAMES:
         steps_after_anchor = math.floor(
@@ -1211,6 +1219,7 @@ def _next_volatility_times_on_grid(
             timeframe=timeframe,
             symbol=symbol,
             observed_times=observed_times,
+            now=now,
         )
 
     candidate_count = max(int(horizon) + 8, 16)
@@ -1224,6 +1233,7 @@ def _next_volatility_times_on_grid(
             timeframe=timeframe,
             symbol=symbol,
             observed_times=observed_times,
+            now=now,
         )
         future = [
             value for value in candidates

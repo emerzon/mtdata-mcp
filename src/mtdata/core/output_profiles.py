@@ -1130,14 +1130,14 @@ def _compact_symbol_description(payload: MutableMapping[str, Any]) -> None:
         "currency_base_warning",
         "currency_profit",
         "description",
+        "day_change_pct",
+        "day_change_pct_unit",
         "digits",
         "lot_definition",
         "market_status",
         "market_status_reason",
         "point",
         "price_change_basis",
-        "price_change_pct",
-        "price_change_pct_unit",
         "spread_pips",
         "time",
         "trade_contract_size",
@@ -1364,7 +1364,8 @@ def _compact_microstructure(payload: MutableMapping[str, Any]) -> None:
     if isinstance(summary, Mapping):
         compact_summary = dict(summary)
         _drop_keys(compact_summary, {"duration_seconds", "tick_rate_basis"})
-        spread = compact_summary.get("spread")
+        name = next((key for key in compact_summary if key.startswith("spread")), "spread")
+        spread = compact_summary.get(name)
         if isinstance(spread, Mapping):
             compact_spread = dict(spread)
             _drop_keys(
@@ -1384,7 +1385,7 @@ def _compact_microstructure(payload: MutableMapping[str, Any]) -> None:
                 "valid",
             }:
                 compact_spread.pop("spread_quality", None)
-            compact_summary["spread"] = compact_spread
+            compact_summary[name] = compact_spread
         payload["summary"] = compact_summary
     warnings = payload.get("warnings")
     if isinstance(warnings, list) and market_closed_context:

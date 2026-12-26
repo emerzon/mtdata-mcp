@@ -25,6 +25,8 @@ def test_short_bars_are_chosen_to_fit_the_timeframe(market, timeframe, short):
     assert result["timeframe"] == timeframe
     # The forecast needs the short bars, and the last bar of the requested timeframe.
     assert {call["timeframe"] for call in market.calls} == {short, timeframe}
+    seconds = {"M5": 300, "M15": 900, "H1": 3_600, "D1": DAY, "W1": 7 * DAY}
+    assert result["params_used"]["short_bars_ahead"] == pytest.approx(2 * seconds[timeframe] / seconds[short], rel=1e-3)
 
 
 @pytest.fixture(scope="module")

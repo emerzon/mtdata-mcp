@@ -5,12 +5,17 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
+from mtdata.core.forecast import (
+    forecast_barrier_backtest,
+    forecast_barrier_optimize,
+    forecast_barrier_prob,
+)
 from mtdata.core.trading.ideas_requests import TradeIdeaComposeRequest
 from mtdata.utils.minimal_output import format_result_minimal
 from tests._terminal import utc
 from tests.trading._broker import BUY, place
 
-from ._market import H1, as_client, compose
+from ._market import D1, H1, add_bars, as_client, compose
 
 SIDES = [("long", "BUY", 1), ("short", "SELL", -1)]
 
@@ -91,6 +96,21 @@ def test_the_forecast_is_information_with_the_usual_method_and_range(market):
     assert forecast["lower_price"] < forecast["price"] < forecast["upper_price"]
 
 
+@pytest.mark.parametrize("now", ["2026-12-22 22:10", "2026-12-23 20:30"])
+def test_the_range_covers_the_same_time_as_the_odds(broker, now):
+    """Late in the day, the range of the forecast ended 0.16% away, next to 31% for a stop 0.45% away. It only covered the
+    rest of the running bar, and the odds the next 24 hours."""
+    broker.now = utc(now)
+    add_bars(broker, timeframe=D1, count=500, move=0.005)
+
+    answer = compose(direction="long", timeframe="D1", horizon=1, commission_bps_per_side=0.3, detail="full")
+
+    forecast, reach = answer["forecast"], 1.587 * answer["typical_move_pct"] / 100  # In 90% of all cases.
+    assert forecast["upper_price"] / forecast["price"] - 1 == pytest.approx(reach, rel=0.02)
+    assert 1 - forecast["lower_price"] / forecast["price"] == pytest.approx(reach, rel=0.02)
+    assert not {"lower_price", "upper_price"} & answer["forecast_points"][-1].keys()
+
+
 def test_the_forecast_starts_at_the_price_of_the_plan(market):
     """Seen from the last complete bar, it would look like a way back to where that one closed."""
     market.quote(1.1044, 1.1045)
@@ -163,10 +183,28 @@ def test_the_commission_comes_from_the_deals_of_the_account(market):
     assert costs["round_trip_bps"] == pytest.approx(costs["spread_bps"] + 1.4, abs=0.01)
 
 
+def test_every_tool_counts_the_same_costs_for_a_trade(market):
+    """The barrier tools counted only the spread, much less than the idea and the backtest counted for the same trade."""
+    market.commission = 5.5
+    market.traded("2026-12-20 10:00", 1.0)
+    request = {"symbol": "EURUSD", "direction": "long", "__cli_raw": True}
+    barrier = {"unit": "pct", "take_profit": 0.3, "stop_loss": 0.3}
+
+    pair = forecast_barrier_prob(barrier=barrier, detail="full", **request)["trading_costs"]
+    search = forecast_barrier_optimize(detail="full", **request)["trading_costs"]
+    past = forecast_barrier_backtest(barrier=barrier, steps=5, **request)["trading_costs"]["round_trip_cost_bps"]
+    idea = compose(direction="long", detail="full")["execution_costs"]["round_trip_bps"]
+
+    assert idea == pytest.approx(0.91 + 2 * (0.5 + 0.2), abs=0.01) == past
+    for costs, name in ((pair, "cost_per_trade_pct"), (search, "cost_per_trade")):
+        assert 100 * costs[name] == pytest.approx(idea, abs=0.01)
+        assert costs["assumed"] == ["commission", "slippage"]
+
+
 def test_an_unknown_commission_is_named(market):
     answer = compose(detail="full")
 
-    assert "no past deals in EURUSD" in answer["warnings"][0]["message"]
+    assert "none could be learned from past deals in EURUSD" in answer["warnings"][0]["message"]
     assert answer["execution_costs"]["commission_source"] == "none_found"
     assert "warnings" not in compose(commission_bps_per_side=0.3)
 
@@ -224,7 +262,7 @@ def test_a_hidden_symbol_is_shown_only_for_the_plan(market, monkeypatch):
     assert (visible, symbol.visible) == ([False], False)
 
 
-def test_the_value_of_a_hidden_symbol_is_read_once_it_is_shown(market, monkeypatch):
+def test_the_value_of_a_hidden_symbol_is_read_once_it_has_a_quote(market, monkeypatch):
     """Without tick values, the past deals would be worth nothing, and the commission would count as unknown."""
     market.commission = 5.5
     market.traded("2026-12-20 10:00", 1.0)
@@ -233,12 +271,14 @@ def test_the_value_of_a_hidden_symbol_is_read_once_it_is_shown(market, monkeypat
 
     def without_values(name):
         info = read(name)
-        if info is not None and not info.visible:
+        if info is not None and not info.bid:
             vars(info).update(dict.fromkeys(names, 0.0))
         return info
 
     monkeypatch.setattr(market, "symbol_info", without_values)
 
+    odds = forecast_barrier_prob(symbol="EURUSD", barrier={"unit": "pct", "take_profit": 0.3, "stop_loss": 0.3}, json=True)
+    assert odds["ev_basis"] == "after all costs; commission and slippage are assumed"
     assert compose(direction="long", detail="full")["execution_costs"]["commission_source"] == "account_deals"
 
 

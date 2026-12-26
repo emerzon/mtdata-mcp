@@ -43,7 +43,7 @@ _SHORT_BEST = (
     "viable", "tp", "sl", "tp_price", "sl_price", *_ODDS, "ev", "ev_se", "ev_without_trend",
 )
 _SHORT_TREND = ("used_pct_per_bar", "needed_pct_per_bar", "past_pct_per_bar", "past_t_value")
-_SHORT_COSTS = ("cost_per_trade", "spread_source", "missing_assumptions")
+_SHORT_COSTS = ("cost_per_trade", "spread_source", "assumed", "missing_assumptions")
 _KEY_COLUMNS = ("tp", "sl", "rr", "tp_price", "sl_price", *_ODDS, "ev", "ev_se", "kelly", "mean_bars_in_trade")
 _STANDARD_ROWS = 10
 # With standard detail: series, notes on the age of the data and other forms of the same numbers are left out.

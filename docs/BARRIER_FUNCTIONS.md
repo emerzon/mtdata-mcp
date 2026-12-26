@@ -22,17 +22,17 @@ Beginner walkthrough: [SAMPLE-TRADE.md](SAMPLE-TRADE.md) (one pair). Searching f
 mtdata-cli forecast_barrier_prob EURUSD --timeframe H1 --horizon 12 --direction long --barrier 'kind=tp_sl,unit=pct,take_profit=0.3,stop_loss=0.2' --json
 ```
 
-With `unit=pct`, `0.3` means 0.3%, not 30%. Other units are `pips` for forex, `ticks` (the broker's smallest price step, 0.1 pip on most forex pairs) and `price` for absolute levels. `labels_triple_barrier --barrier` takes the same text, and both accept JSON.
+`--horizon 12` stands for the next 12 trading hours, counted from now on. With `unit=pct`, `0.3` means 0.3%, not 30%. Other units are `pips` for forex, `ticks` (the broker's smallest price step, 0.1 pip on most forex pairs) and `price` for absolute levels. `labels_triple_barrier --barrier` takes the same text, and both accept JSON.
 
 A real answer for 12 hourly bars, slightly shortened:
 
 ```json
 {
   "recommendation": "avoid",
-  "verdict": "Loses 0.016% per trade on average: 0.0081% because the trend runs against it and 0.0075% for costs.",
-  "ev_pct": -0.01556,
-  "ev_without_trend_pct": -0.00749,
-  "ev_basis": "after the spread, before commission and slippage",
+  "verdict": "Loses 0.02% per trade on average: 0.0081% because the trend runs against it and 0.011% for costs.",
+  "ev_pct": -0.01956,
+  "ev_without_trend_pct": -0.01149,
+  "ev_basis": "after all costs; commission and slippage are assumed",
   "prob_tp_first": 0.227,
   "prob_sl_first": 0.4834,
   "prob_no_hit": 0.2896,
@@ -41,7 +41,7 @@ A real answer for 12 hourly bars, slightly shortened:
   "reference_price": 1.06802,
   "trend": {
     "used_pct_per_bar": -0.001083,
-    "needed_pct_per_bar": 0.001005,
+    "needed_pct_per_bar": 0.001542,
     "past_pct_per_bar": -0.004334,
     "past_t_value": -2.701
   }
@@ -53,6 +53,7 @@ A real answer for 12 hourly bars, slightly shortened:
 | `recommendation`, `verdict` | What the numbers mean for you, and why ([rules](#what-decides-whether-a-trade-pays)) |
 | `ev_pct` | Average result of one trade in percent of the price, including trades closed when time runs out |
 | `ev_without_trend_pct` | The same if the price has no trend. It is always a loss of the costs, whatever levels you choose |
+| `ev_basis` | Which costs are included. `assumed` ones are what is usual for you ([costs](#costs-and-the-two-sides-of-the-quote)) |
 | `prob_tp_first`, `prob_sl_first` | Chance that the price reaches the target, or the stop, first |
 | `prob_no_hit` | Chance that it reaches **neither** within `horizon` bars. The levels are then far away, or the time is short |
 | `trend.used_pct_per_bar` | Average price change per bar behind these numbers, a quarter of the past one |
@@ -73,6 +74,7 @@ Start without further settings. The defaults adapt to the symbol, the timeframe 
 | Volatility (typical move per bar) | Recent bars, adjusted for the hours ahead | Quiet and busy hours reach levels at very different rates |
 | Trend | A quarter of the past average | The rest is mostly noise that makes random price moves look profitable |
 | Model | `mc_gbm_bb`, calculated exactly | No simulation luck, and the most accurate on past prices ([comparison](#how-accurate-the-models-are)) |
+| Costs | The present spread, the commission of your own past deals, 0.2 basis points of slippage per fill | The same as in backtests and trade ideas |
 
 A real answer, and a normal one:
 
@@ -130,7 +132,7 @@ TP and SL set how often you win and how much, but they add nothing to the averag
 |------------------|-----------------|
 | `avoid` | The pair loses on average, chance explains the trend (`past_t_value` between −2 and 2), fewer than 5% of the trades reach the target, or there is no live quote |
 | `review` | A clear past trend would pay for the trade. Look for reasons of your own |
-| `trade` | You expect a trend yourself and passed it as `mu`, all costs are known, and at least half of the trades reach a level in time |
+| `trade` | You expect a trend yourself and passed it as `mu`, you named commission and slippage as well, and at least half of the trades reach a level in time |
 
 Why a clear past trend is not enough: on past prices of 13 symbols, the 12 bars after one moved between 0.08 usual moves against it (H4) and 0.11 with it (D1) on average. Chance explains both. One in twenty price series without any trend also shows a clear one, on H1, H4 and D1 alike.
 
@@ -143,9 +145,11 @@ mu = expected move ÷ horizon × bars per year
 A rise of 0.2% within 12 hourly bars of EURUSD is `0.002 ÷ 12 × 6240 = 1.04`. (Forex has 6,240 hourly bars a year. `forecast_barrier_prob` reports `bars_per_year` for a [single price level](#reach-one-price-level).)
 
 ```bash
-mtdata-cli forecast_barrier_prob EURUSD --timeframe H1 --horizon 12 --mu 1.04 --barrier 'unit=pct,take_profit=0.3,stop_loss=0.2'
+mtdata-cli forecast_barrier_prob EURUSD --timeframe H1 --horizon 12 --mu 1.04 --barrier 'unit=pct,take_profit=0.3,stop_loss=0.2' --commission-bps-per-side 0.3 --slippage-bps 0.2
 mtdata-cli forecast_barrier_optimize EURUSD --timeframe H1 --horizon 12 --params "mu=1.04" --commission-bps-per-side 0.3 --slippage-bps 0.2
 ```
+
+Without the two costs, the answer is `review` at most, because then they are only assumed.
 
 ---
 
@@ -166,10 +170,10 @@ mtdata-cli forecast_barrier_optimize EURUSD --timeframe H1 --horizon 12 --params
 A long trade is bought at the ask and closed at the bid, a short trade the other way round. Levels are measured from the entry side (`reference_price`), and the price path starts at the side at which the trade is closed (`simulation_reference_price`). The spread between them is therefore part of the odds: a target has to be crossed by the other side of the quote. A level inside the spread would end the trade at once and is refused.
 
 - The spread comes from the current quote, or from `--spread-bps` if you pass it. Both give the same odds. `spread_source` is `live_quote`, `last_quote` (an old one, for example on a weekend), `given`, `entry` or `missing`.
-- `--commission-bps-per-side` and `--slippage-bps` count per fill and are charged twice. They are deducted from every result.
+- `--commission-bps-per-side` and `--slippage-bps` count per fill and are charged twice. They are deducted from every result. Leave them out, and the tools take the average commission of your own past deals in the symbol and a slippage of 0.2 basis points, as backtests and trade ideas do.
 - Stops are filled at their level. `gap_aware_stops=true` in `--params` of the search fills them at the first bar close beyond it instead, which is more careful if your stops often slip. What that loses without a trend is part of `ev_without_trend`.
-- `trading_costs.missing_assumptions` lists what the search does not know. Pass `0` for costs that you do not pay. `forecast_barrier_prob` knows only the spread.
-- Costs in `--params`, such as `spread_pips`, `slippage_bps` or `commission_pct`, are totals of a round trip, not per fill.
+- `trading_costs.assumed` lists the costs that you did not name, and `trading_costs.missing_assumptions` those that nobody knows: the spread at a past moment, or the commission in a symbol that you have never traded. Pass `0` for costs that you do not pay. For one pair, `ev_basis` says the same in words, and `--detail standard` shows `trading_costs`, always in percent, such as `commission_pct`.
+- The search also takes costs in `--params`, such as `spread_pips`, `slippage_bps` or `commission_pct`. These are totals of a round trip, not per fill.
 - With `--as-of` or `--end`, prices start at a past close without a spread. Such answers never recommend a trade. `--start` alone means "learn from the bars since then"; prices start at the present quote.
 
 ## Models
@@ -209,7 +213,7 @@ Unknown names in `--params` are refused before anything is loaded, with the name
 
 A volatile symbol whose log return averages zero still gains on average, because its gains are larger than its losses in percent. With 3% daily moves that adds about 0.5% to a 12-day long trade. The first three modes therefore set the average *price*.
 
-`volatility_mode` applies to `mc_gbm_bb` and `mc_gbm`. The default, `adaptive`, averages the size of past moves with slowly fading weights: about a third of the weight lies on the last ten bars, and another third on the hundred before them. It allows for each hour's usual activity, for the gaps after nights and weekends, and for quiet weekends in markets that never close, and it scales to the hours ahead. Other values are `historical`, `ewma`, `robust`, `garch`, and `manual` with `sigma`, your own annual volatility. The other models get the same hours: their history is adjusted to the time of day that lies ahead.
+`volatility_mode` applies to `mc_gbm_bb` and `mc_gbm`. The default, `adaptive`, averages the size of past moves with slowly fading weights: about a third of the weight lies on the last ten bars, and another third on the hundred before them. It allows for each hour's usual activity, for the gaps after nights and weekends, and for quiet weekends in markets that never close, and it scales to the hours ahead. Other values are `historical`, `ewma`, `robust`, `garch`, and `manual` with `sigma`, your own yearly volatility, such as `volatility_annualized` of [`forecast_volatility_estimate`](forecast/VOLATILITY.md#yearly-numbers). It stands for an average bar and is scaled to the hours ahead, too. The other models get the same hours: their history is adjusted to the time of day that lies ahead.
 
 Volatility uses at least four weeks of bars (up to 40,320 on M1). The trend and the simulators learn from the last 2,000.
 

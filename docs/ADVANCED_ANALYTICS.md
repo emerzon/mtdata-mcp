@@ -19,8 +19,8 @@ its quotes change, how long they pause, and how much its price moves:
 mtdata-cli market_microstructure_analyze EURUSD --minutes-back 60 --json
 ```
 
-The `spread` in the summary has these numbers, in pips for forex pairs and in
-points for other symbols:
+`spread_pips` in the summary has these numbers for forex pairs. For other symbols it is
+`spread_points`:
 
 | Field | Meaning |
 |-------|---------|
@@ -181,7 +181,7 @@ number from one to the other:
 
 | Source | Example value | Meaning | Convert for `unit=pct` barriers |
 |--------|---------------|---------|----------------------------------|
-| `volatility_term_structure`, `expected_move_pct` | `0.34` | 0.34% over the horizon | already percent-points |
+| `forecast_volatility_estimate`, `volatility_horizon_pct` | `0.34` | 0.34% over the horizon | already percent-points |
 | `labels_triple_barrier` / `forecast_barrier_prob` | `0.5` | 0.5% | already percent-points |
 | `strategy_validate` barrier `tp_pct` / `sl_pct` | `0.5` | 0.5% | already percent-points |
 | `strategy_validate` forecast thresholds | `0.005` | 0.5% | `0.5` percent-points |
@@ -247,7 +247,13 @@ not reported as zero.
 mtdata-cli portfolio_risk_decompose --horizon-bars 1,5 --confidence 0.95,0.99 --json
 ```
 
-The default fails closed if a material position cannot be priced safely. Use
+On weekends and outside the trading hours of a symbol, its positions are valued at the
+last quote before the close, as in `trade_var_cvar_calculate`, and the warning
+`market_closed` says so. The price gap at the next opening is part of the estimate. This
+also works while the terminal has no connection to the broker, as on many weekends.
+
+The default fails closed if a material position cannot be priced safely, for example
+with an old quote although the market is open. Use
 `--allow-partial true` only when an explicitly partial portfolio result is
 acceptable. Fail-closed coverage includes both live sensitivity pricing and
 the completed return history required by the scenario model, which a symbol

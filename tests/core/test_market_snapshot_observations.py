@@ -1,6 +1,10 @@
+import inspect
+from copy import deepcopy
+
 import pytest
 
 from mtdata.core import market_snapshot as snapshot
+from mtdata.forecast.requests import ForecastGenerateRequest
 from tests.core.test_market_snapshot import _raw_market_snapshot
 
 
@@ -130,6 +134,46 @@ def test_snapshot_reports_an_aligned_parallel_array_forecast(monkeypatch):
     result = _compose(monkeypatch, {"forecast": forecast}, horizon=3)
     assert "forecast=down" in result["summary"]
     assert result["snapshot"]["forecast"] == forecast
+
+
+def test_snapshot_looks_as_far_ahead_as_the_forecast_tool():
+    """It took 8 bars, so its forecast could not be compared with the one of forecast_generate."""
+    horizon = inspect.signature(snapshot.market_snapshot.__wrapped__).parameters["horizon"].default
+    assert horizon == ForecastGenerateRequest.model_fields["horizon"].default
+
+
+def test_snapshot_passes_the_warnings_of_its_sections_on(monkeypatch):
+    """The short answer dropped them, for example that a wild price of last week makes the range of the forecast too wide."""
+    sections = {
+        "quote": {"quote_as_of": "2023-11-14T22:13:20Z", "usable_for_live_trading": True, "bid": 1, "ask": 1.01},
+        "levels": {"supports": [], "warnings": [{"code": "fewer_touches", "side": "support", "message": "No support."}]},
+        "regime": {"current_regime": {"label": "calm"}, "warnings": ["3 bars are missing."]},
+        "forecast": {"forecast": [1.0], "warnings": ["A wild price.", {"message": "3 bars are missing."}]},
+    }
+    short = _compose(monkeypatch, deepcopy(sections))["warnings"]
+    assert short[0]["code"] == "quote_expired_during_snapshot_assembly"
+    assert short[1:] == [
+        {"code": "fewer_touches", "side": "support", "message": "No support.", "scope": "levels"},
+        {"message": "3 bars are missing.", "scope": "regime,forecast"},
+        {"message": "A wild price.", "scope": "forecast"},
+    ]
+    standard = _compose(monkeypatch, sections, detail="standard")
+    assert len(standard["warnings"]) == 1 and standard["regime"]["warnings"] == ["3 bars are missing."]
+
+
+def test_a_warning_about_the_terminal_is_given_once(monkeypatch):
+    """Every section measures the error of the PC clock again. A second more made another text of it, and so a second warning."""
+    def slow(seconds):
+        return {"code": "pc_clock_wrong", "message": f"The PC clock is {seconds} s slow."}
+
+    monkeypatch.setattr("mtdata.utils.mt5.terminal_warnings", lambda: [slow(46)])
+    sections = {
+        "levels": {"supports": [], "warnings": [slow(45)]},
+        "regime": {"current_regime": {"label": "calm"}, "warnings": [slow(46), "3 bars are missing."]},
+    }
+    assert _compose(monkeypatch, sections)["warnings"] == [
+        slow(46), {"message": "3 bars are missing.", "scope": "regime"},
+    ]
 
 
 def test_nearest_levels_reconsider_all_prices_against_final_quote(monkeypatch):

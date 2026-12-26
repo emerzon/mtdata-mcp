@@ -75,7 +75,7 @@ def test_every_timeframe_tells_how_many_patterns_of_each_mode_it_has(ask, frames
         for mode in MODES:
             count = sum((row["mode"], row["timeframe"]) == (mode, own["timeframe"]) for row in answer["patterns"])
             assert own[mode] == count
-        assert own["searched_bars"] == 400 and own["atr"] == float(f"{atr_of(frames[own['timeframe']]):.3g}")
+        assert own["searched_bars"] == 400 and own["usual_bar_range"] == float(f"{atr_of(frames[own['timeframe']]):.3g}")
     assert answer["n_patterns"] == len(answer["patterns"]) and "patterns_shown" not in answer
     assert set(answer["patterns"][0]) <= {*COLUMNS, *FULL_DETAIL_COLUMNS}
 
@@ -138,9 +138,9 @@ def test_every_timeframe_is_measured_from_the_newest_close(ask, newest, status):
 
     assert answer["last_close"] == newest
     assert pattern["status"] == status
-    assert pattern.get("target_distance_atr") == (round((149.1 - newest) / atr, 1) if status == "unconfirmed" else None)
+    assert pattern.get("target_distance_bar_ranges") == (round((149.1 - newest) / atr, 1) if status == "unconfirmed" else None)
     assert levels
-    assert all(row["distance_atr"] == round(abs(row["level_price"] - newest) / atr, 1) for row in levels)
+    assert all(row["distance_bar_ranges"] == round(abs(row["level_price"] - newest) / atr, 1) for row in levels)
 
 
 def test_a_level_of_several_timeframes_is_listed_once_for_the_largest(ask):

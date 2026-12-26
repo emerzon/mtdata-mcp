@@ -1,6 +1,6 @@
 import type { HistoryBar } from '../types'
 
-/** Merge complete and live candle windows without losing timestamps from older polls. */
+/** Merge windows of candles, sorted by time. If two have the same candle, the later window counts. */
 export function mergeHistoryBars(...windows: ReadonlyArray<readonly HistoryBar[]>): HistoryBar[] {
   const byTime = new Map<number, HistoryBar>()
   for (const window of windows) {
@@ -14,18 +14,11 @@ export function mergeHistoryBars(...windows: ReadonlyArray<readonly HistoryBar[]
   return Array.from(byTime.values()).sort((left, right) => left.time - right.time)
 }
 
-export type ChartQueryActivity = {
-  history: boolean
-  liveHistory: boolean
-  tick: boolean
-}
-
-/** Live controls polling only; complete history remains available for every symbol. */
-export function chartQueryActivity(symbol: string, isLive: boolean): ChartQueryActivity {
-  const hasSymbol = Boolean(symbol.trim())
-  return {
-    history: hasSymbol,
-    liveHistory: hasSymbol && isLive,
-    tick: hasSymbol && isLive,
-  }
+/**
+ * Add an answer to the bars that are known. The answer came later, so its bars replace known ones: a finished bar the
+ * unfinished one of an earlier answer. Returns null if bars are missing between the known ones and the answer.
+ */
+export function joinBars(known: HistoryBar[], answer: HistoryBar[]): HistoryBar[] | null {
+  if (known.length && answer.length && answer[0].time > known[known.length - 1].time) return null
+  return mergeHistoryBars(known, answer)
 }

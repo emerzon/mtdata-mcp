@@ -9,7 +9,7 @@ import numpy as np
 from tests._terminal import RATES, SECONDS
 from tests.trading._broker import Broker
 
-H1 = 16385
+H1, D1 = 16385, 16408
 HOURLY_MOVE = 0.001
 
 

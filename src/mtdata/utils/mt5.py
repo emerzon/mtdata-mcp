@@ -221,7 +221,7 @@ class MT5Adapter:
                 retcode=ORDER_NOT_SENT, comment=str(error[1]), deal=0, order=0, volume=0.0, price=0.0, bid=0.0, ask=0.0,
                 request_id=0,
             )
-        return result
+        return _with_exact_fields(result)
 
     def _read_open(self, method_name, filters):
         """Read positions or orders. A wrong time must never keep anybody from seeing and closing them."""
@@ -372,7 +372,8 @@ class MT5Adapter:
 
     def market_book_get(self, symbol):
         with _mt5_lock:
-            return self._module().market_book_get(symbol)
+            rows = self._module().market_book_get(symbol)
+        return _normalize_object_rows(rows, mode=_MT5_TIMESTAMP_MODE_NATIVE)
 
     def market_book_release(self, symbol):
         with _mt5_lock:
@@ -758,8 +759,10 @@ def _week_openings(module: Any, symbol: str) -> list[int]:
     half_a_day = timedelta(hours=12)
     for opening in weeks.values():
         with suppress(Exception), _mt5_lock:
-            bars = module.copy_rates_range(symbol, module.TIMEFRAME_H1, opening - half_a_day, opening + half_a_day)
-            openings += [int(bar["time"]) for bar in bars[:1]]
+            until = opening + half_a_day
+            bars = module.copy_rates_range(symbol, module.TIMEFRAME_H1, opening - half_a_day, until)
+            # For a week before its history, the terminal returns the oldest bar that it has. That says nothing.
+            openings += [int(bar["time"]) for bar in bars[:1] if bar["time"] <= until.timestamp()]
     return openings
 
 
@@ -1114,7 +1117,7 @@ def _to_utc_history_query_dt(dt: Any) -> datetime:
 
 _PRICES_IN_ROWS = ("open", "high", "low", "close", "bid", "ask", "last")
 _PRICES_IN_OBJECTS = (
-    "bid", "ask", "last", "price", "price_open", "price_current", "price_stoplimit", "sl", "tp",
+    "bid", "ask", "last", "price", "price_open", "price_current", "price_stoplimit", "sl", "tp", "session_close",
 )
 _EXACT_DIGITS = 15  # So many decimal digits of a number can be trusted.
 
@@ -1143,7 +1146,7 @@ def _with_exact_prices(rows: Any) -> Any:
 
 
 def _with_exact_fields(obj: Any) -> Any:
-    """Take the rounding error out of the prices of a quote, deal, order or position."""
+    """Take the rounding error out of the prices of a quote, deal, order, position, level of the book or reply."""
     changes = {}
     for field in _PRICES_IN_OBJECTS:
         price = getattr(obj, field, None)
@@ -1242,7 +1245,7 @@ def _normalize_object_times(obj: Any, *, mode: str, ahead: Optional[float] = Non
 
 
 def _normalize_object_rows(rows: Any, *, mode: str, ahead: Optional[float] = None) -> Any:
-    """Give a list of deals, orders or positions UTC times and exact prices."""
+    """Give a list of deals, orders, positions or levels of the book UTC times and exact prices."""
     if rows is None:
         return None
     return (list if isinstance(rows, list) else tuple)(

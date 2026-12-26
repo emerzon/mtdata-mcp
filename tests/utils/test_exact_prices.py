@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from mtdata.utils.mt5 import _with_exact_prices, mt5
-from tests._terminal import HOUR, RATES, Terminal
+from tests._terminal import HOUR, RATES, Served, Terminal
 
 OFF = 1.1160700000000001
 
@@ -55,6 +55,24 @@ def test_quotes_positions_orders_and_deals_have_it_too(terminal):
     deal, = mt5.history_deals_get(opened - 60, terminal.now)
     assert (deal.price, deal.profit) == (1.11607, -1.1)
     assert position.time == order.time_setup == deal.time == opened
+
+
+def test_replies_the_order_book_and_the_last_close_have_it_too(terminal):
+    """The price of a fill and the best bid of the book were shown with the error."""
+    terminal.order_send = lambda _request: Served(retcode=10009, price=OFF, bid=OFF, ask=0.0, volume=0.07, order=5)
+    reply = mt5.order_send({"symbol": "EURUSD"})
+    assert (reply.retcode, reply.price, reply.bid, reply.ask, reply.volume, reply.order) == (10009, 1.11607, 1.11607, 0, 0.07, 5)
+    terminal.order_send = lambda _request: None
+    assert mt5.order_send({"symbol": "EURUSD"}) is None
+
+    terminal.market_book_get = lambda _name: (Served(type=2, price=OFF, volume=3, volume_dbl=3.0),)
+    level, = mt5.market_book_get("EURUSD")
+    assert (level.type, level.price, level.volume_dbl) == (2, 1.11607, 3.0)
+    terminal.market_book_get = lambda _name: None
+    assert mt5.market_book_get("EURUSD") is None
+
+    terminal.symbols["EURUSD"].session_close = OFF
+    assert mt5.symbol_info("EURUSD").session_close == 1.11607
 
 
 @pytest.mark.parametrize(("digits", "lowest", "highest"), [

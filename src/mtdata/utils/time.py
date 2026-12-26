@@ -535,12 +535,14 @@ def display_timezone_label(
 
 
 def _use_client_tz() -> bool:
-    """Return True when a client timezone is configured."""
-    return _resolve_client_tz() is not None
+    """Whether the user has set CLIENT_TZ. Without it, times are UTC unless a request asks for local ones."""
+    from ..bootstrap.settings import mt5_config
+
+    return bool(mt5_config.client_tz_name) and _resolve_client_tz() is not None
 
 
 def _resolve_client_tz():
-    """Return the configured client timezone, if any."""
+    """Return the client timezone that is configured, or that of the PC."""
     from ..bootstrap.settings import mt5_config
 
     try:

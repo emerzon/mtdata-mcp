@@ -1,4 +1,4 @@
-import type { DenoiseSpecUI, HistoryResponse, OutputWarningLike } from '../types'
+import type { DenoiseSpecUI, HistoryResponse } from '../types'
 
 export type ChartDenoiseFeedbackState = 'off' | 'pending' | 'applied' | 'skipped' | 'failed'
 
@@ -6,26 +6,6 @@ export type ChartDenoiseFeedback = {
   state: ChartDenoiseFeedbackState
   title: string
   warning?: string
-}
-
-function warningText(warning: OutputWarningLike): string | null {
-  if (typeof warning === 'string') return warning.trim() || null
-  return warning.message?.trim() || null
-}
-
-/** Normalize successful-response warnings for a visible chart status surface. */
-export function responseWarningMessages(
-  prefix: string,
-  response: Pick<HistoryResponse, 'warnings'> | undefined,
-  ignoredCodes: ReadonlySet<string> = new Set()
-): string[] {
-  const messages: string[] = []
-  for (const warning of response?.warnings ?? []) {
-    if (typeof warning !== 'string' && ignoredCodes.has(warning.code ?? '')) continue
-    const message = warningText(warning)
-    if (message) messages.push(`${prefix}: ${message}`)
-  }
-  return messages
 }
 
 function responseDenoiseStatus(response: HistoryResponse | undefined): string {

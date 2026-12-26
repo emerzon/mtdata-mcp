@@ -40,7 +40,7 @@ def test_a_forming_pattern_tells_what_completes_and_what_ends_it(classic):
         "trigger_price": 100.0,
         "support": None,
         "resistance": None,
-        "distance_atr": round(1.0 / atr, 1),
+        "distance_bar_ranges": round(1.0 / atr, 1),
         "target_price": 95.0,
         "invalidation_price": pytest.approx(105.0 + 105.0 / 101.0 * atr / 2, abs=0.001),
     }
@@ -88,7 +88,7 @@ def test_what_became_of_a_break_follows_it(classic, price, word):
     frame = bars_through([*DOUBLE_TOP[:-1], (105, 98.0), (125, price)])
     row, = classic(frame, include_completed=True)["patterns"]
 
-    assert row["status"] == f"broke down 26 bars ago, {word}" and row["distance_atr"] is None
+    assert row["status"] == f"broke down 26 bars ago, {word}" and row["distance_bar_ranges"] is None
 
 
 def test_a_single_line_is_listed_while_the_price_is_near(classic):
@@ -99,7 +99,7 @@ def test_a_single_line_is_listed_while_the_price_is_near(classic):
     line, = [row for row in all_of_them["patterns"] if row["name"] == "Ascending Support Line"]
 
     assert [row["name"] for row in near["patterns"]] == ["Ascending Support Line"]
-    assert near["patterns"][0]["distance_atr"] <= 2.0 < line["distance_atr"]
+    assert near["patterns"][0]["distance_bar_ranges"] <= 2.0 < line["distance_bar_ranges"]
     assert line["end_date"] == time_of(frame, 100) and line["status"] == "forming"
     assert "Ascending Support Line" not in [row["name"] for row in far["patterns"]] and far["hidden_patterns"] >= 1
 
@@ -150,7 +150,7 @@ def test_a_scan_of_all_modes_checks_daily_patterns_against_the_newest_price(ask,
 
     assert answer["last_close"] == newest
     assert [row["status"] for row in rows] == ([] if status is None else [status])
-    assert all(row["distance_atr"] == round((newest - 100.0) / atr_of(daily), 1) for row in rows)
+    assert all(row["distance_bar_ranges"] == round((newest - 100.0) / atr_of(daily), 1) for row in rows)
 
 
 # ── Notes and warnings ───────────────────────────────────────────────────

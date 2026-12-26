@@ -32,6 +32,7 @@ from ..forecast.volatility import (
 from ..services.data_service import fetch_candles as _fetch_candles_impl
 from ..shared.constants import MAX_HISTORY_BARS, TIMEFRAME_MAP, TIMEFRAME_SECONDS
 from ..shared.schema import DetailLiteral
+from ..shared.version import webui_commit
 from ..utils.coercion import parse_bool_like
 from ..utils.denoise import get_denoise_methods_data as _get_denoise_methods
 from ..utils.denoise import normalize_denoise_spec as _norm_dn
@@ -694,7 +695,10 @@ def post_trade_idea(body: TradeIdeaComposeRequest) -> Dict[str, Any]:
 @app.get("/health")
 @api_router.get("/health")
 async def health() -> Dict[str, Any]:
-    return {"service": "mtdata-webui", "status": "ok"}
+    commit = webui_commit()
+    return {
+        "service": "mtdata-webui", "status": "ok", "version": app.version, **({"webui_commit": commit} if commit else {}),
+    }
 
 
 @app.get("/ready")

@@ -108,13 +108,14 @@ def test_an_assumed_price_replaces_the_market_and_brings_its_own_spread(market):
     for result in (pair, grid):
         assert (result["reference_price"], result["simulation_reference_price"]) == (45_950, 45_955)
         assert result["reference_price_source"] == "hypothetical_entry"
-    assert grid["trading_costs"]["cost_per_trade"] == pytest.approx(100 * 5 / 45_950)
+    assert grid["trading_costs"]["spread"] == pytest.approx(100 * 5 / 45_950)
     assert grid["trading_costs"]["spread_source"] == "entry"
     assert grid["best"]["tp_price"] < 45_950 < grid["best"]["sl_price"]
     # Without one, the costs are not known, instead of zero.
     unknown = _search(entry={"price": 45_950})["trading_costs"]
     assert unknown["spread_source"] == "missing" and "spread" in unknown["missing_assumptions"]
-    for spread, basis in (({}, "before all costs"), ({"spread": 0}, "after the spread, before commission and slippage")):
+    for spread, included in (({}, "all costs except spread"), ({"spread": 0}, "all costs")):
+        basis = f"after {included}; commission and slippage are assumed"
         assert _pair(entry={"price": 100.0, **spread})["ev_basis"] == basis
 
 

@@ -1,7 +1,13 @@
 from __future__ import annotations
 
+import re
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
+
+import pytest
+
+from mtdata.core import web_api
+from mtdata.shared.version import package_version, webui_commit
 
 from .web_api._broker import local_client
 
@@ -17,18 +23,25 @@ def test_timeframes_available_on_legacy_and_versioned_routes() -> None:
     assert legacy.json() == versioned.json()
 
 
-def test_health_available_on_versioned_route() -> None:
-    response = client.get("/api/v1/health")
+@pytest.mark.parametrize("path", ["/health", "/api/v1/health"])
+def test_health_names_the_version_and_the_page_that_belongs_to_it(monkeypatch, path) -> None:
+    expected = {"service": "mtdata-webui", "status": "ok", "version": package_version()}
 
-    assert response.status_code == 200
-    assert response.json() == {"service": "mtdata-webui", "status": "ok"}
+    monkeypatch.setattr(web_api, "webui_commit", lambda: "0" * 40)
+    assert client.get(path).json() == {**expected, "webui_commit": "0" * 40}
+    monkeypatch.setattr(web_api, "webui_commit", lambda: None)
+    assert client.get(path).json() == expected
 
 
-def test_health_available_on_root_route() -> None:
-    response = client.get("/health")
-
-    assert response.status_code == 200
-    assert response.json() == {"service": "mtdata-webui", "status": "ok"}
+def test_the_commit_of_the_page_is_unknown_without_git(monkeypatch) -> None:
+    try:
+        webui_commit.cache_clear()
+        assert re.fullmatch("[0-9a-f]{40}|None", str(webui_commit()))
+        webui_commit.cache_clear()
+        monkeypatch.setenv("PATH", "")
+        assert webui_commit() is None
+    finally:
+        webui_commit.cache_clear()
 
 
 def test_ready_available_on_versioned_route() -> None:

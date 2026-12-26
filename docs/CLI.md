@@ -514,7 +514,7 @@ of trainings is in `~/.mtdata/forecast/jobs.sqlite`.
 | `stationarity_test` | [Does the price return to a mean?](TIME_SERIES_DIAGNOSTICS.md#does-the-price-return-to-a-mean) ADF, KPSS and Phillips-Perron tests |
 | `seasonality_detect` | [Find cycles](TIME_SERIES_DIAGNOSTICS.md#does-anything-repeat) in returns, volatility, range or volume |
 | `outliers_detect` | [Bars that stand out](TIME_SERIES_DIAGNOSTICS.md#which-bars-stand-out) by their move, range or volume |
-| `volatility_term_structure` | [Is the market livelier than usual?](TIME_SERIES_DIAGNOSTICS.md#is-the-market-livelier-than-usual) Usual move and volatility over the last bars |
+| `volatility_term_structure` | [Is the market livelier than usual?](TIME_SERIES_DIAGNOSTICS.md#is-the-market-livelier-than-usual) The volatility of the last bars compared with earlier ones |
 
 ### Indicators & Patterns
 | Command | Description |
@@ -696,10 +696,9 @@ absolute change of the 100 bars before. `--rank-by move_vs_usual` sorts by the
 change in units of that mean, which makes calm and volatile symbols comparable.
 `--rank-by gap_pct` and the gap presets always use daily bars, including the running
 one: `gap_pct`, `gap_date`, and `gap_vs_usual`.
-`price_change_pct` in `symbols_describe` is another change: from the
-broker's `session_close` to the current quote. If the broker sends no
-`session_close`, it is the broker's own `price_change`. `price_change_basis` says
-which of the two it is. Describe responses also include the live `bid`, `ask`,
+The change of today is `day_change_pct` in `symbols_describe`: from the close of the
+day before to the current quote. If the broker does not send that close, it is the
+broker's own number, as `price_change_basis` then says. Describe responses also include the live `bid`, `ask`,
 `mid`, and spread metrics used by their freshness and execution-readiness fields.
 
 `market_scan` and `symbols_top_markets` stop after 30 seconds
@@ -795,7 +794,7 @@ mtdata-cli forecast_barrier_optimize EURUSD --horizon 12
 mtdata-cli market_snapshot EURUSD --timeframe H1 --json
 
 # Add the optional regime + forecast sections (sections=all)
-mtdata-cli market_snapshot EURUSD --timeframe H1 --sections all --horizon 8 --json
+mtdata-cli market_snapshot EURUSD --timeframe H1 --sections all --json
 
 # Global exchange status (NYSE, LSE, Tokyo, ...) or one broker symbol's tradability
 mtdata-cli market_status --region all --json

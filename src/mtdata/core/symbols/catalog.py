@@ -91,8 +91,8 @@ from ...utils.quote import (
 from ...utils.time import (
     _format_time_second_explicit,
     _format_time_second_explicit_local,
-    _resolve_client_tz,
-    timezone_label,
+    _use_client_tz,
+    display_timezone_label,
 )
 from ...utils.utils import _table_from_rows
 from .._mcp_instance import mcp
@@ -195,8 +195,8 @@ _SYMBOL_DESCRIBE_COMPACT_DIRECT_FIELDS: tuple[str, ...] = (
     "market_status_reason",
     "note",
     "warning",
-    "price_change_pct",
-    "price_change_pct_unit",
+    "day_change_pct",
+    "day_change_pct_unit",
     "price_change_basis",
     "price_change_current_price_field",
     "price_change_current_price",
@@ -268,8 +268,8 @@ _SYMBOL_DESCRIBE_SUMMARY_DIRECT_FIELDS: tuple[str, ...] = (
     "market_status_reason",
     "note",
     "warning",
-    "price_change_pct",
-    "price_change_pct_unit",
+    "day_change_pct",
+    "day_change_pct_unit",
     "price_change_basis",
     "price_change_current_price_field",
     "price_change_current_price",
@@ -1082,11 +1082,7 @@ def symbols_describe(  # noqa: C901
                 "order_mode": {"prefixes": ("SYMBOL_ORDER_",), "bitmask": True},
             }
 
-            client_tz = _resolve_client_tz()
-            if client_tz is None:
-                time_formatter = _format_time_second_explicit
-            else:
-                time_formatter = _format_time_second_explicit_local
+            time_formatter = _format_time_second_explicit_local if _use_client_tz() else _format_time_second_explicit
 
             symbol_data = {}
             available_attrs = set(dir(symbol_info))
@@ -1247,8 +1243,8 @@ def symbols_describe(  # noqa: C901
                 if refreshed_price is not None and previous_close is not None else None
             )
             if refreshed_pct is not None:
-                symbol_data["price_change_pct"] = _rounded(refreshed_pct, 6)
-                symbol_data["price_change_pct_unit"] = "percent (1.0 = 1%)"
+                symbol_data["day_change_pct"] = _rounded(refreshed_pct, 6)
+                symbol_data["day_change_pct_unit"] = "percent (1.0 = 1%)"
                 symbol_data["price_change_basis"] = (
                     "previous_trading_day_close_to_refreshed_quote"
                 )
@@ -1264,8 +1260,8 @@ def symbols_describe(  # noqa: C901
                     "end": "current_quote",
                 }
             elif price_change_value is not None:
-                symbol_data["price_change_pct"] = _rounded(price_change_value, 6)
-                symbol_data["price_change_pct_unit"] = "percent (1.0 = 1%)"
+                symbol_data["day_change_pct"] = _rounded(price_change_value, 6)
+                symbol_data["day_change_pct_unit"] = "percent (1.0 = 1%)"
                 symbol_data["price_change_basis"] = "broker_reported_price_change"
                 if previous_close is not None:
                     symbol_data["price_change_reference_price"] = previous_close
@@ -1329,7 +1325,7 @@ def symbols_describe(  # noqa: C901
             payload = {
                 "success": True,
                 "symbol": symbol_name or _nonempty_symbol_string(symbol) or symbol,
-                "timezone": timezone_label(client_tz, default="UTC"),
+                "timezone": display_timezone_label(use_client_tz=_use_client_tz(), fallback="UTC"),
                 "details": symbol_data,
             }
             if resolved_symbol != str(symbol or "").strip():

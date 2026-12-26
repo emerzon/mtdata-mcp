@@ -14,9 +14,11 @@ import numpy as np
 from ...analytics import volatility_changes as changes
 from ...analytics import volatility_phases as phases
 from ...analytics.market_state import (
+    EARLIER_BARS,
     FEWEST_GARCH_RETURNS,
     FEWEST_RETURNS,
     LEVELS,
+    RECENT_BARS,
     Level,
     compare,
     garch_state,
@@ -90,10 +92,13 @@ def _rule_based(window: Window, settings: Settings) -> Answer:
     if len(window.returns) < FEWEST_RETURNS:
         raise Refused(f"rule_based needs at least {FEWEST_RETURNS + 1} bars; there are {len(window.returns) + 1}.")
     now = volatility_now(window.returns)
+    before = f"the {min(EARLIER_BARS, len(window.returns) - RECENT_BARS)} bars before"
+    if window.seconds < 86_400:
+        before += ", at any time of day"
     moves = window.analysed[-(settings["window_bars"] or len(window.analysed)):]
     found = trend(moves)
     return {
-        "current_regime": {"label": now.name, **_measures(now)},
+        "current_regime": {"label": now.name, **_measures(now), "compared_with": before},
         "trend": {
             "direction": found.direction,
             "move_pct": _percent(math.expm1(float(np.sum(moves)))),

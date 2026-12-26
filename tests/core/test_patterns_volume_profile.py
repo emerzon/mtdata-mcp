@@ -10,7 +10,7 @@ from tests.levels._terminal import Terminal
 
 LEVEL = {
     "name": "resistance", "status": "active", "end_date": "2026-12-22T10:00Z", "age_bars": 3, "level_price": 1.08505,
-    "distance_atr": 0.4, "event_time": 0.0, "finished": False, "hidden": False,
+    "distance_bar_ranges": 0.4, "event_time": 0.0, "finished": False, "hidden": False,
 }
 BROKEN = {**LEVEL, "name": "support", "status": "broke down 9 bars ago", "level_price": 1.0800, "hidden": True}
 

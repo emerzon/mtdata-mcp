@@ -423,10 +423,8 @@ def analyze_microstructure(  # noqa: C901
         "observed_end_epoch": float(df["epoch"].iloc[-1]),
     }
     if request.detail in {"compact", "summary"}:
-        spread_key, unit, spread_unit = next(option for option in (
-            ("spread_pips", point * (points_per_pip or 0), "fx_pips"),
-            ("spread_points", point, "broker_points"),
-            ("spread", 1.0, "absolute_price"),
+        spread_key, unit = next(option for option in (
+            ("spread_pips", point * (points_per_pip or 0)), ("spread_points", point), ("spread", 1.0),
         ) if option[0] in summary)
         spread_stats = summary[spread_key]
         latest_tick = df.iloc[-1]
@@ -487,7 +485,7 @@ def analyze_microstructure(  # noqa: C901
                 "duration_seconds": duration,
                 "ticks_per_second": tick_rate,
                 "tick_rate_basis": "broker_tick_updates_per_second",
-                "spread": {
+                spread_key: {
                     "latest": _round_execution_stat(latest_spread),
                     "latest_as_of": format_epoch_utc(latest_quote_epoch, timespec="auto"),
                     "spread_valid": latest_spread_quality == "two_sided",
@@ -507,7 +505,6 @@ def analyze_microstructure(  # noqa: C901
                         latest_to_window_ratio
                     ),
                     "regime": spread_regime,
-                    "unit": spread_unit,
                     "basis": (
                         "canonical_live_quote_against_historical_tick_window_distribution"
                         if latest_quote.get("reconciled")

@@ -69,10 +69,9 @@ def test_answers_say_which_clock_the_hours_follow(pair, monkeypatch):
     assert asked(timezone="Europe/London") == ("Europe/London", "request")
     monkeypatch.setattr(mt5_config, "client_tz_name", "Asia/Tokyo")
     assert asked() == ("Asia/Tokyo", "client_config")
+    # The clock of the PC once decided, although everything else was UTC.
     monkeypatch.setattr(mt5_config, "client_tz_name", None)
     monkeypatch.setattr("mtdata.bootstrap.settings._detect_local_client_tz", lambda: ZoneInfo("America/Chicago"))
-    assert asked() == ("America/Chicago", "local_computer")
-    monkeypatch.setattr("mtdata.bootstrap.settings._detect_local_client_tz", lambda: None)
     assert asked() == ("UTC", "default_utc")
     assert _ask()["timezone"] == "UTC"  # The short answer needs it, too: its rows are hours.
 
@@ -86,7 +85,8 @@ def test_a_translated_name_is_shown_at_every_level(pair, detail):
 def test_each_level_adds_to_the_one_before(pair):
     compact, standard, full = (_ask(detail=detail) for detail in ("compact", "standard", "full"))
     assert set(compact["groups"][0]) == {
-        "group", "days", "avg_return_pct", "up_days_pct", "volatility_pct", "avg_range_pct", "median_volume", "avg_spread_pct",
+        "group", "days", "avg_return_pct", "up_days_pct", "volatility_pct", "avg_range_pct", "median_volume",
+        "avg_lowest_spread_pct",
     }
     assert set(standard["groups"][0]) == set(compact["groups"][0]) | {"median_return_pct", "bars", "p_value"}
     assert standard["overall"]["days"] == 61  # By the trading day, whatever is compared.

@@ -8,7 +8,7 @@ type VolatilityRequestInput = {
   symbol: string
   timeframe: string
   method: string
-  horizon: number
+  horizon?: number
   proxy: string
   asOf?: string
   methodInfo?: VolatilityMethodInfo
@@ -51,14 +51,11 @@ export function buildVolatilityRequest({
   return request
 }
 
-export function volatilityResultMetrics(
-  result: VolatilityPayload,
-  fallbackHorizon: number
-): VolatilityResultMetric[] {
+export function volatilityResultMetrics(result: VolatilityPayload): VolatilityResultMetric[] {
   const metrics: VolatilityResultMetric[] = []
   if (typeof result.volatility_horizon === 'number' && Number.isFinite(result.volatility_horizon)) {
     metrics.push({
-      label: `${result.horizon || fallbackHorizon}-bar volatility`,
+      label: `${result.horizon}-bar volatility`,
       percent: result.volatility_horizon * 100,
       move: result.expected_move,
       primary: true,

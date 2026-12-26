@@ -65,4 +65,11 @@ describe('getHistory indicator contract', () => {
     expect(config.params.indicators).toBeUndefined()
     expect(config.params.ohlcv).toBeUndefined()
   })
+
+  it('takes old bars rather than none, as in the daily break of an index', async () => {
+    getMock.mockResolvedValueOnce({ data: { data: [] } })
+    const { getHistory } = await import('./client')
+    await getHistory({ symbol: 'US500', timeframe: 'M5', limit: 1000 })
+    expect(getMock.mock.calls[0][1].params.allow_stale).toBe(true)
+  })
 })

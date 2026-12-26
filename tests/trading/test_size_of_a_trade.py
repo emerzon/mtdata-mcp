@@ -56,6 +56,16 @@ def test_a_commission_that_the_user_names_counts(broker, known):
     assert "commission_unavailable" not in codes(answer)
 
 
+def test_a_commission_that_nobody_can_convert_is_named(broker):
+    """The advice was to name a commission, although that had been done."""
+    broker.add("EURUSD", price=1.1, trade_tick_value=0.0, trade_tick_value_profit=0.0, trade_tick_value_loss=0.0)
+    warning, = analyze(None, direction="long", stop_loss=1.095, commission_bps_per_side=2)["warnings"]
+    assert (warning["code"], warning["message"]) == (
+        "commission_unavailable",
+        "Your commission is not counted, because the broker does not say what a tick of EURUSD is worth.",
+    )
+
+
 def test_a_year_of_deals_is_read_once_an_hour(broker, monkeypatch):
     _trade_once(broker, 3.5)
     reads, read = [], broker.history_deals_get

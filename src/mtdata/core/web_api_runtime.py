@@ -42,7 +42,7 @@ from ..bootstrap.runtime import (
     server_loop,
     server_loop_warning,
 )
-from ..shared.version import package_version
+from ..shared.version import package_version, webui_commit
 from .output_serialization import dumps_json
 from .web_api_errors import error_for_exception, invalid_request
 
@@ -169,6 +169,8 @@ async def _get_ready(_app: FastAPI) -> AsyncIterator[None]:
         logger.warning(warning)
     # Errors of all routes give advice on arguments, and only the tools know their names.
     await run_in_threadpool(ensure_tools_bootstrapped)
+    # Now, because an update of the files does not reach a server that is already running.
+    await run_in_threadpool(webui_commit)
     yield
 
 

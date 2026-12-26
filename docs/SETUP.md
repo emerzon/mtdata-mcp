@@ -303,7 +303,7 @@ others. Host, port, path and token of the two HTTP servers are
 ### Web UI + API
 
 The Web UI is a first-class delivery surface alongside CLI and MCP: start the API and open the chart workspace.
-Building or developing the SPA requires Node.js 22.12 or newer.
+Building or developing the SPA requires Node.js 22.12 or newer. Its tests need 22.22.2, 24.15, or 26.
 
 ```bash
 # Once per checkout (or after UI source changes)
@@ -328,7 +328,7 @@ Frontend package scripts (from `webui/`):
 |--------|---------|
 | `npm run build` | Production SPA → `webui/dist/` (`base` `/app/`) |
 | `npm run typecheck` | TypeScript check (`tsc --noEmit`) |
-| `npm test` | Unit tests for pure client logic |
+| `npm test` | Tests of helpers, panels and the whole page, without a server |
 | `npm run dev` | Vite dev server on `:5173` (proxies `/api` → `:8000`) |
 
 Web UI / API configuration:

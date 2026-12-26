@@ -134,6 +134,11 @@ def history_warnings(histories: Mapping[str, pd.DataFrame], lookback: int, timef
     ] + loader_warnings(histories)
 
 
+def asked_at(histories: Mapping[str, pd.DataFrame]) -> Optional[float]:
+    """The moment of the request, if the loader has noted it."""
+    return max((bars.attrs["asked_at"] for bars in histories.values() if "asked_at" in bars.attrs), default=None)
+
+
 def holding_period(
     histories: Mapping[str, pd.DataFrame], returns: pd.DataFrame, horizon: int, timeframe: str,
 ) -> tuple[str, list[str]]:
@@ -143,7 +148,8 @@ def holding_period(
     less than a week of history, trading is assumed to go on.
     """
     ends, seconds = returns.index.get_level_values("end").to_numpy(dtype=float), TIMEFRAME_SECONDS[timeframe]
-    last, opens = ends[-1], next_openings(ends, horizon, seconds)
+    now = asked_at(histories)
+    last, opens = ends[-1], next_openings(ends, horizon, seconds, now=now)
     begins = closes = bar_close_epoch(last, timeframe)
     busy = {symbol for symbol, bars in histories.items() if float(bars["time"].iloc[-1]) > last + _DAY}
     if opens is None:
@@ -160,6 +166,8 @@ def holding_period(
         }
     until = format_epoch_utc(closes, timespec="minutes")
     text = f"{horizon} {timeframe} bar{'s' if horizon > 1 else ''}, {format_age_seconds(closes - begins)} until {until}"
+    if now is not None and closes > now:  # The estimate covers all of it, but a part of the first bar may be over.
+        text += f", {format_age_seconds(closes - now)} from now"
 
     notes = []
     if busy:
@@ -248,11 +256,11 @@ class FilteredHistory:
 
 
 def filter_history(
-    returns: pd.DataFrame, *, seconds: int, half_life: float, horizon: int,
+    returns: pd.DataFrame, *, seconds: int, half_life: float, horizon: int, now: Optional[float] = None,
 ) -> FilteredHistory:
     """Separate past returns into shocks and the volatility expected before each bar.
 
-    ``horizon`` is the longest holding period that will be simulated.
+    ``horizon`` is the longest holding period that will be simulated, and ``now`` the moment of the request.
     """
     decay = 0.5 ** (1 / half_life)
     if not 0 < decay < 1:
@@ -260,7 +268,7 @@ def filter_history(
     values = returns.to_numpy(dtype=float)
     starts, times = (returns.index.get_level_values(level).to_numpy() for level in ("start", "end"))
     slots = bar_slots(starts, times, seconds)
-    coming = slots_ahead(times, horizon, seconds)
+    coming = slots_ahead(times, horizon, seconds, next_openings(times, horizon, seconds, now=now))
     if coming is None:
         # Too little history to know the sessions, so assume that trading continues.
         opens = times[-1] + seconds * np.arange(horizon + 1)

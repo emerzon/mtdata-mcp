@@ -132,6 +132,8 @@ How many bars into the future a forecast predicts. Unless you pass `--as-of` or 
 
 **Example:** `--horizon 12` with H1 timeframe means "predict the next 12 hours," including the hour that is still forming.
 
+The [barrier tools](BARRIER_FUNCTIONS.md) and [trade ideas](TRADE_IDEAS.md) ask what a trade does that starts now. So they count whole bars from now on: 12 full hours, also if the present one is nearly over. With one daily bar late in the day, that makes a large difference.
+
 ### Lookback
 How many historical bars a model uses to make its prediction.
 

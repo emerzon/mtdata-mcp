@@ -51,9 +51,19 @@ def test_the_answer_of_one_mode_is_short_and_says_everything_once(ask, mode):
     assert list(answer) == [
         name for name in (
             "success", "symbol", "timeframe", "mode", "last_close", "n_patterns", "patterns_shown", "hidden_patterns",
-            "patterns", "first_bar", "last_bar", "searched_bars", "atr", "is_signal", "input_bar_policy", "source",
+            "patterns", "first_bar", "last_bar", "searched_bars", "usual_bar_range", "is_signal", "input_bar_policy", "source",
         ) if name in answer
     ]
+
+
+@pytest.mark.parametrize("mode", ["classic", "harmonic", "fractal"])
+def test_the_unit_of_distances_is_not_called_atr(ask, mode):
+    """The level tools and the indicator call the ATR(14) of the last bars atr. The usual bar range here is the median of
+    300 bars. Under the same name, the two differed by more than a quarter in 32 to 43% of the cases."""
+    answer = ask({"H1": random_bars(400, 3)}, mode=mode, timeframe="H1")
+
+    assert answer["usual_bar_range"] > 0
+    assert not [name for name in (*answer, *COLUMNS, *FULL_DETAIL_COLUMNS) if "atr" in name.split("_")]
 
 
 def test_a_short_answer_leaves_out_columns_that_no_row_fills(ask):

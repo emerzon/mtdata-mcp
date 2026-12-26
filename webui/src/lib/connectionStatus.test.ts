@@ -1,35 +1,26 @@
 import { describe, expect, it } from 'vitest'
-import { resolveConnectionStatus } from './connectionStatus'
+import { answers } from '../test/answers'
+import { connectionStatus } from './connectionStatus'
 
-describe('resolveConnectionStatus', () => {
-  it('reports checking while readiness is pending', () => {
-    const status = resolveConnectionStatus({ readyState: 'pending' })
-    expect(status.kind).toBe('checking')
-    expect(status.label).toMatch(/connect/i)
+describe('the connection', () => {
+  it('is what /ready says', () => {
+    expect(connectionStatus(undefined, null).kind).toBe('checking')
+    expect(connectionStatus(answers.ready, null)).toMatchObject({ kind: 'ok', label: 'Connected' })
   })
 
-  it('reports api-down on transport, auth, or unexpected failure', () => {
-    const status = resolveConnectionStatus({
-      readyState: 'error',
-      readyMessage: 'Network Error',
+  it('says why MT5 cannot be used', () => {
+    expect(connectionStatus(answers.not_ready, null)).toEqual({
+      kind: 'mt5-not-ready',
+      label: 'MT5 not ready',
+      hint: 'The MT5 terminal runs, but has no connection to the broker.',
     })
-    expect(status.kind).toBe('api-down')
-    expect(status.label).toMatch(/API/i)
-    expect(status.hint).toContain('Network Error')
+    const closed = { ready: false, components: { mt5_connection: { status: 'error', error_code: 'mt5_connection_error' } } }
+    expect(connectionStatus(closed, null).hint).toMatch(/^The MT5 terminal does not answer/)
   })
 
-  it('reports mt5-not-ready on the intentional 503', () => {
-    const status = resolveConnectionStatus({
-      readyState: 'mt5-not-ready',
-      readyMessage: 'MT5 connection failed',
+  it('is lost if the last question failed, whatever was answered before', () => {
+    expect(connectionStatus(answers.ready, 'Network Error')).toMatchObject({
+      kind: 'api-down', hint: 'Network Error. Does mtdata-webapi run?',
     })
-    expect(status.kind).toBe('mt5-not-ready')
-    expect(status.hint).toContain('MT5 connection failed')
-  })
-
-  it('reports ok when readiness returns 200', () => {
-    const status = resolveConnectionStatus({ readyState: 'ok' })
-    expect(status.kind).toBe('ok')
-    expect(status.label).toMatch(/connected/i)
   })
 })

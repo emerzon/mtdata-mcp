@@ -141,8 +141,10 @@ at the lower USDJPY rate. The reported `risk_tick_value` and `reward_tick_value`
 averages over the whole distance.
 
 `trade_place` previews and the wallet-risk guardrails value the stop in the same way, but
-they leave the commission out. If your broker charges one, they show less risk for the
-same trade, above all with a close stop. If MT5's calculator gives no answer, all of them
+they leave the commission out of the risk. If your past deals in the symbol carried one,
+the preview shows it next to the risk: `commission_currency` is what opening and closing
+cost, and `reward_risk_after_commission` is the ratio with it, as `reward_risk_ratio` is in
+`trade_risk_analyze`. If MT5's calculator gives no answer, all of them
 fall back to the broker's published tick values: the loss-side value for risk and the
 profit-side value for reward, then any other positive one.
 
@@ -237,9 +239,16 @@ that Friday. After the close on Friday evening, it covers the weekend and all of
 because the price gap over a weekend is a part of the next bar.
 
 `holding_period` says how long the coming bars are likely to last, for example
-`1 D1 bar, 3d 0h until 2026-12-21T22:00Z`. The tool expects bars at all times of the week
+`1 D1 bar, 3d 0h until 2026-12-21T22:00Z, 13h 0m from now`. The last part says how much of
+that time is left. The figures always cover all of it: late in the day, one daily bar still
+stands for a whole day. For the next hours alone, ask with `--timeframe H1` and the number of
+hours in `--horizon-bars`.
+
+The tool expects bars at all times of the week
 at which there were some in the last four weeks. For forex, metals, and indices, it leaves
-out 25 December and 1 January. It knows no other holiday that is ahead.
+out 25 December and 1 January. It knows no other holiday that is ahead. But if you ask on a
+weekend or on one of these two days, the next bar is the first one after it, also if your
+market had closed early, as gold and indices do on Christmas Eve.
 
 If your symbols trade at different hours, only bars that all of them share are used.
 With bitcoin next to a US stock, "one H1 bar" can then last a whole night, and a warning

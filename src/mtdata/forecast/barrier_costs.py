@@ -5,6 +5,7 @@ reached when the bid gets there, so the spread moves the start of the price path
 it off the result instead made targets look up to 20 points more likely than they are.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Optional
 
@@ -23,6 +24,8 @@ class TradeCosts:
     commission: Optional[float] = None
     slippage: Optional[float] = None
     spread_source: str = "missing"
+    # Costs that the user did not name, so that they are only what is usual.
+    assumed: tuple[str, ...] = ()
 
     @property
     def deducted(self) -> float:
@@ -42,6 +45,12 @@ class TradeCosts:
     def missing(self) -> list[str]:
         return [name for name in ("spread", "commission", "slippage") if getattr(self, name) is None]
 
+    @property
+    def basis(self) -> str:
+        """Which costs a result contains, in words."""
+        text = "after all costs" + (f" except {' and '.join(self.missing)}" if self.missing else "")
+        return f"{text}; {are_assumed(self.assumed)}" if self.assumed else text
+
     def answer(self, factor: float) -> dict[str, Any]:
         """The costs in the unit of the distances; ``factor`` converts from percent."""
         parts = {name: getattr(self, name) for name in ("spread", "commission", "slippage")}
@@ -49,8 +58,13 @@ class TradeCosts:
             "cost_per_trade": self.total * factor,
             **{name: value * factor for name, value in parts.items() if value is not None},
             "spread_source": self.spread_source,
+            **({"assumed": list(self.assumed)} if self.assumed else {}),
             **({"missing_assumptions": self.missing} if self.missing else {}),
         }
+
+
+def are_assumed(names: Sequence[str]) -> str:
+    return f"{' and '.join(names)} {'is' if len(names) == 1 else 'are'} assumed"
 
 
 def given_cost(settings: dict[str, Any], name: str, *, price: float, pip_size: Optional[float]) -> Optional[float]:

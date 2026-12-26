@@ -44,7 +44,7 @@ The first answer looks like this:
   "context": {
     "timeframe": "H1",
     "period_start": "2026-11-23T06:00Z",
-    "period_end": "2026-12-22T01:00Z",
+    "period_end": "2026-12-22T02:00Z",
     "method": "pearson",
     "transform": "log_return",
     "interval": "95% confidence that all 3 intervals hold the true correlation"
@@ -223,6 +223,7 @@ spread by the `spread_formula` of `cointegration_test`.
   price did not move.
 - A search for leads that would take more than two minutes is refused, because a call cannot be stopped. With two symbols
   and 5,000 bars, `causal_discover_signals` takes a `--max-lag` of about 140 at most, and with 100,000 bars one of about 50.
+  `cross_correlation` takes one of about 750 with 100,000 bars.
 - One call compares up to 2,000 pairs, which 63 symbols have, and up to 1,000,000 bars, which are 28 symbols with a
   `--window-bars` of 35,000. `cointegration_test` takes longest: less than 10 seconds for 28 symbols with 500 bars, but
   about 2 minutes with 5,000.

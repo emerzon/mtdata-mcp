@@ -233,7 +233,7 @@ def _check(
     if quote:
         _check_levels(plan, entry, quote)
     if entry:
-        _check_money(mt5, plan, account, entry, opposite)
+        _check_money(mt5, plan, account, entry, opposite, dry_run=dry_run)
     if dry_run and quote and not plan.pending:
         _compare_spread(mt5, plan, quote)
     deviation = _allowed_slippage(plan, deviation, quote)
@@ -722,7 +722,9 @@ def _check_distance(
 # --- money
 
 
-def _check_money(mt5: Any, plan: OrderPlan, account: Any, entry: float, opposite: float) -> None:
+def _check_money(
+    mt5: Any, plan: OrderPlan, account: Any, entry: float, opposite: float, *, dry_run: bool = False,
+) -> None:
     """Risk at the stop, gain at the target, and margin, in the currency of the account."""
     protection = plan.sent_levels
     lots = plan.volume_after() if plan.effect == "reverses" else plan.volume
@@ -742,6 +744,7 @@ def _check_money(mt5: Any, plan: OrderPlan, account: Any, entry: float, opposite
         "risk_pct_of_equity": round_finite(share, 2) if share is not None else None,
         "reward_currency": round_finite(reward, 2) if reward is not None else None,
         "reward_risk_ratio": round(reward / risk, 2) if risk and reward else None,
+        **(_usual_commission(mt5, plan, account, entry, lots, risk, reward) if dry_run and not plan.reduces else {}),
     }.items() if value is not None} or None
     if plan.reduces:
         return
@@ -782,6 +785,24 @@ def _check_money(mt5: Any, plan: OrderPlan, account: Any, entry: float, opposite
         plan.warn(f"margin_{after['status']}_after", (
             f"With this order the margin level falls to {level:.0f}%.{then if after['status'] == 'critical' else ''}"
         ))
+
+
+def _usual_commission(
+    mt5: Any, plan: OrderPlan, account: Any, entry: float, lots: float, risk: Optional[float], reward: Optional[float],
+) -> Dict[str, Optional[float]]:
+    """What the account has paid so far for opening and closing so many lots, and what that leaves of the ratio.
+
+    Live orders do not wait for it, because it means reading the deals of a year. The limits judge the risk without it.
+    """
+    from ...analytics.trade_costs import round_trip_commission
+
+    paid = lots * (round_trip_commission(account, plan.symbol, plan.info, entry, mt5) or 0.0)
+    if not paid:
+        return {}
+    return {
+        "commission_currency": round_finite(paid, 2),
+        "reward_risk_after_commission": round((reward - paid) / (risk + paid), 2) if risk and reward else None,
+    }
 
 
 def _terminal_check(mt5: Any, plan: OrderPlan, entry: float) -> Any:

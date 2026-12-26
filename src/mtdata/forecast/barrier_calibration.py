@@ -23,11 +23,16 @@ import numpy as np
 import pandas as pd
 
 from ..shared.constants import TIMEFRAME_SECONDS
-from ..utils.time_of_day import usual_sizes
+from ..utils.time_of_day import next_openings, usual_sizes
 from .barrier_constants import GBM_VOLATILITY_KEYS
 from .common import annualization_context
 from .monte_carlo import fit_garch_model
-from .volatility_models import decay_weights, history_bars, recency_weights
+from .volatility_models import (
+    decay_weights,
+    history_bars,
+    recency_weights,
+    usual_variances,
+)
 
 GBM_METHODS = frozenset({"mc_gbm", "mc_gbm_bb"})
 DEFAULT_DRIFT_SHRINKAGE = 0.75
@@ -62,22 +67,23 @@ class BarHistory:
     symbol: str
     timeframe: str
     sample: int = MODEL_BARS
+    asked_at: Optional[float] = None  # The moment of the request, unless a test stands in the past of these bars.
 
     @classmethod
     def from_frame(cls, frame: pd.DataFrame, symbol: str, timeframe: str) -> "BarHistory":
         closes = frame["close"].to_numpy(dtype=float)
         usable = np.isfinite(closes) & (closes > 0)
         times = frame["time"].to_numpy(dtype=float)[usable] if "time" in frame else None
-        return cls(closes[usable], times, symbol, timeframe)
+        return cls(closes[usable], times, symbol, timeframe, asked_at=frame.attrs.get("asked_at"))
 
     def part(self, start: int, end: int) -> "BarHistory":
         """What a forecast could learn from the bars before ``end`` that begins with bar ``start``."""
         times = None if self.times is None else self.times[start:end]
-        return replace(self, closes=self.closes[start:end], times=times)
+        return replace(self, closes=self.closes[start:end], times=times, asked_at=None)
 
     def last(self, count: int) -> "BarHistory":
         """Only the last ``count`` bars, all of which the trend and the simulators see as well."""
-        return replace(self.part(len(self.closes) - count, len(self.closes)), sample=count)
+        return replace(self.part(len(self.closes) - count, len(self.closes)), sample=count, asked_at=self.asked_at)
 
     @cached_property
     def returns(self) -> np.ndarray:
@@ -109,6 +115,12 @@ class BarHistory:
         """
         return np.abs(self.returns - self.returns.mean()) * math.sqrt(math.pi / 2)
 
+    def openings(self, horizon: int) -> Optional[np.ndarray]:
+        """When the coming bars open, if a week of past ones shows it."""
+        if self.times is None:
+            return None
+        return next_openings(self.times, horizon, TIMEFRAME_SECONDS[self.timeframe], now=self.asked_at)
+
     def usual_sizes(self, horizon: int) -> tuple[np.ndarray, np.ndarray]:
         """Usual size of each past return and each coming bar at its time of day.
 
@@ -116,9 +128,20 @@ class BarHistory:
         """
         usual = None
         if self.times is not None:
-            seconds = TIMEFRAME_SECONDS[self.timeframe]
-            usual = usual_sizes(self._sizes, self.times[:-1], self.times[1:], horizon, seconds)
+            seconds, opens = TIMEFRAME_SECONDS[self.timeframe], self.openings(horizon)
+            usual = usual_sizes(self._sizes, self.times[:-1], self.times[1:], horizon, seconds, opens)
         return usual or (np.ones(len(self.returns)), np.ones(horizon))
+
+    def liveliness(self, horizon: int) -> float:
+        """How far the price usually moves in the coming bars compared with an average one, by the time of day.
+
+        This is how forecast_volatility_estimate gets from volatility_annualized to its forecast.
+        """
+        if self.times is None:
+            return 1.0
+        seconds = TIMEFRAME_SECONDS[self.timeframe]
+        usual = usual_variances(self.returns, self.times, horizon, seconds, opens=self.openings(horizon))
+        return math.sqrt(np.mean(usual.ahead))
 
     def volatility(self, horizon: int, decay: Optional[float] = None) -> float:
         """Volatility per bar expected over the next ``horizon`` bars.
@@ -254,6 +277,8 @@ def path_inputs(method: str, params: dict[str, Any], history: BarHistory, *, hor
     elif drift != "manual":
         price_drift = _kept_trend(drift, history, params)
     sigma = given.get("sigma")
+    if sigma:
+        sigma *= history.liveliness(horizon)
     if gbm and volatility == "adaptive":
         sigma = history.volatility(horizon, decay if "ewma_lambda" in params else None)
     elif gbm and volatility != "manual":

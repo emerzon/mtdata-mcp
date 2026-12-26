@@ -35,7 +35,7 @@ def test_without_a_direction_trades_bring_what_the_spread_costs(pair):
     assert summary["labels"] == sum(summary["counts"].values()) == 2_000
     low, high = summary["avg_result_range_pct"]
     assert low < summary["avg_result_without_direction_pct"] < high
-    assert summary["avg_result_without_direction_pct"] == pytest.approx(-summary["avg_spread_pct"], abs=0.002)
+    assert summary["avg_result_without_direction_pct"] == pytest.approx(-summary["avg_lowest_spread_pct"], abs=0.002)
     low, high = summary["tp_rate_range"]
     assert low < summary["tp_rate_without_direction"] < high
     assert "no direction beyond chance" in answer["verdict"]
@@ -50,7 +50,7 @@ def test_what_trading_costs_is_no_direction(pair, direction):
     rows["low"][::40] *= 0.99
     answer = _ask(barrier=HALF_A_PERCENT, direction=direction)
     summary = answer["summary"]
-    assert summary["avg_result_range_pct"][1] < -0.05 < -10 * summary["avg_spread_pct"]
+    assert summary["avg_result_range_pct"][1] < -0.05 < -10 * summary["avg_lowest_spread_pct"]
     assert "no direction beyond chance" in answer["verdict"]
 
 
@@ -101,12 +101,23 @@ def test_the_spread_makes_the_target_harder_to_reach_and_the_stop_easier(market,
     market.trade("EURUSD", "H1", days=200, spread=30)
     levels = {"unit": "pips", "take_profit": 15, "stop_loss": 15}
     free, charged, fixed = (_ask(barrier=levels, direction=direction, spread_bps=bps)["summary"] for bps in (0, None, 2.8))
-    assert free["avg_spread_pct"] == 0
-    assert charged["avg_spread_pct"] == pytest.approx(0.028, abs=0.001)
+    assert charged["avg_lowest_spread_pct"] == pytest.approx(0.028, abs=0.001)
     assert charged["counts"]["tp"] < 0.9 * free["counts"]["tp"]
     assert charged["counts"]["sl"] > 1.05 * free["counts"]["sl"]
     assert charged["avg_result_pct"] < free["avg_result_pct"] - 0.015
     assert fixed["counts"]["tp"] == pytest.approx(charged["counts"]["tp"], abs=15)
+
+
+def test_the_spread_of_a_bar_is_called_its_lowest(pair):
+    """It was called the average one. For EURUSD, the labels charged a fifth of what real quotes cost at these times."""
+    of_the_bars, given = _ask(), _ask(spread_bps=1)
+    assert "after the lowest spread of each bar (95% range" in of_the_bars["verdict"]
+    assert "Real costs are higher." in of_the_bars["verdict"]
+    assert "after your spread (95% range" in given["verdict"] and "Real costs" not in given["verdict"]
+    assert "avg_lowest_spread_pct" in of_the_bars["summary"]
+    assert not [name for name in given["summary"] if "spread" in name]
+    # Assistants see the first 400 characters of this text.
+    assert "after the spread, by default the lowest of each bar" in " ".join(labels_triple_barrier.__doc__.split())[:400]
 
 
 def test_a_wide_spread_is_named(market):
@@ -134,7 +145,9 @@ def test_bars_without_a_spread_are_named(market):
     """The lowest spread of four hours of EURUSD is zero, so the trades seemed to have paid one."""
     market = market()
     market.trade("EURUSD", "H4", days=400, spread=0)
-    assert "The bars hold no spread, so none is charged." in texts(_ask(timeframe="H4"))
+    answer = _ask(timeframe="H4")
+    assert "The bars hold no spread, so none is charged." in texts(answer)
+    assert "without a spread (95% range" in answer["verdict"] and "avg_lowest_spread_pct" not in answer["summary"]
     assert "hold no spread" not in texts(_ask(timeframe="H4", spread_bps=0))
 
 

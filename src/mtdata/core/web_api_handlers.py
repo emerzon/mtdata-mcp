@@ -461,6 +461,7 @@ def get_history_response(  # noqa: C901
             "data_as_of_basis",
             "indicator_columns",
             "indicators_spec",
+            "price_precision",
             "timestamp_format",
         ):
             value = payload.get(key)

@@ -4,9 +4,14 @@ import numpy as np
 import pytest
 
 from mtdata.forecast.exceptions import ForecastResultError
+from mtdata.forecast.forecast_registry import get_forecast_methods_data
 from tests.forecast.methods._bars import hourly, random_walk
 
 BARS = hourly(random_walk())
+CHOICES = [
+    (row["method"], param["name"], choice) for row in get_forecast_methods_data()["methods"]
+    for param in row["params"] for choice in param.get("choices", ())
+]
 
 
 @pytest.mark.parametrize("method, text, numbers", [
@@ -22,6 +27,11 @@ def test_lists_can_be_written_with_commas(forecast, method, text, numbers):
     # "invalid literal for int() with base 10: ','"
     np.testing.assert_array_equal(forecast(BARS, method, params=text), forecast(BARS, method, params=numbers))
     assert not np.array_equal(forecast(BARS, method, params=text), forecast(BARS, method))
+
+
+@pytest.mark.parametrize("method, name, choice", CHOICES)
+def test_the_values_that_the_catalog_names_work(forecast, method, name, choice):
+    assert np.isfinite(forecast(BARS, method, params={name: choice}, lookback=120)).all()
 
 
 def test_an_approved_model_is_found_by_its_class(ask):

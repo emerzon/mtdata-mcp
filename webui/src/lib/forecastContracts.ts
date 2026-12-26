@@ -1,34 +1,37 @@
-import type { DenoiseSpecUI, MethodInfo, ParamDef } from '../types'
-import { coerceParamValue } from './toolCatalog'
+import type { DenoiseSpecUI, ForecastPriceBody, MethodInfo, ParamDef } from '../types'
+import { isRecord } from './storage'
+import { readText, readValues, valueText } from './typedText'
 
+export const HORIZON: ParamDef = { name: 'horizon', type: 'integer', required: true, minimum: 1, maximum: 500 }
+export const LOOKBACK: ParamDef = { name: 'lookback', type: 'integer', minimum: 1, maximum: 100_000 }
+export const STEPS: ParamDef = { name: 'steps', type: 'integer', minimum: 1, maximum: 200 }
+export const SPACING: ParamDef = { name: 'spacing', type: 'integer', minimum: 1, maximum: 10_000 }
+export const CI_ALPHA: ParamDef = { name: 'ci_alpha', type: 'number', required: true, minimum: 0, maximum: 0.5 }
+/** Blank means the average of the account's own past deals in the symbol. */
+export const COMMISSION: ParamDef = { name: 'commission_bps_per_side', type: 'number', minimum: 0 }
+
+/** Numbers and method parameters stand here as they were typed. */
 export type ForecastSettings = {
   method: string
-  horizon: number
-  lookback: number | ''
+  horizon: string
+  lookback: string
   quantity: 'price' | 'return'
-  ci_alpha: number
+  ci_alpha: string
   paramsByMethod: Record<string, Record<string, unknown>>
   denoise?: DenoiseSpecUI
 }
 
-export type StoredForecastSettings = Partial<ForecastSettings> & {
-  /** Pre-method-scoping storage fields retained only for one-time migration. */
-  params?: Record<string, unknown>
-  methodParams?: Record<string, unknown>
-}
-
 export const DEFAULT_FORECAST_SETTINGS: ForecastSettings = {
   method: 'ensemble',
-  horizon: 12,
+  horizon: '12',
   lookback: '',
   quantity: 'price',
-  ci_alpha: 0.1,
+  ci_alpha: '0.1',
   paramsByMethod: {},
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
+/** Before version 2, everything was stored as soon as the panel opened. */
+const STORED_VERSION = 2
 
 function normalizeParamsByMethod(value: unknown): Record<string, Record<string, unknown>> {
   if (!isRecord(value)) return {}
@@ -39,63 +42,66 @@ function normalizeParamsByMethod(value: unknown): Record<string, Record<string, 
   return normalized
 }
 
-/** Load the current settings shape and scope legacy flat parameters to their saved method. */
-export function normalizeForecastSettings(saved?: StoredForecastSettings): ForecastSettings {
-  if (!saved) return { ...DEFAULT_FORECAST_SETTINGS, paramsByMethod: {} }
-  const method = saved.method ?? DEFAULT_FORECAST_SETTINGS.method
-  const paramsByMethod = normalizeParamsByMethod(saved.paramsByMethod)
-  const legacyParams = isRecord(saved.params)
-    ? saved.params
-    : isRecord(saved.methodParams)
-      ? saved.methodParams
-      : undefined
-  if (legacyParams && Object.keys(legacyParams).length && !paramsByMethod[method]) {
-    paramsByMethod[method] = { ...legacyParams }
+/** Read stored settings. What does not fit falls back to its default. */
+export function normalizeForecastSettings(saved?: unknown): ForecastSettings {
+  const stored = isRecord(saved) ? saved : {}
+  // Theta was the default then, so nobody can tell who had chosen it.
+  const wasDefault = stored.version !== STORED_VERSION && stored.method === 'theta'
+  const text = (rule: ParamDef, preset: string) => {
+    const typed = valueText(stored[rule.name])
+    return typed && !readText(typed, rule).error ? typed : preset
   }
+  const { method, horizon, lookback, ci_alpha } = DEFAULT_FORECAST_SETTINGS
+  const paramsByMethod = normalizeParamsByMethod(stored.paramsByMethod)
+  // Once, parameters were not stored by method.
+  const flat = isRecord(stored.params) ? stored.params : isRecord(stored.methodParams) ? stored.methodParams : {}
+  if (typeof stored.method === 'string' && Object.keys(flat).length) paramsByMethod[stored.method] ??= { ...flat }
   return {
-    ...DEFAULT_FORECAST_SETTINGS,
-    method,
-    horizon: saved.horizon ?? DEFAULT_FORECAST_SETTINGS.horizon,
-    lookback: saved.lookback ?? DEFAULT_FORECAST_SETTINGS.lookback,
-    quantity: saved.quantity ?? DEFAULT_FORECAST_SETTINGS.quantity,
-    ci_alpha: saved.ci_alpha ?? DEFAULT_FORECAST_SETTINGS.ci_alpha,
+    method: typeof stored.method === 'string' && !wasDefault ? stored.method : method,
+    horizon: text(HORIZON, horizon),
+    lookback: text(LOOKBACK, lookback),
+    quantity: stored.quantity === 'return' ? 'return' : 'price',
+    ci_alpha: text(CI_ALPHA, ci_alpha),
     paramsByMethod,
-    denoise: saved.denoise,
+    denoise: isRecord(stored.denoise) ? (stored.denoise as DenoiseSpecUI) : undefined,
   }
 }
 
-export function forecastMethodParams(
-  settings: ForecastSettings,
-  definitions?: ParamDef[]
-): Record<string, unknown> | undefined {
-  const params = settings.paramsByMethod[settings.method]
-  if (!params || !Object.keys(params).length) return undefined
-  if (definitions === undefined) return params
-  return filterParamRecord(params, definitions)
+/** What to store: only the user's own choices, so that a better default reaches everyone else. */
+export function changedForecastSettings(settings: ForecastSettings): Record<string, unknown> {
+  const isDefault = (name: string, value: unknown) =>
+    JSON.stringify(value) === JSON.stringify(DEFAULT_FORECAST_SETTINGS[name as keyof ForecastSettings])
+  return { version: STORED_VERSION, ...Object.fromEntries(Object.entries(settings).filter(([name, value]) => !isDefault(name, value))) }
 }
 
-/** Update one method-scoped form value. Empty input removes the parameter entirely. */
-export function updateParameterValue(
-  params: Record<string, unknown>,
-  name: string,
-  rawValue: string,
-  type?: string
-): Record<string, unknown> {
-  const next = { ...params }
-  if (!rawValue.trim()) delete next[name]
-  else next[name] = coerceParamValue(rawValue, type)
+/** The request that the settings describe, or which fields have to be corrected first. */
+export function forecastRequest(settings: ForecastSettings, definitions: ParamDef[]) {
+  const { method, quantity, denoise } = settings
+  const numbers = readValues(settings, [HORIZON, LOOKBACK, CI_ALPHA])
+  const params = readKnown(settings.paramsByMethod[method], definitions)
+  const { horizon, lookback, ci_alpha } = numbers.values as Partial<Record<string, number>>
+  const body: Omit<ForecastPriceBody, 'symbol'> = {
+    method, horizon, lookback, ci_alpha, quantity, params: params.values, denoise,
+  }
+  return { body, errors: { ...numbers.errors, ...params.errors } }
+}
+
+/** Set one field of a form. An emptied field is removed. */
+export function withText(draft: Record<string, unknown>, name: string, text: string): Record<string, unknown> {
+  const next = { ...draft }
+  if (text.trim()) next[name] = text
+  else delete next[name]
   return next
 }
 
-export function updateMethodParameter(
+export function withMethodText(
   paramsByMethod: Record<string, Record<string, unknown>>,
   method: string,
   name: string,
-  rawValue: string,
-  type?: string
+  text: string
 ): Record<string, Record<string, unknown>> {
   const next = { ...paramsByMethod }
-  const methodParams = updateParameterValue(next[method] ?? {}, name, rawValue, type)
+  const methodParams = withText(next[method] ?? {}, name, text)
   if (Object.keys(methodParams).length) next[method] = methodParams
   else delete next[method]
   return next
@@ -119,37 +125,32 @@ export function sharedBacktestParamDefs(
   )
 }
 
-function filterParamRecord(
-  params: Record<string, unknown>,
-  definitions: ParamDef[]
-): Record<string, unknown> | undefined {
-  const allowed = new Set(definitions.map((definition) => definition.name))
-  const filtered = Object.fromEntries(
-    Object.entries(params).filter(([name]) => allowed.has(name))
-  )
-  return Object.keys(filtered).length ? filtered : undefined
+/** Read the parameters that the catalog knows. Others can be left over from an earlier version. */
+function readKnown(draft: Record<string, unknown> | undefined, definitions: ParamDef[]) {
+  const names = definitions.map((definition) => definition.name)
+  const known = Object.fromEntries(Object.entries(draft ?? {}).filter(([name]) => names.includes(name)))
+  const { values, errors } = readValues(known, definitions)
+  return { values: Object.keys(values).length ? values : undefined, errors }
 }
 
-/** Keep only visible metadata-backed values for the currently selected methods. */
+/** The parameters of a backtest: shared ones that every selected method has, and those of single methods. */
 export function scopedBacktestParams(
   selectedMethods: string[],
   catalog: MethodInfo[],
   sharedParams: Record<string, unknown>,
   paramsByMethod: Record<string, Record<string, unknown>>
-): {
-  params?: Record<string, unknown>
-  params_per_method?: Record<string, Record<string, unknown>>
-} {
-  const params = filterParamRecord(sharedParams, sharedBacktestParamDefs(selectedMethods, catalog))
-  const paramsPerMethod: Record<string, Record<string, unknown>> = {}
-  for (const methodName of selectedMethods) {
-    const method = catalog.find((item) => item.method === methodName)
-    if (!method) continue
-    const filtered = filterParamRecord(paramsByMethod[methodName] ?? {}, method.params)
-    if (filtered) paramsPerMethod[methodName] = filtered
+) {
+  const shared = readKnown(sharedParams, sharedBacktestParamDefs(selectedMethods, catalog))
+  const perMethod: Record<string, Record<string, unknown>> = {}
+  const errors = { ...shared.errors }
+  for (const { method, params } of catalog.filter((item) => selectedMethods.includes(item.method))) {
+    const own = readKnown(paramsByMethod[method], params)
+    if (own.values) perMethod[method] = own.values
+    for (const [name, error] of Object.entries(own.errors)) errors[`${method}.${name}`] = error
   }
   return {
-    ...(params ? { params } : {}),
-    ...(Object.keys(paramsPerMethod).length ? { params_per_method: paramsPerMethod } : {}),
+    params: shared.values,
+    params_per_method: Object.keys(perMethod).length ? perMethod : undefined,
+    errors,
   }
 }

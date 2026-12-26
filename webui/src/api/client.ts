@@ -1,6 +1,5 @@
 import axios from 'axios'
 import type {
-  HistoryBar,
   HistoryResponse,
   Instrument,
   Tick,
@@ -17,6 +16,7 @@ import type {
   DenoiseSpecUI,
   ForecastPriceBody,
   ForecastVolBody,
+  HealthResponse,
   BacktestBody,
   BacktestResult,
   ConfluenceResponse,
@@ -24,11 +24,12 @@ import type {
   NewsResponse,
   RadarResponse,
   SessionStripResponse,
+  TradeIdeaBody,
   TradeIdeaPayload,
   VolumeProfileResponse,
   TimeframeCatalog,
 } from '../types'
-import type { PivotMethod, SrQueryParams } from '../lib/overlayParams'
+import type { PivotMethod } from '../lib/overlayParams'
 import type { ToolCatalogEntry } from '../lib/toolCatalog'
 
 const apiOrigin = String(import.meta.env.VITE_API_BASE ?? '').replace(/\/$/, '')
@@ -136,6 +137,8 @@ export async function getHistory(params: HistoryParams, signal?: AbortSignal): P
     start: params.start,
     end: params.end,
     include_incomplete: params.include_incomplete,
+    // Old bars are better than no chart. The answer says so if newer ones are missing.
+    allow_stale: true,
     timestamp_format: 'epoch',
     indicators: params.indicators,
     ohlcv: params.ohlcv,
@@ -216,18 +219,18 @@ export async function getModels(method?: string, signal?: AbortSignal): Promise<
   }
 }
 
-export async function forecastPrice(body: ForecastPriceBody): Promise<ForecastPayload> {
-  const { data } = await api.post<ForecastPayload>('forecast/price', body)
+export async function forecastPrice(body: ForecastPriceBody, signal?: AbortSignal): Promise<ForecastPayload> {
+  const { data } = await api.post<ForecastPayload>('forecast/price', body, { signal })
   return data
 }
 
-export async function forecastVolatility(body: ForecastVolBody): Promise<VolatilityPayload> {
-  const { data } = await api.post<VolatilityPayload>('forecast/volatility', body)
+export async function forecastVolatility(body: ForecastVolBody, signal?: AbortSignal): Promise<VolatilityPayload> {
+  const { data } = await api.post<VolatilityPayload>('forecast/volatility', body, { signal })
   return data
 }
 
-export async function runBacktest(body: BacktestBody): Promise<BacktestResult> {
-  const { data } = await api.post<BacktestResult>('backtest', body)
+export async function runBacktest(body: BacktestBody, signal?: AbortSignal): Promise<BacktestResult> {
+  const { data } = await api.post<BacktestResult>('backtest', body, { signal })
   return data
 }
 
@@ -242,14 +245,14 @@ export async function getPivots(params: PivotParams): Promise<PivotResponse> {
   return data
 }
 
-export type SupportResistanceParams = Pick<SrQueryParams, 'symbol'> &
-  Partial<Omit<SrQueryParams, 'symbol'>> & {
-  max_distance_pct?: number
-  }
-
-export async function getSupportResistance(
-  params: SupportResistanceParams
-): Promise<SupportResistanceResponse> {
+export async function getSupportResistance(params: {
+  symbol: string
+  timeframe?: string
+  lookback?: number
+  min_touches?: number
+  max_levels?: number
+  tolerance_pct?: number
+}): Promise<SupportResistanceResponse> {
   const { data } = await api.get<SupportResistanceResponse>('support-resistance', { params })
   return data
 }
@@ -301,34 +304,25 @@ export async function getNews(symbol?: string): Promise<NewsResponse> {
   return data
 }
 
-export async function composeTradeIdea(body: {
-  symbol: string
-  timeframe?: string
-  horizon?: number
-  direction?: 'auto' | 'long' | 'short'
-  take_profit_pct?: number
-  stop_loss_pct?: number
-  risk_pct?: number
-  as_of?: string
-  detail?: string
-}): Promise<TradeIdeaPayload> {
-  const { data } = await api.post<TradeIdeaPayload>('trade-ideas', body)
+export async function composeTradeIdea(body: TradeIdeaBody, signal?: AbortSignal): Promise<TradeIdeaPayload> {
+  const { data } = await api.post<TradeIdeaPayload>('trade-ideas', body, { signal })
   return data
 }
 
-/**
- * MT5 readiness probe. Resolves with the JSON body on HTTP 200 and the
- * intentional 503 (MT5 not ready). Transport errors, 401/403, and unexpected
- * 5xx reject so the UI can treat those as API down.
- */
-export async function readyCheck(signal?: AbortSignal): Promise<{ ok: boolean; payload: ReadyResponse }> {
-  const { data, status } = await api.get<ReadyResponse>('ready', {
+/** Whether MT5 can be used. The 503 of a server without MT5 is an answer, too. */
+export async function getReady(signal?: AbortSignal): Promise<ReadyResponse> {
+  const { data } = await api.get<ReadyResponse>('ready', {
     signal,
-    validateStatus: (next) => (next >= 200 && next < 300) || next === 503,
+    validateStatus: (status) => (status >= 200 && status < 300) || status === 503,
   })
-  const payload = data && typeof data === 'object' ? data : {}
-  const ok = status >= 200 && status < 300
-  return { ok, payload }
+  // A proxy says 503 as well while the server is down.
+  if (typeof data?.ready !== 'boolean') throw new Error('No answer from the API')
+  return data
+}
+
+export async function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
+  const { data } = await api.get<HealthResponse>('health', { signal })
+  return data
 }
 
 export type ToolsListPagination = {
@@ -426,14 +420,57 @@ export async function getTool(toolName: string, signal?: AbortSignal): Promise<T
 
 export async function invokeTool(
   toolName: string,
-  body: { arguments?: Record<string, unknown>; confirm?: boolean }
+  body: { arguments?: Record<string, unknown>; confirm?: boolean },
+  /** The server sends a live order with the same key only once. */
+  idempotencyKey?: string
 ): Promise<ToolInvokeResponse> {
   const { data } = await api.post<ToolInvokeResponse>(
     `tools/${encodeURIComponent(toolName)}/invoke`,
     {
       arguments: body.arguments ?? {},
       confirm: Boolean(body.confirm),
-    }
+    },
+    { headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {} }
   )
   return data
+}
+
+export type LiveOutcome = {
+  /**
+   * `check`: carried out, but not as it should be. `refused`: nothing was carried out.
+   * `unclear`: nobody can say whether it was carried out.
+   */
+  kind: 'done' | 'check' | 'refused' | 'unclear'
+  message?: string
+  /** What to do now. */
+  advice?: string
+  /** What else the answer says. */
+  details?: Record<string, unknown>
+}
+
+type LiveAnswer = { success?: boolean; ambiguous?: boolean; error?: string; message?: string; remediation?: string }
+
+/** Send a request that trades, and tell what became of it. */
+export async function invokeLive(
+  toolName: string,
+  args: Record<string, unknown>,
+  idempotencyKey: string
+): Promise<LiveOutcome> {
+  try {
+    const { success, result } = await invokeTool(toolName, { arguments: args, confirm: true }, idempotencyKey)
+    if (!result) throw new Error('No answer from the API') // but from a proxy, for example
+    const { success: _same, error, message, remediation, ...details } = result as LiveAnswer
+    return {
+      kind: details.ambiguous ? 'unclear' : success === false ? 'check' : 'done',
+      message: error ?? message,
+      advice: remediation,
+      details,
+    }
+  } catch (error) {
+    // The API gives each refusal a body of its own. Anything else comes from a proxy, or nothing has come back.
+    const answer = axios.isAxiosError<LiveAnswer>(error) ? error.response?.data : undefined
+    return answer?.success === false
+      ? { kind: 'refused', message: getErrorMessage(error), advice: answer.remediation }
+      : { kind: 'unclear', message: `The answer got lost: ${getErrorMessage(error)}` }
+  }
 }

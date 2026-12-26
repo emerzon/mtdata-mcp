@@ -83,8 +83,10 @@ At boot, reconnect, and broker-day boundary:
 7. Call account-wide `trade_var_cvar_calculate` when positions exist. By default
    it covers one day, like the daily loss gate; `holding_period` says until when.
 8. Build deterministic `trade_stress_test` scenarios for each exposed asset
-   class, including at least one adverse one-standard-deviation and one adverse
-   two-standard-deviation move based on current volatility.
+   class, including at least one adverse move of the usual size of the next day,
+   and one of twice that. `volatility_horizon_pct` of
+   `forecast_volatility_estimate(symbol=SYMBOL, timeframe="D1", horizon=1)` is
+   that size in percent.
 9. For every exposed symbol, resolve contract details, tradability, quote
    freshness, relevant news/events, and session-close risk.
 
