@@ -273,7 +273,7 @@ def _build_no_data_error_with_context(
 
     payload = build_error_payload(
         error_msg,
-        code="data_fetch_candles_no_data",
+        code="stale_data" if late_bars else "data_fetch_candles_no_data",
         operation="data_fetch_candles",
         details=details or None,
     )

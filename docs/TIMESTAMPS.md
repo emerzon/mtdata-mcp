@@ -228,7 +228,8 @@ one that should be there by now:
 
 All analyses wait in the same way, also for a period that ended some time ago. If the bars
 do not arrive, the analysis goes on with those that are there, and a warning says up to when
-MT5 has quotes and when its latest bar opened.
+MT5 has quotes and when its latest bar opened. Without a single bar in the period, you get the
+error `stale_data`: try again in a few seconds.
 
 For completed-bar analytics, `data_as_of` is the latest completed-bar close.
 MT5 row timestamps stay bar-open and are exposed as `last_bar_open` (forecast

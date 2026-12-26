@@ -1712,9 +1712,10 @@ def fetch_history_frame(  # noqa: C901
             _describe_rate_fetch_error(resolved_symbol, info_before=info_before)
         )
     if len(rates) < 1:
+        late = diagnostics.get("late_bars")
         raise NoHistory(
-            f"No data is available for {resolved_symbol} {timeframe} in the requested range. "
-            f"{diagnostics.get('late_bars', 'Widen or correct the historical range.')}"
+            f"No data is available {'yet ' if late else ''}for {resolved_symbol} {timeframe} in the requested range. "
+            f"{late or 'Widen or correct the historical range.'}"
         )
 
     df = _build_rates_df(rates).drop(columns="__epoch")

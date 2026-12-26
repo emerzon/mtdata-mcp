@@ -168,7 +168,7 @@ def test_a_bug_is_an_internal_error_without_its_text(client, monkeypatch, caplog
     ("history_request_too_large", 422), ("parameter_dependency_missing", 422), ("dependency_missing", 501),
     ("provider_unavailable", 502), ("options_provider_rate_limit", 502), ("all_news_sources_failed", 502),
     ("finviz_upstream_error", 502), ("finviz_timeout", 504), ("mt5_connection_error", 503),
-    ("mt5_broker_connection_error", 503), ("data_fetch_candles_stale_data", 503),
+    ("mt5_broker_connection_error", 503), ("data_fetch_candles_stale_data", 503), ("stale_data", 503),
     ("market_ticker_tick_unavailable", 503), ("market_depth_tick_unavailable", 503),
     ("positions_snapshot_unavailable", 503), ("account_snapshot_unavailable", 503),
     ("idempotency_request_in_progress", 409), ("idempotency_store_unavailable", 503), ("insufficient_history", 400),

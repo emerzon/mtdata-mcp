@@ -337,9 +337,7 @@ def test_forecast_operation_catch_all_canonicalizes_reversed_date_range():
     )
 
     assert out["error_code"] == "invalid_date_range"
-    assert out["remediation"] == (
-        "Set start to a timestamp earlier than or equal to end."
-    )
+    assert out["remediation"] == "Choose a start that lies before the end."
 
 
 @pytest.mark.parametrize(("error", "code"), [
@@ -377,24 +375,15 @@ def test_normalize_error_payload_does_not_override_dependency_code():
     assert "optional dependency group" in out["remediation"]
 
 
-def test_normalize_error_payload_canonicalizes_date_ranges_and_details():
+def test_a_reversed_period_gets_its_own_advice_and_names_each_detail_once():
+    error = "Error detecting regimes: start must be before or equal to end."
     out = normalize_error_payload(
-        {
-            "error": "Error detecting regimes: start_datetime must be before end_datetime",
-            "error_code": "tool_error",
-            "details": [
-                "start_datetime must be before end_datetime",
-                "start_datetime must be before end_datetime",
-            ],
-            "remediation": "Run forecast_list_methods.",
-        },
+        {"error": error, "error_code": "tool_error", "details": [error, error], "remediation": "Run forecast_list_methods."},
         operation="regime_detect",
     )
 
-    assert out["error_code"] == "invalid_date_range"
-    assert out["error"] == "start must be before or equal to end."
-    assert out["details"] == ["start_datetime must be before end_datetime"]
-    assert out["remediation"] == "Set start to a timestamp earlier than or equal to end."
+    assert (out["error"], out["error_code"], out["details"]) == (error, "invalid_date_range", [error])
+    assert out["remediation"] == "Choose a start that lies before the end."
 
 
 def test_normalize_error_payload_preserves_malformed_datetime_diagnosis():
@@ -442,6 +431,7 @@ def test_normalize_error_payload_preserves_guidance_for_canonical_invalid_date()
     ("start datetime 2099-01-01T00:00:00Z is in the future; no historical data is available.", "invalid_input", "future_date_range"),
     ("as_of must not be in the future", "tool_error", "future_date_range"),
     ("start must be before or equal to end.", "invalid_input", "invalid_date_range"),
+    ("No data is available yet for EURUSD H1 in the requested range.", "history_unavailable", "stale_data"),
 ])
 def test_the_text_names_the_cause_that_the_code_leaves_open(error, code, expected):
     assert normalize_error_payload({"error": error, "error_code": code})["error_code"] == expected

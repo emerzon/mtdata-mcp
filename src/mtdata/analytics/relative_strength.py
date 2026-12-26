@@ -269,6 +269,8 @@ def rank_relative_strength(request: MarketRelativeStrengthRequest, gateway: Any)
     histories, failures = load_histories(
         [*universe.candidates, *([benchmark] if benchmark else [])], partial(fetch, bars=count),
     )
+    if failures and not histories:
+        return _error(f"None of the symbols has usable bars. {next(iter(failures.values()))}", "history_unavailable")
     leave_out(failures, "bars that could not be loaded or used")
     leave_out(
         [symbol for symbol, bars in histories.items() if len(bars) <= needed], f"fewer than {needed + 1} bars",

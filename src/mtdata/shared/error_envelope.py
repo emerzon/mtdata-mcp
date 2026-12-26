@@ -90,11 +90,14 @@ _ERROR_GUIDANCE: Dict[str, Dict[str, Any]] = {
     "no_data": {
         "remediation": "Choose a period in which the symbol was traded, or leave it out for the newest bars.",
     },
+    "stale_data": {
+        "remediation": "Try again in a few seconds.",
+    },
     "future_date_range": {
         "remediation": "Choose a time at or before the current one, in UTC.",
     },
     "invalid_date_range": {
-        "remediation": "Set start to a timestamp earlier than or equal to end.",
+        "remediation": "Choose a start that lies before the end.",
     },
     "invalid_datetime": {
         "remediation": (
@@ -161,7 +164,6 @@ _ERROR_GUIDANCE: Dict[str, Dict[str, Any]] = {
     },
 }
 
-_CANONICAL_DATE_RANGE_MESSAGE = "start must be before or equal to end."
 _GUIDANCE_KEYS = {
     "remediation",
     "related_tools",
@@ -184,23 +186,29 @@ _METHOD_ERROR_CODES = frozenset(
 
 
 # The text of an error says more than a code that only names the tool. Some exceptions pass many handlers. The loader
-# of history begins with "No data is available for" if a period has no bars, and all tools check periods in one place.
+# of history begins with "No data is available for" if a period has no bars, and with "No data is available yet for" if
+# the terminal has quotes of that time, but no bars yet.
 _CODE_OF_TEXT = (
     ("mtdata loads at most", "history_request_too_large"),
     ("that MT5 keeps", "mt5_clock_error"),
     ("Invalid as_of time", "invalid_datetime"),
+    ("as_of must be a valid", "invalid_datetime"),
     ("Could not parse date", "invalid_datetime"),
     ("Could not parse historical datetime", "invalid_datetime"),
+    ("start and end must be parseable", "invalid_datetime"),
     ("start must be before or equal to end", "invalid_date_range"),
+    ("start must be earlier than end", "invalid_date_range"),
     (" is in the future; ", "future_date_range"),
     ("must not be in the future", "future_date_range"),
+    ("No data is available yet for", "stale_data"),
     ("No data is available for", "no_data"),
 )
-_WITH_ADVICE = frozenset({"future_date_range", "invalid_date_range", "invalid_datetime", "mt5_clock_error", "no_data"})
+_WITH_ADVICE = frozenset({
+    "future_date_range", "invalid_date_range", "invalid_datetime", "mt5_clock_error", "no_data", "stale_data",
+})
 _CODE_OF_TEXT_IF_GENERIC = (
     ("Invalid method:", "invalid_method"),
     ("Feature-bearing forecasts require", "feature_consumption_unsupported"),
-    ("as_of must be a valid", "invalid_datetime"),
     ("does not support stored model", "invalid_input"),
 )
 # How mtdata words that an argument is wrong, such as "tests must contain ..." or "ensemble applies only to ...".
@@ -463,15 +471,6 @@ def _canonical_error_code(
     )
     if symbol_failure:
         return "symbol_not_found"
-    if any(
-        phrase in evidence
-        for phrase in (
-            "start_datetime must be before end_datetime",
-            "start must be before end",
-            "start must be before or equal to end",
-        )
-    ):
-        return "invalid_date_range"
     return "invalid_input" if _BLAMES_AN_ARGUMENT.match(text) else current_code
 
 
@@ -517,10 +516,6 @@ def normalize_error_payload(
     )
     rid = str(out.get("request_id") or "").strip() or (request_id or new_request_id())
 
-    normalized_error = str(error_text)
-    if error_code == "invalid_date_range":
-        normalized_error = _CANONICAL_DATE_RANGE_MESSAGE
-
     if not str(out.get("remediation") or "").strip():
         suggestion = out.get("suggestion")
         if isinstance(suggestion, str) and suggestion.strip():
@@ -534,7 +529,7 @@ def normalize_error_payload(
 
     normalized: Dict[str, Any] = {
         "success": False,
-        "error": normalized_error,
+        "error": error_text,
         "error_code": error_code,
         "request_id": rid,
     }
