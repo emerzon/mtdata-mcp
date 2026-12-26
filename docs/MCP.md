@@ -168,7 +168,7 @@ Stay off `trade_*` until you have read [TRADING_SAFETY.md](TRADING_SAFETY.md).
 ## Ready-made prompts
 
 You do not have to write the instructions for a trading assistant yourself. The folder
-`prompts/` has some, and tests run every call in them.
+`prompts/` has some, and tests check every call in them.
 
 | File | For whom |
 |------|----------|
