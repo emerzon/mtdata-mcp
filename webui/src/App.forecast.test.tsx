@@ -77,6 +77,35 @@ describe('a forecast', () => {
     expect(curves()).toEqual([])
   })
 
+  it('is computed anew each time, also with the settings of an earlier one', async () => {
+    const { run, press, fill, curves, requests } = await openPanel()
+    await run()
+    await waitFor(() => expect(curves()).toEqual(CURVES))
+    await press('Remove from the chart')
+    await run()
+    await waitFor(() => expect(requests()).toHaveLength(2))
+    for (const horizon of ['24', '12']) {
+      await fill('Horizon', horizon)
+      await run()
+      await screen.findByText(new RegExp(`^ensemble · ${horizon} bars`))
+    }
+    expect(requests().map((request) => request.horizon)).toEqual([12, 12, 24, 12])
+  })
+
+  it('that was removed does not come back while the next one is computed', async () => {
+    const waiting: ((forecast: unknown) => void)[] = []
+    const { run, press, curves } = await openPanel({ 'forecast/price': () => new Promise((resolve) => waiting.push(resolve)) })
+    await run()
+    waiting[0](answers.forecast)
+    await waitFor(() => expect(curves()).toEqual(CURVES))
+    await press('Remove from the chart')
+    await run()
+    await waitFor(() => expect(waiting).toHaveLength(2))
+    expect(curves()).toEqual([])
+    waiting[1](answers.forecast)
+    await waitFor(() => expect(curves()).toEqual(CURVES))
+  })
+
   it('arrives although the panel was closed meanwhile', async () => {
     let answer = (_forecast: unknown) => {}
     const { user, run, curves } = await openPanel({ 'forecast/price': () => new Promise((resolve) => { answer = resolve }) })

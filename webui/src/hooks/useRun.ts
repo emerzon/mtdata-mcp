@@ -16,28 +16,29 @@ export function useRun<Body extends ChartRequest, Answer>(
   send: (body: Body, signal: AbortSignal) => Promise<Answer>,
   chart: ChartRequest
 ) {
-  const [body, setBody] = useState<Body | null>(null)
+  // The time belongs to the key: the same request gives another answer later.
+  const [run, setRun] = useState<{ body: Body; startedAt: number; replaces: boolean } | null>(null)
   const query = useQuery({
-    queryKey: [name, body],
-    queryFn: async ({ signal }): Promise<Shown<Body, Answer>> => ({ body: body!, answer: await send(body!, signal), at: Date.now() }),
-    enabled: body !== null,
-    placeholderData: body ? keepPreviousData : undefined,
+    queryKey: [name, run],
+    queryFn: async ({ signal }): Promise<Shown<Body, Answer>> => ({
+      body: run!.body, answer: await send(run!.body, signal), at: Date.now(),
+    }),
+    enabled: run !== null,
+    // Only what is shown right now, and not an answer that the user has removed.
+    placeholderData: run?.replaces ? keepPreviousData : undefined,
     // Nobody but the user starts it again.
     staleTime: Infinity,
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   })
-  const belongs = (request: Body | null | undefined) =>
+  const belongs = (request: Body | undefined) =>
     request?.symbol === chart.symbol && request.timeframe === chart.timeframe
   return {
     shown: belongs(query.data?.body) ? query.data : undefined,
-    isRunning: belongs(body) && query.isFetching,
-    error: belongs(body) && query.error ? getErrorMessage(query.error) : null,
-    start: (next: Body) => {
-      if (JSON.stringify(next) === JSON.stringify(body)) void query.refetch()
-      else setBody(next)
-    },
-    clear: () => setBody(null),
+    isRunning: belongs(run?.body) && query.isFetching,
+    error: belongs(run?.body) && query.error ? getErrorMessage(query.error) : null,
+    start: (body: Body) => setRun({ body, startedAt: Date.now(), replaces: query.data !== undefined }),
+    clear: () => setRun(null),
   }
 }
