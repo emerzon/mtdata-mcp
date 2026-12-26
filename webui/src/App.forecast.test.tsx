@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
-import { screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { focusManager } from '@tanstack/react-query'
+import { act, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { loadJSON, saveJSON } from './lib/storage'
 import { answers } from './test/answers'
-import { sentTo, type SentRequest } from './test/page'
+import { Failure, sentTo, type SentRequest } from './test/page'
 import { openWorkspace } from './test/workspace'
 
 vi.mock('./components/OHLCChart')
+
+afterEach(() => focusManager.setFocused(undefined))
 
 const CURVES = ['forecast', 'lower', 'upper']
 
@@ -90,6 +93,15 @@ describe('a forecast', () => {
       await screen.findByText(new RegExp(`^ensemble · ${horizon} bars`))
     }
     expect(requests().map((request) => request.horizon)).toEqual([12, 12, 24, 12])
+  })
+
+  it('that failed says why, and is not computed again until the user wants it', async () => {
+    const { run, requests } = await openPanel({ 'forecast/price': new Failure(400, { success: false, error: 'Too few bars.' }) })
+    await run()
+    expect((await screen.findByRole('alert')).textContent).toBe('Too few bars.')
+    act(() => { focusManager.setFocused(false); focusManager.setFocused(true) })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(requests()).toHaveLength(1)
   })
 
   it('that was removed does not come back while the next one is computed', async () => {

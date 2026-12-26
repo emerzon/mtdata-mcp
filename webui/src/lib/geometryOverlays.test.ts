@@ -64,6 +64,13 @@ describe('geometryOverlays', () => {
     ])
   })
 
+  it('draws a refused order in one grey, so that nobody takes it for a plan', () => {
+    const lines = ideaPriceLines(answers.idea_refused)
+    expect(lines.map((row) => [row.title, row.color])).toEqual(
+      ['entry', 'TP', 'SL'].map((level) => [`Idea (refused) ${level}`, '#94a3b8'])
+    )
+  })
+
   it('draws both sides if none was chosen', () => {
     const plans = [
       { direction: 'long', entry: 1.1001, stop_loss: 1.09, take_profit: 1.11 },

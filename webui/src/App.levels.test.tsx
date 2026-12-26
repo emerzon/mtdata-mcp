@@ -79,6 +79,20 @@ describe('pivots', () => {
     await waitFor(() => expect(periods()).toEqual(['D1', 'W1', 'MN1']))
   })
 
+  it('of one chart are never drawn on another one while its own are read', async () => {
+    let answer = (_pivots: unknown) => {}
+    const { toggleLevel, choose, priceLines } = await openWorkspace({
+      pivots: ({ params }: SentRequest) =>
+        (params.timeframe === 'D1' ? answers.pivots : new Promise((resolve) => { answer = resolve })),
+    })
+    await toggleLevel('Pivots')
+    await waitFor(() => expect(priceLines()).toContain('Day R1'))
+    await choose('Timeframe', 'D1')
+    await waitFor(() => expect(priceLines()).toEqual([]))
+    act(() => answer({ ...answers.pivots, timeframe: 'W1' }))
+    await waitFor(() => expect(priceLines()).toContain('Week R1'))
+  })
+
   it('are read again when a bar closes, and only then', async () => {
     let hours = 0
     const { toggleLevel, sent, priceLines, bars } = await openWorkspace({ history: (request: SentRequest) => shift(hours).history(request) })
