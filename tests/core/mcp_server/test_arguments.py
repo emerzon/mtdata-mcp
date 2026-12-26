@@ -206,7 +206,7 @@ def test_every_advice_names_an_argument_that_some_tool_has():
 SEVERAL_VALUES = {
     "anchors": ["2026-12-01T10:00:00Z", "2026-12-02T10:00:00Z"], "confidence": [0.9, 0.995], "engine": ["native", "stock_pattern"],
     "fields": ["pe_ratio", "rsi_14"], "horizon_bars": [1, 5], "horizons": [5, 20, 60], "impact": ["high", "medium"],
-    "markout_seconds": [5, 30], "methods": ["naive", "drift"], "ohlcv": ["open", "close"], "percentiles": [2.5, 50, 97.5],
+    "markout_seconds": [5, 30], "methods": ["naive", "drift"], "ohlcv": ["open", "close"], "percentiles": [2.5, 66.6666667, 97.5],
     "score_fields": ["return", "range"], "sections": ["quote", "status"], "symbol": ["XRPUSD", "BTCUSD"],
     "symbols": ["XRPUSD", "BTCUSD"], "tests": ["adf", "kpss"], "timeframes": ["H1", "H4"],
     "weights": [0.2, 0.3, 0.5], "whitelist": ["doji", "hammer"],

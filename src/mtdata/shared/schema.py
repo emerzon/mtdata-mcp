@@ -396,7 +396,7 @@ def _with_commas(value: Any) -> Any:
         return value
     if not values:
         raise ValueError("The list is empty. Name at least one, or leave the argument out.")
-    return ",".join(f"{item:g}" if isinstance(item, float) else str(item) for item in values)
+    return ",".join(f"{item:.15g}" if isinstance(item, float) else str(item) for item in values)
 
 
 def _list_or_text(item: Any, fewest: Optional[int] = 1) -> Any:
