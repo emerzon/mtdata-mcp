@@ -139,10 +139,11 @@ forward. Crypto trades in these hours, which lie on a Sunday.
 | `CLIENT_TZ` / `MT5_CLIENT_TZ` | not set | Your own timezone; `CLIENT_TZ` wins if both are set. See below. |
 | `MTDATA_BROKER_TIME_CHECK` | `false` | Checks quotes and bars once more and reports the result in the diagnostics. |
 
-With `CLIENT_TZ`, `temporal_analyze` counts the hours of your day, and the periods of
-`pivot_compute_points` and `confluence_levels` and the quote of `symbols_describe` have
-local times with their offset, such as `-06:00`. Without it, all of them are UTC. Only
-`--timestamp-format iso`, which asks for local times, then takes the timezone of the PC.
+With `CLIENT_TZ`, `temporal_analyze` counts the hours of your day. The periods of
+`pivot_compute_points` and `confluence_levels`, and the time of the quote in
+`symbols_describe` and `market_ticker --detail full`, are then local, with their offset,
+such as `-06:00`. Without it, all of them are UTC. Only `--timestamp-format iso`, which asks
+for local times, then takes the timezone of the PC.
 
 An unknown timezone name stops the start with an error. A running server does not
 notice changes in `.env`; restart it.
@@ -289,10 +290,11 @@ weekly or monthly period containing that date. A historical analysis never
 uses the eventual close of an unfinished week or month.
 
 Diagnostic `analysis_window.period_end` is the close of the last completed
-input bar and matches `data_as_of`. The same holds for `period_end` of the
-[correlation and cointegration tools](CAUSAL_DISCOVERY.md). The source row's earlier MT5
-open timestamp is retained separately as `last_bar_open`, and in scans as `bar_as_of`. When a forming bar is explicitly
-included, `period_end_basis=forming_bar_snapshot` identifies the snapshot bound.
+input bar and matches `data_as_of`. The source row's earlier MT5 open timestamp
+is retained separately as `last_bar_open`, and in scans as `bar_as_of`. When a forming bar
+is explicitly included, `period_end_basis=forming_bar_snapshot` identifies the snapshot
+bound. `period_end` of the [correlation and cointegration tools](CAUSAL_DISCOVERY.md) is
+the same close, or the present time with `--include-incomplete true`.
 
 W1/MN1 forecast timestamps preserve the observed broker period anchor, even
 when it falls on a weekend. These keys identify calendar bars, not the first
