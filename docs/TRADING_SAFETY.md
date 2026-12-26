@@ -732,8 +732,11 @@ in 22. `margin_mode` is `netting` if each symbol has one position, and `hedging`
 it, and in `trade_ready` whether you could open something now. If not,
 `blockers` name the reasons, for example `market_closed_weekend`,
 `symbol_close_only`, `symbol_blocked` (by your own settings), or
-`trading_disabled` (by the kill switch). `allowed_direction` is what the broker allows
-for this symbol: `both`, `long`, `short`, `close_only`, or `none`. `max_volume` is
+`trading_disabled` (by the kill switch). A limit that refuses even the smallest order by
+now has its name from `guardrail_rules`, such as `max_floating_loss`,
+`max_total_exposure_lots`, `min_margin_level_pct`, or `safety_reduce_only`. Limits on the
+risk are not among them, because they depend on the stop. `allowed_direction` is what the
+broker allows for this symbol: `both`, `long`, `short`, `close_only`, or `none`. `max_volume` is
 the largest order that your settings allow, if they set a limit. `state` sums up what
 you have in the symbol: `flat`, `open_position`, `pending_only`, `mixed`, or `unknown` if
 MetaTrader does not hand out the positions or orders. A position or order without a stop

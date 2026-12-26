@@ -97,7 +97,7 @@ The [Action Matrix](#action-matrix) says which size each alignment allows.
 - Minimum acceptable net reward:risk is `1:1` after spread and execution buffer.
 
 ## mtdata-Specific Execution Guardrails
-- `trade_session_context(symbol="{{SYMBOL}}")` shows the account, the quote, and your positions and pending orders in one answer. It is also the gate for new risk: add none while `trade_ready.blockers` names anything, and only in the `allowed_direction`. That covers the account, the market, the quote, and the user's own settings.
+- `trade_session_context(symbol="{{SYMBOL}}")` shows the account, the quote, and your positions and pending orders in one answer. It is also the gate for new risk: add none while `trade_ready.blockers` names anything, and only in the `allowed_direction`. That covers the account, the market, the quote, and those of the user's own limits that already refuse every order. Whether the risk of an order fits the others, only `trade_risk_analyze` and the preview can tell.
 - `symbols_describe(symbol="{{SYMBOL}}", detail="full")` shows what an order has to respect: `volume_min`, `volume_max`, `volume_step`, and the smallest distances in points, `trade_stops_level` and `trade_freeze_level`. Read it at session start, and again after a refusal because of volume or distance.
 - `trade_place`, `trade_modify`, and `trade_close` only show a preview until you pass `dry_run=false`. If `preview_ok` is true and the setup still holds, repeat the same call with `dry_run=false` and an `idempotency_key` of its own:
 

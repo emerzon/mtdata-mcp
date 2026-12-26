@@ -812,9 +812,10 @@ market row carries its exchange-local weekday; mixed-region summaries report
 `day_of_week: mixed` when venue calendars are on different dates.
 
 For a symbol, `can_open_new_positions` needs an open market and a quote that is at
-most a minute old, and `allowed_direction` is what the broker allows: `both`,
-`long`, `short`, `close_only`, or `none`. [MARKET.md](MARKET.md) lists the trading
-hours that mtdata knows. A quote of the last minute counts more than they do.
+most a minute old (your account and limits do not count here), and `allowed_direction`
+is what the broker allows: `both`, `long`, `short`, `close_only`, or `none`.
+[MARKET.md](MARKET.md) lists the trading hours that mtdata knows. A quote of the last
+minute counts more than they do.
 
 `--symbol` always means an exact broker instrument, even when its name matches a
 venue ID. Use `--venue` for one of the static exchange calendars. The former

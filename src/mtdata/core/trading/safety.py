@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from decimal import Decimal
 from numbers import Real
 from types import SimpleNamespace
@@ -1153,6 +1154,28 @@ def evaluate_trade_guardrails(
             return wallet_result
 
     return None
+
+
+def limits_against_every_order(
+    config: Optional[TradeLimits], gateway: Any, *, symbol: str, direction: Optional[str],
+) -> List[str]:
+    """The limits that refuse even the smallest order in the ``direction`` that the broker allows, by their names in active_rules.
+
+    A limit on the risk needs a stop, so nobody can tell here.
+    """
+    config = _guardrail_snapshot(config).model_copy(update={"safety_require_stop_loss": False})
+    account = gateway.account_info()
+    positions, orders, unreadable = load_guardrail_book_snapshots(gateway, config, account_info=account)
+    names: List[str] = []
+    for side in () if unreadable else {"long": ("BUY",), "short": ("SELL",)}.get(str(direction), ("BUY", "SELL")):
+        block = evaluate_trade_guardrails(
+            config, symbol=symbol, volume=_safe_float_attr(gateway.symbol_info(symbol), "volume_min"), side=side,
+            account_info=account, existing_positions=positions, existing_pending_orders=orders, enforce_wallet_risk=False,
+        )
+        if block is None:
+            return []
+        names += re.findall(r"MTDATA_TRADE_([A-Z_]+)", " ".join(block["violations"]))
+    return [name.lower() for name in dict.fromkeys(names)]
 
 
 def preview_trade_guardrails(

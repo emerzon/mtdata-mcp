@@ -2,7 +2,7 @@
 
 import logging
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Iterable, Optional
 
 from mtdata.shared.execution_logging import run_logged_operation
 from mtdata.shared.output_contract import ensure_common_meta
@@ -31,7 +31,12 @@ from .requests import (
     TradeGetPendingRequest,
     TradeSessionContextRequest,
 )
-from .safety import account_number, assess_margin_stress, resolve_volume_guardrail
+from .safety import (
+    account_number,
+    assess_margin_stress,
+    limits_against_every_order,
+    resolve_volume_guardrail,
+)
 from .validation import DIRECTION_CODES
 
 logger = logging.getLogger(__name__)
@@ -219,16 +224,19 @@ def _build_trade_ready(
     open_positions_available: bool = True,
     pending_orders_available: bool = True,
     guardrail: Optional[Dict[str, Any]] = None,
+    limits: Iterable[str] = (),
     account_changed: bool = False,
 ) -> Dict[str, Any]:
     """Tell whether a position can be opened now, and what speaks against it.
 
-    ``guardrail`` is what mtdata's own settings say about the symbol, from resolve_volume_guardrail.
+    ``guardrail`` is what mtdata's own settings say about the symbol, from resolve_volume_guardrail, and ``limits`` are the
+    names of those that refuse every order by now.
     """
     blockers = ["account_changed"] if account_changed else []
     guardrail = guardrail or {}
     if guardrail.get("blocked"):
         blockers.append("trading_disabled" if guardrail["binding_rule"] == "trading_disabled" else "symbol_blocked")
+    blockers.extend(limits)
     if not open_positions_available:
         blockers.append("open_positions_unavailable")
     if not pending_orders_available:
@@ -783,13 +791,17 @@ def trade_session_context(request: TradeSessionContextRequest) -> Dict[str, Any]
             payload["allowed_direction"] = tradability.get("allowed_direction")
         if resolved_request.include_account:
             payload["account"] = account_res
+            guardrail = resolve_volume_guardrail(trade_guardrails_config, symbol=symbol, account_info=account_res)
             payload["trade_ready"] = _build_trade_ready(
                 account_res,
                 quote_res,
                 tradability,
                 open_positions_available=not open_failed,
                 pending_orders_available=not pending_failed,
-                guardrail=resolve_volume_guardrail(trade_guardrails_config, symbol=symbol, account_info=account_res),
+                guardrail=guardrail,
+                limits=() if guardrail["blocked"] or not guardrail["active"] else limits_against_every_order(
+                    trade_guardrails_config, gateway, symbol=symbol, direction=tradability.get("allowed_direction"),
+                ),
                 account_changed=change is not None,
             )
             if payload["trade_ready"].get("execution_preconditions_allow_open") is not None:

@@ -193,7 +193,8 @@ next_close: "2026-12-11T22:00:00Z"
 ```
 
 - `can_open_new_positions` needs an open market and a quote that is at most a
-  minute old.
+  minute old. It knows nothing about your account and your own limits:
+  `trade_session_context` looks at them, too.
 - `allowed_direction` is what your broker allows for this symbol: `both`,
   `long`, `short`, `close_only`, or `none`.
 - If you cannot open a position, `reason` says why: `weekend`, `holiday`, or

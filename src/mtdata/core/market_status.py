@@ -1004,6 +1004,9 @@ def market_status(  # noqa: C901
 ) -> Dict[str, Any]:
     """Get exchange-calendar status or MT5 symbol tradability.
 
+    `can_open_new_positions` is about the market of a symbol only. Whether your account and
+    your own limits allow a position, `trade_session_context` says.
+
     Returns the current status (open/closed/pre-market/after-hours/lunch break) for major
     markets including NYSE, NASDAQ, LSE, Xetra, Euronext, Tokyo, Hong Kong,
     Shanghai, and ASX. Handles weekends and holidays correctly.
