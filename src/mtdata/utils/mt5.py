@@ -268,7 +268,10 @@ class MT5Adapter:
         return _with_exact_fields(_normalize_object_times(found, mode=clock.mode, ahead=clock.ahead))
 
     def order_send(self, request):
-        module = self._account_module()
+        try:
+            module = self._account_module()
+        except MT5ConnectionError as exc:
+            return _not_sent(str(exc))
         expiration = request.get("expiration")
         if expiration:
             clock = _known_clock(module, request.get("symbol")).for_now()
@@ -1427,9 +1430,14 @@ class MT5Connection:
 
     @property
     def account_change(self) -> Optional[AccountChange]:
-        """The account that was seen last by a client and the one that the terminal shows now, None if it is the same."""
+        """The account that was seen last by a client and the one that the terminal shows now.
+
+        None if it is the same, or the one that the settings name: mtdata works on no other then.
+        """
         before, now = self.account, self._shown
-        return None if before is None or now is None or now.is_same(before) else AccountChange(before, now)
+        if before is None or now is None or now.is_same(before) or self._is_configured(now):
+            return None
+        return AccountChange(before, now)
 
     def accept(self, account: Optional[Account]) -> None:
         """Go on with an account whose name a client has just seen."""

@@ -20,6 +20,19 @@ def go_live(broker, *held):
     return [broker.open(BUY, volume, sl=1.09, magic=0, ticket=5_000 + number) for number, volume in enumerate(held)]
 
 
+def go_back(broker):
+    broker.login, broker.server, broker.demo, broker.positions = 1, "Made-Up", True, []
+
+
+# Everything that needs a look at a new account first, or goes to the account of the ticket only
+REQUESTS = [
+    lambda _ticket: place(**ORDER, idempotency_key="k"),
+    lambda _ticket: place(order_type="BUY_LIMIT", price=1.099, **ORDER, idempotency_key="k"),
+    lambda ticket: modify(ticket, stop_loss=1.097, idempotency_key="k"), lambda ticket: close(ticket=ticket, idempotency_key="k"),
+    lambda _ticket: close(symbol="EURUSD", confirm_close_all=True, idempotency_key="k"),
+]
+
+
 @pytest.fixture
 def seen(broker):
     """A client has previewed an order on the demo account."""
@@ -94,11 +107,7 @@ def test_two_accounts_of_one_kind_and_server_are_told_apart(seen):
 # --- while a call is on its way
 
 
-@pytest.mark.parametrize("request_", [
-    lambda _ticket: place(**ORDER, idempotency_key="k"), lambda _ticket: place(order_type="BUY_LIMIT", price=1.099, **ORDER),
-    lambda ticket: modify(ticket, stop_loss=1.097), lambda ticket: close(ticket=ticket),
-    lambda _ticket: close(symbol="EURUSD", confirm_close_all=True),
-])
+@pytest.mark.parametrize("request_", REQUESTS)
 def test_the_last_look_comes_right_before_the_request(seen, monkeypatch, request_):
     """An order that was checked on the demo account, which had no limits, went to the real one."""
     ticket = seen.open(BUY, 0.1, sl=1.09)
@@ -177,8 +186,41 @@ def test_no_call_takes_the_terminal_away_from_somebody_who_trades_by_hand(broker
         for answer in (trade_get_open(__cli_raw=True), place(**ORDER), close(ticket=5_000), json_answer("market_ticker", symbol="EURUSD")):
             assert answer["success"] is False and "The terminal is on a real account at Broker-Live, and not on" in str(answer)
     assert (logins, broker.login, broker.sent) == ([1], 777, [])
-    broker.login, broker.server, broker.demo, broker.positions = 1, "Made-Up", True, []
+    go_back(broker)
     assert place(**ORDER)["success"] is True and logins == [1]
+
+
+@pytest.mark.parametrize("password", ["secret", None])
+def test_the_way_back_to_the_account_of_the_settings_is_no_change(broker, configured, password):
+    """The refused preview had named the other account, so the next live order was refused with account_changed."""
+    configured(password)
+    go_live(broker)
+    assert preview(**ORDER)["account"] == "real, Broker-Live"
+    go_back(broker)
+    assert place(**ORDER)["success"] is True
+
+
+@pytest.mark.parametrize("request_", REQUESTS)
+@pytest.mark.parametrize("function", ["order_send", "positions_get"])
+def test_a_request_that_only_the_own_account_may_get_is_not_said_to_have_gone_out(
+    broker, configured, monkeypatch, request_, function,
+):
+    """Nothing had left the computer, but the answer said that it went to the first account, and its key was used up."""
+    configured(None)
+    ticket, real = broker.open(BUY, 0.3, sl=1.09), getattr(mt5.MT5Adapter, function)
+
+    def change_first(adapter, *request, **filters):
+        go_live(broker)
+        return real(adapter, *request, **filters)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mt5.MT5Adapter, function, change_first)
+        answer = request_(ticket)
+    assert (answer["error_code"], answer["order_sent"]) == ("account_changed", False), answer
+    assert answer["error"] == f"{CHANGED} Nothing was sent." and not broker.sent
+    go_back(broker)
+    broker.open(BUY, 0.3, sl=1.09, ticket=ticket)
+    assert request_(ticket)["success"] is True
 
 
 @pytest.mark.parametrize("online", [True, False])
