@@ -996,7 +996,7 @@ def volatility_term_structure(
             "unit_note": (
                 f"Volatility is a fraction of the price {'per year' if annualize else 'per bar'}: 0.01 means 1%. "
                 "recent_move_pct is how far the price usually goes in so many bars at the pace of the last ones. The next "
-                "hours can be far livelier or calmer: for stops and targets, ask forecast_volatility_estimate."
+                "ones can be far livelier or calmer: for stops and targets, ask forecast_volatility_estimate."
             ),
             "compared_with": f"the last {len(frame):,} bars",
             **({"time_of_day_adjusted": True} if usual is not None else {}),
