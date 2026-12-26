@@ -458,10 +458,11 @@ export async function invokeLive(
   idempotencyKey: string
 ): Promise<LiveOutcome> {
   try {
-    const answer = (await invokeTool(toolName, { arguments: args, confirm: true }, idempotencyKey)).result as LiveAnswer
-    const { success, error, message, remediation, ...details } = answer
+    const { success, result } = await invokeTool(toolName, { arguments: args, confirm: true }, idempotencyKey)
+    if (!result) throw new Error('No answer from the API') // but from a proxy, for example
+    const { success: _same, error, message, remediation, ...details } = result as LiveAnswer
     return {
-      kind: answer.ambiguous ? 'unclear' : success === false ? 'check' : 'done',
+      kind: details.ambiguous ? 'unclear' : success === false ? 'check' : 'done',
       message: error ?? message,
       advice: remediation,
       details,

@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
-import { screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { useLiveRun } from './hooks/useLiveRun'
 import { answers } from './test/answers'
 import { Failure, sentTo, serve, type SentRequest } from './test/page'
 import { API, openWorkspace } from './test/workspace'
@@ -121,21 +123,52 @@ describe('a live order', () => {
     expect(form.live().map((request) => request.params)).toEqual(Array(3).fill(form.live()[0].params))
   })
 
-  it('never takes the key of an unclear order for another one', async () => {
+  it.each([
+    ['the first request still runs', new Failure(409, answers.order_running), /has not ended: it is still running/],
+    ['MT5 has lost the broker meanwhile', new Failure(503, { success: false, error: 'No connection to the broker.' }), /No connection/],
+    ['the token is wrong', new Failure(401, { success: false, error: 'Missing or invalid API token' }), /invalid API token/],
+  ])('does not take a refusal to say more for a refused order: %s', async (_name, refusal, reason) => {
+    const lost = () => { throw new Error('Network Error') }
+    const form = await openOrderForm(lost, () => refusal, () => answers.order_repeated)
+    await form.sendLive()
+    await screen.findByRole('alert')
+    await form.press('Ask again')
+    await screen.findByText(reason)
+    expect(screen.getByRole('alert').textContent).toContain('It may have been carried out')
+    await form.press('Ask again')
+    await screen.findByText(/^Not sent again/)
+    expect(new Set(form.keys()).size).toBe(1)
+  })
+
+  it('keeps the key of an unclear order for the same order, and never takes it for another one', async () => {
     const lost = () => new Failure(502, '<html>Bad gateway</html>')
-    const form = await openOrderForm(lost, lost, () => answers.order_filled)
-    await form.sendLive()
-    await screen.findByRole('alert')
-    await form.press('I have seen this')
-    await form.sendLive() // the same order once more
-    await screen.findByRole('alert')
-    await form.press('I have seen this')
-    await form.set('volume *', '0.2')
-    await form.sendLive()
-    await waitFor(() => expect(form.keys()).toHaveLength(3))
-    const [first, same, changed] = form.keys()
+    const form = await openOrderForm(lost, lost, () => answers.order_filled, () => answers.order_repeated)
+    const sendAndConfirm = async (volume: string) => {
+      await form.set('volume *', volume)
+      await form.sendLive()
+      await screen.findByRole('alert')
+      await form.press('I have seen this')
+    }
+    for (const volume of ['0.1', '0.1', '0.2', '0.1']) await sendAndConfirm(volume)
+    const [first, same, changed, later] = form.keys()
     expect(same).toBe(first)
     expect(changed).not.toBe(first)
+    expect(later).toBe(first)
+  })
+
+  it('goes out once, however fast a button is pressed', async () => {
+    const sent = serve({ [INVOKE]: answers.order_filled })
+    const client = new QueryClient()
+    const { result } = renderHook(useLiveRun, {
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    })
+    const order = { tool: 'trade_place', args: { volume: 0.1 } }
+    act(() => {
+      result.current.send(order)
+      result.current.send(order)
+    })
+    await waitFor(() => expect(result.current.outcome?.kind).toBe('done'))
+    expect(sent).toHaveLength(1)
   })
 
   it('tells a clear refusal from an unclear outcome', async () => {

@@ -39,8 +39,8 @@ export function LiveRunNotice({ run }: { run: LiveRun }) {
       {outcome.advice && <p>{outcome.advice}</p>}
       {outcome.kind === 'unclear' && (
         <p>
-          Look at your open positions and orders first. If you ask again, the server says what became of the request,
-          and does not carry it out twice. One that never arrived is sent then.
+          Look at your open positions and orders first. If you ask again within a day, the server says what became of
+          the request, and does not carry it out twice. One that never arrived is sent then.
         </p>
       )}
       {outcome.details && (

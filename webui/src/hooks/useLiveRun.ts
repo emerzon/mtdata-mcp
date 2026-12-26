@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { invokeLive } from '../api/client'
+import { invokeLive, type LiveOutcome } from '../api/client'
 
 /** A request that changes orders or positions. */
 export type LiveRequest = { tool: string; args: Record<string, unknown> }
@@ -10,22 +10,28 @@ function newKey(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
+const LIVE = ['live-run']
+
 /**
  * Sends requests that trade, one at a time. The request and what became of it stay until the user has seen them,
  * whatever happens to the panel that they came from.
  */
 export function useLiveRun() {
   const queryClient = useQueryClient()
-  const unanswered = useRef<{ content: string; key: string } | null>(null)
+  /** The keys of requests that may have been carried out. With the same key, the server never trades twice. */
+  const unclearKeys = useRef(new Map<string, string>())
   const { mutate, reset, variables, data } = useMutation({
-    mutationFn: async (request: LiveRequest) => {
+    mutationKey: LIVE,
+    mutationFn: async (request: LiveRequest): Promise<LiveOutcome> => {
       const content = JSON.stringify(request)
-      // With the key of a request that may have arrived, the server never trades twice.
-      const key = unanswered.current?.content === content ? unanswered.current.key : newKey()
-      unanswered.current = { content, key }
+      const earlier = unclearKeys.current.get(content)
+      const key = earlier ?? newKey()
+      unclearKeys.current.set(content, key)
       const outcome = await invokeLive(request.tool, request.args, key)
-      if (outcome.kind !== 'unclear') unanswered.current = null
-      return outcome
+      // A refusal is about this attempt. The earlier one can still be running, for example.
+      const kind = earlier && outcome.kind === 'refused' ? 'unclear' : outcome.kind
+      if (kind !== 'unclear') unclearKeys.current.delete(content)
+      return { ...outcome, kind }
     },
     retry: false,
     networkMode: 'always', // An order must not wait until the network returns.
@@ -37,7 +43,9 @@ export function useLiveRun() {
   return {
     request: variables,
     outcome: data,
-    send: (request: LiveRequest) => mutate(request),
+    send: (request: LiveRequest) => {
+      if (!queryClient.isMutating({ mutationKey: LIVE })) mutate(request)
+    },
     /** The user has seen the outcome. */
     dismiss: reset,
   }
