@@ -59,8 +59,8 @@ NEEDED_FOR = {"dimred": {"method": "arima", "features": {"include": "ohlcv"}}, "
 WITHOUT_ANSWER = {"calendar", "news", "options_barrier_price", "options_chain"}
 # These come after a failure, or on another market. The first test looks for them in the code.
 NOT_SHOWN = {
-    "calm", "error_code", "false", "not_closed", "partly_closed", "risk_too_small_for_min_lot", "success", "unfilled_volume",
-    "volatile",
+    "calm", "day_change_pct", "error_code", "false", "not_closed", "partly_closed", "risk_too_small_for_min_lot",
+    "spread_points", "success", "unfilled_volume", "volatile",
 }
 
 

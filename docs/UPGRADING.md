@@ -205,6 +205,8 @@ The same call gives another result here. The last column brings the old one back
 | `strategy_backtest`, `strategy_validate` | spread, and 1 bp of slippage | spread, 0.2 bp, your own commission, and overnight interest | `slippage_bps=1`, `commission_bps_per_side=0`, `include_financing=false` |
 | `forecast_barrier_backtest` | learned from 250 bars, no costs | learns from as many as the live tools, with real costs | `lookback=250`, `spread_bps=0`, `slippage_bps=0`, `commission_bps_per_side=0` |
 | `forecast_barrier_optimize` | tried fixed distances | tries distances that fit the market | `grid_style=fixed` |
+| `forecast_barrier_prob`, `forecast_barrier_optimize` | the spread as the only cost; your `sigma` unchanged | also the commission of your past deals, and 0.2 bp of slippage; your `sigma` scaled to the coming hours | `commission_bps_per_side=0`, `slippage_bps=0` |
+| `market_snapshot` | a forecast of 8 bars; the regime by `method=hmm` | 12 bars; the regime that `regime_detect` names by default | `horizon=8` |
 | `labels_triple_barrier` | 50 bars, no spread | 2,000 bars, and each trade pays the spread | `lookback=50`, `spread_bps=0` |
 | `trade_var_cvar_calculate` | loss of an hour, by past moves as they were | loss of a day, by past moves at the present volatility: several times as much | `timeframe=H1`, `method=historical`, `lookback=500` |
 | `portfolio_risk_decompose` | 1 and 5 hours | 1 and 5 days | `timeframe=H1` |
@@ -227,7 +229,10 @@ day, month, or year that it names; "Dec 4" used to be its first moment. Dates wi
 - **Numbers** have as many digits as they are worth, and a missing one is `null`. The first candles
   without enough bars for an indicator have `null`, too; they were left out before.
 - **Times** in UTC end in `Z`. Others name their distance from UTC, such as `-06:00`, so read them as times
-  and not as texts. **Units** are in the names: `_pct` means percent, and 1.0 is 1%.
+  and not as texts. Without `CLIENT_TZ`, answers are in UTC; before, `temporal_analyze`, `pivot_compute_points`,
+  and a few others took the clock of the PC. `data_as_of` of scans, and `period_end` of correlation and
+  cointegration, are now the end of the last bar, as in all other tools, and no longer its beginning.
+  **Units** are in the names: `_pct` means percent, and 1.0 is 1%.
 - **Warnings** have a `code` only if a program may have to react. "data_warning" is gone.
 - **Quotes** are usable for 60 seconds instead of 10; `usable_for_live_trading` follows that.
 - **Failures** can be told apart. Over MCP, `isError` is true whenever `success` is false, also for a
@@ -240,13 +245,16 @@ day, month, or year that it names; "Dec 4" used to be its first moment. Dates wi
 | `cli_invalid_arguments`, `cli_missing_required`, `tool_param_error`, `web_api_validation_error` | `invalid_input` |
 | `tool_error` for a date that cannot be read | `invalid_datetime` |
 | `market_ticker_mt5_connection`, `MT5_CONNECTION`; `trade_session_context` called it a success | `mt5_connection_error` if no terminal answers. If the terminal has lost its broker, it is `mt5_broker_connection_error`: an error for orders, and a warning next to prices. |
+| `portfolio_mark_unusable` because a market is closed, for example on weekends | no error any more: the last quotes count, with the warning `market_closed` |
 
-**Fields.** `market_ticker`, `data_fetch_ticks`, `symbols_list`, `symbols_describe`, and `market_depth_fetch`
-have the same as before. Those of the order tools are [above](#fields-of-the-order-tools).
+**Fields.** `market_ticker`, `data_fetch_ticks`, `symbols_list`, and `market_depth_fetch` have the same as
+before. Those of the order tools are [above](#fields-of-the-order-tools).
 
 | Tool | Before | Now |
 |------|--------|-----|
+| `symbols_describe` | `details.price_change_pct` | `details.day_change_pct` |
 | `market_status` | `data_age_seconds`, `usable_for_live_trading` | `quote_age_seconds`, `can_open_new_positions` |
+| `market_microstructure_analyze` | `summary.spread`, in pips or points | `summary.spread_pips` for forex, `summary.spread_points` for all others |
 | `market_scan`, `symbols_top_markets`, `market_radar` | the live change counted from the close before the last one, to the middle of the quote | `live_price_change_pct` counts from the last close, to the bid |
 | `data_fetch_candles` | `data.spread`, `data.spread_points`; `truncated`, `limit_reached` | `data.spread_low`, `data.spread_low_points`, because it is the lowest spread inside the bar; `range_complete`, `pagination.has_more` |
 | `forecast_generate` | the forecast went on from the last close; `forecast_vs_last_price.direction_status`, `forecast_vs_last_price.horizon_delta` | it goes on from `current_price`, the price of the running bar; `forecast_vs_last_price.direction_actionable`, `forecast_vs_last_price.horizon_delta_pct` |
