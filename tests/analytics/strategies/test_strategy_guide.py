@@ -13,6 +13,7 @@ from mtdata.analytics.strategy_signals import StrategyRules
 from mtdata.analytics.strategy_validate import validate_strategies
 from mtdata.analytics.trade_performance import MIN_OPPOSITE_TRADES, MIN_TRADES
 from mtdata.forecast.requests import StrategyBacktestRequest
+from mtdata.utils.barriers import observed_exit
 
 from ._broker import Broker, bars_from, random_walk
 
@@ -50,6 +51,16 @@ def test_the_defaults_are_the_documented_ones():
     assert f"needs at least {MIN_TRADES} trades" in GUIDE and MIN_OPPOSITE_TRADES == 5
     rules = StrategyRules("sma_cross")
     assert f"average of the last {rules.fast_period} closes is above that of the last {rules.slow_period}" in GUIDE
+
+
+@pytest.mark.parametrize("opens, reason, price, text", [
+    (98.0, "sl", 98.0, "opens beyond the stop, the trade\n  ends at that opening price"),
+    (102.0, "tp", 100.5, "opens beyond the target, the trade ends at\n  the target"),
+])
+def test_a_gap_costs_what_the_guide_says(opens, reason, price, text):
+    outcome = observed_exit([(opens, opens + 1, opens - 1, opens)], anchor=100.0, tp=100.5, sl=99.5, policy="sl_first")
+    assert outcome[:2] == (reason, price)
+    assert text in GUIDE
 
 
 @pytest.fixture(scope="module")

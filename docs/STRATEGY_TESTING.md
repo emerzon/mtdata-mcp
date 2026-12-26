@@ -186,8 +186,9 @@ and learns from as much history as a live forecast does. Set `horizon` or
   trade therefore pays the spread when it opens and a short trade when it closes, and
   the tools read the spread at that moment.
 - **Exits inside a bar.** If one bar reaches both target and stop, the stop counts
-  (`same_bar_policy` in `barrier` changes that). If a bar opens beyond one of them, the trade
-  ends at that opening price.
+  (`same_bar_policy` in `barrier` changes that). If a bar opens beyond the stop, the trade
+  ends at that opening price, which is worse. If it opens beyond the target, the trade ends at
+  the target, although a real order might have got the better price.
 - **Yearly figures** such as `annual_return_pct` and `sharpe_ratio` need at least 30 trades,
   and the yearly return also a quarter of a year of data.
 - **Financing** uses today's rates for past nights, because brokers do not store old rates. A
