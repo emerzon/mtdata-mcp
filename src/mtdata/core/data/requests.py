@@ -28,6 +28,7 @@ from ...shared.schema import (
     SimplifySpec,
     SymbolsList,
     TimeframeLiteral,
+    WordsText,
     check_simplify_settings,
     normalize_required_symbol,
     reject_removed_field,
@@ -363,75 +364,57 @@ class DataFetchCandlesRequest(_DetailNormalizedRequest):
         ge=1,
         le=DATA_FETCH_CANDLES_MAX_LIMIT,
         description=(
-            f"Maximum candles to return. Without start, the latest {DATA_FETCH_CANDLES_DEFAULT_LIMIT} by default. "
-            f"With start, the first {DATA_FETCH_CANDLES_PERIOD_LIMIT} by default, and a cursor for the others. "
-            "Indicators get the bars before the first candle that they need, so "
-            "the limit need not be raised for them."
+            f"Maximum candles to return. Without a start, the latest {DATA_FETCH_CANDLES_DEFAULT_LIMIT} by default. With "
+            f"one, the first {DATA_FETCH_CANDLES_PERIOD_LIMIT} by default, and pagination.next_cursor for the others. The "
+            "bars that indicators need before the first candle come on top."
         ),
     )
     start: Optional[str] = Field(
         None,
         description=(
-            "Start of the period. A day, week, month or year, such as 2026-12-04, last week or "
-            "November 2026, begins at midnight: of the broker for D1/W1/MN1, otherwise UTC. "
-            "A time or a distance such as 2 days ago is that exact moment."
+            "Start of the period. A day, week, month or year (2026-12-04, \"last week\", \"November 2026\") begins at "
+            "midnight: of the broker for D1/W1/MN1, otherwise UTC. A time or a distance such as \"2 days ago\" is that "
+            "exact moment, and the first bar opened then or later."
         ),
     )
     end: Optional[str] = Field(
         None,
         description=(
-            "End of the period. A day, week, month or year is included as a whole, or until now "
-            "if it is not over. A time or a distance such as 2 days ago is that exact moment, and "
-            "only bars that closed by then are returned."
+            "End of the period. A day, week, month or year is included as a whole, or until now if it is not over. A "
+            "time or a distance such as \"2 days ago\" is that exact moment, and the last bar closed by then."
         ),
     )
     selection: Optional[Literal["first_n", "last_n"]] = Field(
         None,
         description=(
-            "Which end of a bounded candle range to keep when limit truncates the "
-            "result. first_n keeps the earliest bars; last_n keeps the latest, "
-            "including start-only queries whose implied end is now. Omit to use "
-            "the default: first_n when start is set, otherwise last_n. End-only "
-            "queries cannot use first_n."
+            "Which candles to return if there are more than limit: first_n the oldest from start on, last_n the newest. "
+            "By default the oldest if there is a start, and otherwise the newest."
         ),
     )
     cursor: Optional[str] = Field(
         None,
         description=(
-            "Opaque continuation cursor returned by a previous candle range "
-            "query. Reuse it with the same symbol, timeframe, start, and end. "
-            "Omit selection to inherit the previous direction, or repeat it. "
-            "first_n continues forward; last_n continues "
-            "backward. Each page remains in ascending time order."
+            "Opaque continuation cursor from pagination.next_cursor; reuse it with the same symbol, timeframe, start, and "
+            "end. It needs start or end."
         ),
     )
     timestamp_format: Literal["epoch", "iso", "iso_utc"] = Field(
-        "iso_utc",
-        description=(
-            "Timestamp representation for candle rows. iso_utc (default) returns "
-            "UTC Z strings; iso returns ISO-8601 strings in CLIENT_TZ "
-            "(iso_utc / iso_offset in the payload); epoch returns Unix seconds."
-        ),
+        "iso_utc", description="How to write times: iso_utc in UTC, iso in the time zone of CLIENT_TZ, epoch as UTC seconds.",
     )
-    ohlcv: Optional[str] = Field(
+    ohlcv: Optional[WordsText] = Field(
         None,
         description=(
-            "Returned candle fields to include. This projection runs after denoise "
-            "and indicator calculation: those transforms always receive the full "
-            "source OHLCV, and their derived columns remain in returned rows. Use "
-            "all, ohlcv, ohlc, close/price, compact letters from o/h/l/c/v "
-            "(open/high/low/close/volume), or comma-separated names such as "
-            "open,high,low,close,volume."
+            "Price columns to return: all, ohlcv, ohlc, close, letters such as hlc, or names such as open,close,volume. "
+            "Indicators and denoise use the others anyway, and their own columns stay."
         ),
         examples=["ohlcv", "close", "open,high,low,close,volume"],
     )
     indicators: IndicatorSpecsInput = Field(
         None,
         description=(
-            "Technical indicators to append, using name(params) syntax. "
-            "Comma-separate multiple and use bare names for defaults, e.g. "
-            "\"rsi(14),macd(12,26,9),sma\". Use indicators_list / "
-            "indicators_describe to discover names and parameters."
+            "Technical indicators such as rsi(14),macd(12,26,9), with names from indicators_list. rsi_14, sma=20, "
+            "rsi(length=14) and a list like [{\"name\":\"rsi\",\"params\":[14]}] also work, but not sma,20. The columns "
+            "of the answer have names like rsi_14."
         ),
         examples=["rsi(14)", "rsi(14),ema(20)", "macd(12,26,9)"],
     )
@@ -492,18 +475,11 @@ class DataFetchTicksRequest(_DetailNormalizedRequest):
     cursor: Optional[str] = Field(
         None,
         description=(
-            "Opaque continuation cursor returned by a previous bounded tick query. "
-            "Reuse it with the same symbol, start, and end values. Omit selection "
-            "to continue in the original direction, or repeat the same selection."
+            "Opaque continuation cursor from pagination.next_cursor; reuse it with the same symbol, start, and end."
         ),
     )
     timestamp_format: Literal["epoch", "iso", "iso_utc"] = Field(
-        "iso_utc",
-        description=(
-            "Timestamp representation for tick rows. iso_utc (default) returns "
-            "UTC Z strings; iso returns ISO-8601 strings in CLIENT_TZ "
-            "(iso_utc / iso_offset in the payload); epoch returns Unix seconds."
-        ),
+        "iso_utc", description="How to write times: iso_utc in UTC, iso in the time zone of CLIENT_TZ, epoch as UTC seconds.",
     )
     simplify: SimplifySpecInput = None
     detail: DetailLiteral = "compact"

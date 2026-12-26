@@ -224,8 +224,9 @@ class Terminal(ModuleType):
     def copy_rates_from_pos(self, symbol, timeframe, start, count):
         if symbol not in MARKETS:
             return None
-        end = BARS - start
-        return self._rates(symbol, timeframe)[max(0, end - count):max(0, end)].copy()
+        bars = self._rates(symbol, timeframe)
+        end = len(bars) - start
+        return bars[max(0, end - count):max(0, end)].copy()
 
     def copy_rates_from(self, symbol, timeframe, until, count):
         if symbol not in MARKETS:

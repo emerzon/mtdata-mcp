@@ -25,7 +25,7 @@ from ..shared.market_sessions import (
     session_on,
 )
 from ..shared.market_status_output import normalize_market_status_output
-from ..shared.schema import DetailLiteral
+from ..shared.schema import DetailLiteral, SymbolsText
 from ..shared.symbols import is_probably_crypto_symbol, is_probably_forex_symbol
 from ..utils.coercion import (
     UNPARSED_BOOL,
@@ -1017,7 +1017,7 @@ def _market_status_symbol_mode_warnings(
 
 @mcp.tool()
 def market_status(  # noqa: C901
-    symbol: Optional[str] = None,
+    symbol: Optional[SymbolsText] = None,
     venue: Optional[VenueLiteral] = None,
     region: Literal["us", "europe", "asia", "all"] = "all",
     timezone_display: Literal["local", "utc", "server", "auto"] = "auto",

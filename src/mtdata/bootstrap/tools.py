@@ -7,7 +7,7 @@ from types import ModuleType
 from typing import Any, Final, Iterable, Optional
 
 from ..core._mcp_instance import mcp
-from ..core._mcp_tools import _TOOL_OBJECT_REGISTRY, _TOOL_REGISTRY
+from ..core._mcp_tools import _TOOL_REGISTRY
 from ..core.schema_attach import attach_schemas_to_tools
 from ..shared.schema import get_shared_enum_lists
 
@@ -135,9 +135,6 @@ def bootstrap_tools(module_names: Optional[Iterable[str]] = None) -> tuple[Modul
     # canonical function view so a repeated bootstrap remains deterministic.
     for name in requested:
         _TOOL_REGISTRY.update(_BOOTSTRAPPED_TOOLS[name])
-        _TOOL_OBJECT_REGISTRY.update(
-            {tool_name: tool._mcp_tool_object for tool_name, tool in _BOOTSTRAPPED_TOOLS[name].items()}
-        )
 
     if imported_any:
         attach_schemas_to_tools(mcp, get_shared_enum_lists())

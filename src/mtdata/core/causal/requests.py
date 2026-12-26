@@ -52,9 +52,7 @@ class RelationRequest(BaseModel):
     )
     end: Optional[str] = Field(None, description="Use the bars until this time (UTC), as if it were now.")
     include_incomplete: bool = Field(False, description="Use the bar that is still forming, too.")
-    detail: DetailLiteral = Field(
-        "compact", description="compact shows the results, full also the numbers behind each of them."
-    )
+    detail: DetailLiteral = "compact"
 
     @model_validator(mode="before")
     @classmethod

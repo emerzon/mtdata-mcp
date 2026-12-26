@@ -148,7 +148,7 @@ def load_bars(
                 "Use a shorter period or a longer timeframe."
             )
     if first >= len(df):
-        raise NoHistory(f"No closed {timeframe} bars for {symbol} in the requested time range.")
+        raise NoHistory(f"No data is available for {symbol} {timeframe} in the requested range: it has no closed bar.")
     if asked and not first and len(df) < asked:
         notes.append(f"MT5 has only {len(df)} {timeframe} bars of {symbol}, not {asked}.")
     if smoothing:
@@ -274,7 +274,7 @@ def _as_answer(reason: Exception) -> PatternsError:
         return reason
     if isinstance(reason, RuntimeError) and "not found" in text:
         return PatternsError(text, code="symbol_not_found")
-    if isinstance(reason, (RuntimeError, NoHistory)):
+    if isinstance(reason, RuntimeError):
         return PatternsError(text, payload=level_error("patterns_detect", reason))
     if not isinstance(reason, ValueError):
         raise reason
@@ -290,10 +290,11 @@ def _is_listed(request: PatternsDetectRequest, row: Row) -> bool:
 def _chosen_rows(request: PatternsDetectRequest, listed: Dict[str, List[Row]], price: float) -> List[Row]:
     """The first rows of every mode, or all of them. Those of several modes are sorted together, latest first."""
     chosen: List[Row] = []
+    limit = request.shown_rows
     for mode, rows in listed.items():
         rows = levels_in_order(rows, price) if mode == "fractal" else in_order(rows)
-        if request.detail != "full":
-            rows = nearest_levels(rows, price, request.top_k) if mode == "fractal" else first_rows(rows, request.top_k)
+        if limit and (limit < len(rows) or request.detail != "full"):
+            rows = nearest_levels(rows, price, limit) if mode == "fractal" else first_rows(rows, limit)
         chosen += rows
     return in_order(chosen) if len(listed) > 1 else chosen
 
@@ -336,6 +337,11 @@ def _answer(
                 f" include_completed=true lists {hidden} more, which broke {FRESH_BREAK_BARS} or more bars ago or are "
                 "far from the price."
             )
+    elif request.detail == "full" and len(chosen) < count:
+        out["note"] = f"{count - len(chosen)} more patterns are left out. Raise top_k for more of " + (
+            "each mode, or search one mode for all of its patterns." if request.mode == "all"
+            else "them, or leave it out for all."
+        )
     if is_scan:
         lost = {(item["timeframe"], item.get("mode")) for item in failed}
         out["timeframes"] = [

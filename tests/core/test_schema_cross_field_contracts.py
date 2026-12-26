@@ -60,6 +60,24 @@ SCHEMA_CONTRACT_CASES = [
         {"symbol": "EURUSD", "dimred": {"method": "pca"}},
     ),
     (
+        "volatility-learns-from-prices-alone",
+        "forecast_generate",
+        {"symbol": "EURUSD", "quantity": "price", "target_spec": {"column": "tick_volume"}},
+        {"symbol": "EURUSD", "quantity": "volatility", "target_spec": {"column": "tick_volume"}},
+    ),
+    (
+        "volatility-stores-no-model",
+        "forecast_generate",
+        {"symbol": "EURUSD", "quantity": "volatility", "async_mode": False, "model_cache": "use_existing"},
+        {"symbol": "EURUSD", "quantity": "volatility", "async_mode": True},
+    ),
+    (
+        "proxy-needs-volatility",
+        "forecast_generate",
+        {"symbol": "EURUSD", "quantity": "volatility", "method": "theta", "proxy": "log_r2"},
+        {"symbol": "EURUSD", "method": "theta", "proxy": "log_r2"},
+    ),
+    (
         "asset-performance-order-needs-rank",
         "asset_performance",
         {"rank_by": "day", "order": "desc"},
@@ -489,6 +507,12 @@ SCHEMA_CONTRACT_CASES = [
         "market_radar",
         {},
         {"symbols": "   "},
+    ),
+    (
+        "relative-strength-horizons-differ",
+        "market_relative_strength",
+        {"symbols": "EURUSD,GBPUSD", "horizons": [5, 10, 20]},
+        {"symbols": "EURUSD,GBPUSD", "horizons": [5, 5, 20]},
     ),
     (
         "relative-strength-universe",

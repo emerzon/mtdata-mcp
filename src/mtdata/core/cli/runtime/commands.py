@@ -7,7 +7,10 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from pydantic import TypeAdapter, ValidationError
 
-from mtdata.shared.error_envelope import build_error_payload
+from mtdata.shared.error_envelope import (
+    build_error_payload,
+    normalize_error_payload,
+)
 from mtdata.shared.validators import validation_problems
 
 from ....shared.tool_policy import (
@@ -318,12 +321,6 @@ def friendly_validation_error(exc: ValidationError, *, cmd_name: str) -> str:
             msg = msg.split(",", 1)[1].strip()
         if cmd_name == "forecast_generate" and loc == "horizon":
             return "horizon must be between 1 and 500."
-        if cmd_name == "report_generate" and "in the future" in msg.lower():
-            if loc == "end" or "end must not be in the future" in msg.lower():
-                return (
-                    "end must not be in the future; no historical report data "
-                    "is available"
-                )
         if cmd_name == "trade_stress_test" and loc.split(".", 1)[0] == "shocks":
             return msg if "-100" in msg or "invalid shock value" in msg.lower() else _SHOCKS_TEXT
         if cmd_name == "strategy_validate" and (
@@ -385,43 +382,11 @@ def create_command_function(  # noqa: C901
         remediation: Optional[str] = None,
         example: Optional[str] = None,
     ) -> Dict[str, Any]:
-        text = str(message).strip() or "Invalid command input."
-        normalized_text, code = text.lower(), "invalid_input"
-        if "could not parse historical datetime bound" in normalized_text:
-            code = "invalid_datetime"
-        elif any(
-            phrase in normalized_text
-            for phrase in (
-                "start must be before end",
-                "start must be before or equal to end",
-            )
-        ):
-            code = "invalid_date_range"
-        elif "in the future" in normalized_text and "historical" in normalized_text:
-            code = "future_date_range"
-        if (
-            cmd_name == "report_generate"
-            and "end must not be in the future" in normalized_text
-        ):
-            code = "report_end_in_future"
-        resolved_remediation = remediation
-        if resolved_remediation is None and code not in {
-            "future_date_range",
-            "invalid_date_range",
-            "invalid_datetime",
-            "report_end_in_future",
-        }:
-            resolved_remediation = (
-                f"Run '{display_program_name(sys.argv[0])} {cmd_name} --help' "
-                "for accepted arguments."
-            )
-        return build_error_payload(
-            text,
-            code=code,
-            operation=cmd_name,
-            remediation=resolved_remediation,
-            example=example,
-        )
+        help_page = f"Run '{display_program_name(sys.argv[0])} {cmd_name} --help' for accepted arguments."
+        return normalize_error_payload(build_error_payload(
+            str(message).strip() or "Invalid command input.", code="invalid_input", operation=cmd_name,
+            remediation=remediation or help_page, example=example,
+        ))
 
     def _normalize_indicator_specs(value: Any) -> Any:
         if value is None:

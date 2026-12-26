@@ -83,10 +83,7 @@ class TradeIdeaComposeRequest(BaseModel):
             "Moment in the past to plan the trade at. Such a plan has neither a volume nor a check of the order."
         ),
     )
-    detail: DetailLiteral = Field(
-        default="compact",
-        description="Full adds the parts of the costs, all points of the forecast, the quote, the sizing and the preview.",
-    )
+    detail: DetailLiteral = "compact"
 
     @field_validator("symbol", mode="before")
     @classmethod

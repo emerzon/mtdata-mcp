@@ -12,7 +12,6 @@ from mtdata.utils.time import (
     format_relative_date,
     format_relative_time,
     parse_iso_utc,
-    parse_relative_time,
 )
 
 
@@ -104,14 +103,3 @@ def test_format_datetime_explicit_keeps_named_zone_offset_at_gmt() -> None:
 
     assert _format_datetime_explicit(london, timespec="seconds") == "2026-01-15T12:00:00+00:00"
     assert _format_datetime_explicit(utc, timespec="seconds") == "2026-01-15T12:00:00Z"
-
-
-def test_relative_times_count_back_from_now():
-    now = datetime(2026, 12, 2, 15, tzinfo=timezone.utc)
-    ages = {"yesterday": 1, "2 weeks ago": 14, "3 months ago": 90}
-    assert {text: (now - parse_relative_time(text, now=now)).days for text in ages} == ages
-
-
-@pytest.mark.parametrize("text", ["-5 minutes ago", "999999 days ago"])
-def test_impossible_relative_times_are_refused(text):
-    assert parse_relative_time(text) is None

@@ -101,20 +101,24 @@ source context.
 
 ## Detail levels (detail)
 
-For tools whose schema includes it, `detail` controls **how much field-level
-verbosity** a response carries. It is not a universal parameter. The accepted
-values for tools that expose the complete detail contract are:
+For tools whose schema includes it, `detail` controls **how much** a response
+says. It is not a universal parameter.
 
 | Value | Meaning |
 |-------|---------|
 | `compact` | **Default.** Results, safety gates, and non-nominal warnings only. Healthy telemetry and request echoes are omitted. |
-| `standard` | Shared stripping is the same as `compact`; an individual tool may provide a distinct standard shape. |
-| `summary` | Shared stripping is the same as `compact`; an individual tool may provide a distinct summary shape. |
+| `standard` | More about the result, such as the levels of each zone in `confluence_levels`. |
+| `summary` | Mostly totals in place of rows, as in `trade_history`. |
 | `full` | Everything that the tool returned. Source, time, freshness, processing, quality, request, units, and diagnostics move to `meta`. |
+
+The schema of a tool and the help of a command list only the levels that change
+something there, and say in a sentence what each of them does. All tools accept
+the other ones, too, and answer as with `compact`, so a script can ask several
+tools for the same level.
 
 Notes:
 - `detail` changes verbosity **within** the sections a tool already returns; it does **not** add new analysis. For example, `market_snapshot` uses a separate `sections` parameter to choose analysis modules. Compact output exposes the selected structured results directly and reports only failed sections; full output retains the section-selection metadata. Exception: `data_fetch_candles --detail summary` replaces `data` rows with `summary_statistics` and `latest_candle`.
-- The shared output layer has two retention modes: `full`, and the compact strip used by `compact`, `standard`, and `summary`. Tools can independently distinguish the accepted values in their own payloads.
+- Only `full` keeps the metadata. The other levels differ in the results that they show.
 - Use `detail=full` when you need several metadata sections. For one field,
   prefer `output_fields` so the rest remains compact.
 
@@ -192,9 +196,7 @@ a minute without a quote. Full output lists every pause under
 
 Compact output is implicit. When the tool schema or command help lists
 `detail`, set `detail=full` to retain the richer metadata and diagnostic
-sections it produces. Tools with a meaningful intermediate or summary
-representation expose only those detail values in their schema; tools without
-`detail` reject the parameter.
+sections it produces. Tools without `detail` reject the parameter.
 
 ```bash
 # Full market-session diagnostics
@@ -451,6 +453,14 @@ Failures return a **structured** payload (not just a string) so callers can reac
 
 Prefer `error_code` over string-matching `error` when you need to branch on failure type. On the CLI, all wrong requests share [exit code `2`](CLI.md#exit-codes) and all other failures `1`; the Web API answers the same wrong requests with [status 422](WEB_API.md). Parse `error_code` to distinguish them.
 
+To skip empty periods, look for `no_data`: tools that need bars answer so if the broker has none in the period. Do
+not skip the period after `stale_data`: MetaTrader has quotes of that time, but its bars are not there yet, so try
+again in a few seconds. The tools that list candles, ticks or trades return an empty list for an empty period,
+`report_generate` says that its sections failed, and `trade_idea_compose` tells in `decision` why it has no plan.
+
+A period that has not begun is `future_date_range` everywhere, one that ends before it starts `invalid_date_range`,
+and a date that nobody can read `invalid_datetime`.
+
 For `symbol_not_found`, market-data tools consistently include
 `details.did_you_mean`, an ordered array of broker catalog candidates with
 `symbol` and optional `description`/`group` fields. The field is present as an
@@ -490,10 +500,10 @@ non-nominal. `detail=full` places the basis and measured ages under
   research outputs: they expose `execution_blockers` when an input fails but do
   not publish the execution-sounding readiness boolean.
 
-Historical detection outputs from `patterns_detect`,
-`support_resistance_levels`, and `confluence_levels` disclose their repaint
-boundary with `input_bar_policy: closed_bars_only`,
-`latest_bar_complete: true`, and `forming_candle_status: excluded`. Level tools
+`patterns_detect`, `support_resistance_levels` and `confluence_levels` use closed
+bars only. With `detail=full`, they say so in `input_bar_policy: closed_bars_only`,
+`latest_bar_complete: true`, and `forming_candle_status: excluded`; the short
+answers of the first two have `input_bar_policy`, too. Level tools
 may still use a live quote as their distance reference; check
 `current_price_source` or `reference_price_source` separately from the
 closed-bar structure policy. A closed bar no longer changes, but new ones add

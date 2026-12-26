@@ -147,12 +147,12 @@ def test_a_past_period_whose_bars_never_arrive_says_so(terminal):
     assert _last(frame) == "2026-12-16T05:00Z"
     assert "latest H1 bar opened at 2026-12-16T05:00:00Z" in frame.attrs["warnings"][0]
     missing = {"start": "2026-12-16T08:00Z", "end": "2026-12-16T12:00:00Z"}
-    with pytest.raises(NoHistory, match="latest H1 bar opened at 2026-12-16T05:00:00Z"):
+    with pytest.raises(NoHistory, match="No data is available yet for EURUSD H1 .* bar opened at 2026-12-16T05:00:00Z"):
         fetch_history_frame("EURUSD", "H1", 50, **missing)
     # The advice was an earlier start, which leads to old candles.
     answer = candles.fetch_candles("EURUSD", "H1", **missing)
-    assert answer["error"].startswith("No data available yet.") and "Try again in a few seconds." in answer["error"]
-    assert "suggestion" not in answer["details"]
+    assert answer["error"].startswith("No data available yet.") and answer["remediation"] == "Try again in a few seconds."
+    assert answer["error_code"] == "stale_data" and "suggestion" not in answer["details"]
 
 
 def test_a_period_without_trading_is_not_blamed_on_the_terminal(terminal):

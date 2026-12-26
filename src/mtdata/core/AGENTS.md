@@ -102,6 +102,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `_mcp_http.py` | The server over HTTP: addresses, token, accepted hosts, idle sessions |
 | `_mcp_tools.py` | Tool registration decorator, type coercion, `shape_public_tool_output` for all transports |
 | `output_profiles.py` | What the short and the full answer of each tool leave out or move to `meta` |
+| `detail_levels.py` | Which levels of `detail` each tool has, and what they add. The others mean compact |
 | `output_serialization.py` | Turns answers into plain JSON values, once for CLI, MCP and Web API |
 | `../utils/minimal_output.py` | The same answer as text, with the same fields |
 | `../bootstrap/settings.py` | Reads the settings file and the connection settings at the start, and the limits for orders again before each order if the file has changed |
@@ -110,7 +111,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `../shared/schema.py` | Shared Pydantic schemas |
 | `schema_attach.py` | Schema attachment helpers |
 | `param_help.py` | What parameters mean, for all transports, and the forms that only the command line has |
-| `tool_search.py` | Finds tools by category, or with a question in plain words |
+| `tool_search.py` | Finds tools by category, or with a question in plain words. `_ALSO_SAID` has what traders say and the texts of a tool do not |
 | `tool_texts.py` | Published texts: `--as-of` becomes `as_of`, also in the advice of answers, but never in their data; the reverse for help pages; summaries of docstrings, at most 400 characters |
 | `../shared/error_envelope.py` | Standardized error response format |
 | `../shared/execution_logging.py` | Execution/query logging |
@@ -137,16 +138,18 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 - **`__init__.py` is intentionally minimal** — import modules directly to avoid circular deps.
 - **`_` prefix** on `_mcp_instance.py` and `_mcp_tools.py` signals internal infrastructure.
 - **Texts are read by assistants**: the first sentences of a docstring, up to 400 characters, describe a tool to MCP
-  clients. Say what it does, what it returns, and whether it only previews. Texts of parameters come from the request
-  model or `param_help.py`, are published whole, and may have 400 characters at most. `scripts/schema_evaluate.py`
+  clients. Say what it does, what it returns, and whether it only previews. The text of a parameter stands in the request
+  model, or in `param_help.py` if there is no model or it says nothing. It is published whole, and may have 400 characters at most. `scripts/schema_evaluate.py`
   refuses longer ones, shell forms, and values that the tool does not accept.
 - **Trading commands start without the libraries for analysis** (SciPy, statsmodels, the loader of candles), so that no
   order waits for them, and positions can be closed if one is broken. Import those where they are used.
 - **Error codes decide the exit status of a command**: 2 if the request is wrong and would fail again, 1 for anything
   else, by the rule in `../shared/error_envelope.py`. The Web API answers 422 by the same rule. A test asks about each new
-  code that sounds like a wrong request. A wrong name or value is `invalid_input` everywhere.
-- **A new tool** needs a category in `../shared/tool_categories.py`, and a place in `../shared/tool_policy.py` if it
-  changes anything, or if it has to answer while analyses occupy all threads.
+  code that sounds like a wrong request. A wrong name or value is `invalid_input` everywhere. The words of the loader and
+  of the check of periods name their own codes (`_CODE_OF_TEXT` there), so pass them on instead of translating them.
+- **A new tool** needs a category in `../shared/tool_categories.py`, a line in `detail_levels.py` if it takes `detail`,
+  and a place in `../shared/tool_policy.py` if it changes anything, or if it has to
+  answer while analyses occupy all threads. A test asks every published level whether it changes the answer.
 - **MetaTrader's package stops the whole process** while it waits: the event loop, all other threads, and all time
   limits. Tests of what happens meanwhile let the made-up terminal wait with `ctypes.PyDLL("kernel32").Sleep`, which does
   the same. `time.sleep` and events let others run, so such tests pass although the real case fails.
@@ -154,5 +157,5 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 ## ANTI-PATTERNS
 
 - **Never** import from `core/__init__.py`. Always `from mtdata.core.data import ...`.
-- **Never** add business logic here — delegate to `forecast/`, `services/`, `utils/`, `patterns/`.
+- **Never** add business logic here — delegate to `analytics/`, `forecast/`, `services/`, `utils/`, `patterns/`.
 - **Never** bypass `shared/error_envelope.py` for error responses in tool functions.

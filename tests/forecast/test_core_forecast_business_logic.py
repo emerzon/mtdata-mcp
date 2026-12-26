@@ -61,9 +61,8 @@ def test_forecast_future_as_of_error_has_date_specific_guidance() -> None:
         operation="forecast_generate",
     )
 
-    assert result["error_code"] == "forecast_as_of_in_future"
-    assert "forecast_list_methods" not in result["remediation"]
-    assert "ISO 8601" in result["remediation"]
+    assert result["error_code"] == "future_date_range"
+    assert result["remediation"] == "Choose a time at or before the current one, in UTC."
 
 
 def test_unusable_stored_model_says_what_to_do_instead_of_listing_methods() -> None:

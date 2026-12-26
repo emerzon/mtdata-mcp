@@ -103,7 +103,7 @@ Clients on other computers need a token and
 ## Fewer tools, more room
 
 An assistant reads the descriptions of all tools before your first question,
-about 60,000 tokens. If your model has less room, or you only need some of them,
+about 65,000 tokens. If your model has less room, or you only need some of them,
 name the categories or tools to offer:
 
 ```json
@@ -170,12 +170,41 @@ Stay off `trade_*` until you have read [TRADING_SAFETY.md](TRADING_SAFETY.md).
 
 ---
 
+## Ready-made prompts
+
+You do not have to write the instructions for a trading assistant yourself. The folder
+`prompts/` has some, and tests check every call in them.
+
+| File | For whom |
+|------|----------|
+| [mtdata_tool_playbook.md](../prompts/mtdata_tool_playbook.md) | Every assistant that trades: how to read answers, how much to risk, and how to send an order once and check it. **The five below need it, too** |
+| [trader.md](../prompts/trader.md) | You want one market traded, over minutes, hours or days as the market allows |
+| [agent_intraday_trend.md](../prompts/agent_intraday_trend.md) | You want to follow a trend for some hours |
+| [agent_liquidity_scalper.md](../prompts/agent_liquidity_scalper.md) | You want very short trades in the direction of the last moves |
+| [agent_range_reversion.md](../prompts/agent_range_reversion.md) | You want trades from the edge of a range back to its middle |
+| [agent_risk_supervisor.md](../prompts/agent_risk_supervisor.md) | You run several of them and want one that watches the whole account |
+
+Give the assistant the file and the playbook, with your broker's name for the market in
+place of `{{SYMBOL}}`. `trader.md` has it at its end, as `$1`, and as `$2` the most lots
+that may be open.
+
+**All five send orders without asking you.** They look at a preview first, and then
+pass `dry_run=false`. `trader.md` also manages positions that you or another program
+have opened in its market, and the supervisor those of the whole account. Start on a
+demo account, and set [guardrails](TRADING_SAFETY.md#account-guardrails), which hold
+whatever an assistant decides. The prompts limit what a trade can lose. They do not
+promise that the trades earn money.
+
+---
+
 ## Deeper detail
 
 - Tool names and flags match the [CLI](CLI.md): `--stop-loss` there is the
   argument `stop_loss` here.
 - A call with a name that the tool does not have, such as `sl`, is refused before
   anything runs. The answer says which name to use.
+- Several values for one argument can be a list or a text with commas:
+  `symbols=["EURUSD", "GBPUSD"]` means the same as `symbols="EURUSD,GBPUSD"`.
 - Each tool says in its annotations whether it only reads (`readOnlyHint`). A
   client can use that to ask you before orders and not before quotes.
 - Tools answer with the short text that the CLI prints. A client that wants

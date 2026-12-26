@@ -27,6 +27,7 @@ from ....shared.schema import (
 )
 from ....shared.schema import get_function_info as schema_get_function_info
 from ....utils.coercion import UNPARSED_BOOL, parse_bool_like, parse_strict_bool
+from ...detail_levels import DETAIL_LEVELS
 from ...output_serialization import sanitize_json
 from ...param_help import COMMAND_LINE_FORMS
 from ...param_help import COMMAND_PARAM_HELP_OVERRIDES as _COMMAND_PARAM_HELP_OVERRIDES
@@ -525,6 +526,9 @@ def resolve_param_kwargs(  # noqa: C901
         choices = list(choice_override)
         kwargs["choices"] = choices
         kwargs["type"] = _case_insensitive_choice_parser(choices)
+
+    if param["name"] == "detail" and (levels := DETAIL_LEVELS.get(str(cmd_name or ""))):
+        kwargs["metavar"] = "{" + ",".join(("compact", *levels)) + "}"  # The others are accepted, and mean compact.
 
     if choice_override_key == ("calendar", "impact"):
         impact_choices = ["low", "medium", "high"]

@@ -15,7 +15,7 @@ from typing import Any, Iterator, Mapping
 from pydantic import BaseModel
 
 from ..shared.annotations import get_runtime_signature
-from .tool_texts import MOST_CHARACTERS, words_of_other_tools
+from .tool_texts import MOST_CHARACTERS, refused_values, words_of_other_tools
 
 
 @dataclass(frozen=True, order=True)
@@ -318,7 +318,13 @@ def _evaluate_texts(name: str, schemas: Mapping[str, Any], description: str, fin
                 findings, "error", "shell_form_in_text", name, parameter,
                 f"The text at {location} has {shell_form.group()!r}, which MCP clients cannot use.",
             )
-        if len(path) == 2 and path[0] == "properties" and not any(other in text for other in schemas):
+        names_another_tool = any(other in text for other in schemas if other != name)
+        for assignment in () if names_another_tool else refused_values(text, schema):
+            _finding(
+                findings, "error", "refused_value_in_text", name, parameter,
+                f"The text at {location} names {assignment}, which this tool refuses.",
+            )
+        if len(path) == 2 and path[0] == "properties" and not names_another_tool:
             for word in words_of_other_tools(parameter, part, schema.get("$defs", {})):
                 _finding(
                     findings, "error", "value_of_another_tool", name, parameter,

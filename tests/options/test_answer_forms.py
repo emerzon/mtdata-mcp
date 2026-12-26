@@ -3,7 +3,9 @@
 import pytest
 
 from mtdata.bootstrap.tools import bootstrap_tools
+from mtdata.core.detail_levels import DETAIL_LEVELS
 from mtdata.core.output_serialization import sanitize_json
+from tests.core._levels import levels_that_count
 from tests.core._terminal import raw_answer
 from tests.core.test_answer_forms import assert_all_say_the_same, forms, names_lost
 
@@ -39,6 +41,12 @@ def test_json_and_both_texts_say_the_same(quoted_market, monkeypatch, capsys, ca
     assert_all_say_the_same(answer)
     if detail == "full" or "error" in raw:
         assert names_lost(sanitize_json(raw), answer.mcp_json) == set()
+
+
+@pytest.mark.parametrize("call", ["expirations", "chain", "fit"])
+def test_every_published_level_changes_the_answer(quoted_market, call):
+    name, arguments = CALLS[call]
+    assert levels_that_count(name, symbol="AAPL", **arguments) == DETAIL_LEVELS[name].keys()
 
 
 def test_the_failures_of_both_providers_are_in_every_form(quoted_market, monkeypatch, capsys):

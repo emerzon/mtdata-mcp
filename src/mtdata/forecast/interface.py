@@ -261,29 +261,18 @@ class ForecastCapabilityDescriptor:
 
 @dataclass(frozen=True)
 class ForecastCallContext:
-    method: str
-    symbol: str
     timeframe: str
     # What the series holds: price, return, or other for a custom target such as volume.
     quantity: str
-    horizon: int
-    seasonality: int
-    base_col: str
-    ci_alpha: Optional[float]
-    as_of: Optional[str]
-    denoise_spec_used: Optional[Any]
     history_df: pd.DataFrame
     # The target as it is. A method may learn from it without its usual hours, see sizes.py.
     target_series: pd.Series
-    exog_used: Optional[np.ndarray]
-    future_exog: Optional[np.ndarray]
     target_info: Optional[Dict[str, Any]] = None
     # The history that the request asks for, see training.training_window.
     window: Dict[str, Any] = field(default_factory=dict)
     # When the bars to forecast open.
     coming: Any = None
-    features: Optional[Dict[str, Any]] = None
-    feature_info: Optional[Dict[str, Any]] = None
+
 
 class ForecastMethod(ABC):
     """Abstract base class for all forecasting methods."""

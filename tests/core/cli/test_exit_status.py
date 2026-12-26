@@ -23,9 +23,9 @@ WRONG_REQUESTS = """
     calendar_invalid_view candidate_limit_exceeded candidate_universe_too_large
     cli_background_process_required cli_invalid_output_format cli_unknown_command close_scope_required
     confirmation_required conflicting_lookback conflicting_protection_fields
-    conflicting_time_controls contradictory_filters data_fetch_candles_invalid_cursor data_fetch_candles_invalid_date
-    data_fetch_candles_unsupported_date_range data_fetch_ticks_invalid_cursor data_fetch_ticks_invalid_date
-    data_fetch_ticks_invalid_date_range denoise_column_not_found
+    conflicting_time_controls contradictory_filters data_fetch_candles_invalid_cursor
+    data_fetch_candles_unsupported_date_range data_fetch_ticks_invalid_cursor
+    denoise_column_not_found
     denoise_invalid_causality denoise_invalid_configuration denoise_invalid_limit denoise_invalid_offset
     denoise_method_unknown denoise_non_causal_requires_opt_in diagnostic_unsupported_date_range
     direction_inference_ambiguous direction_unable_to_infer duplicate_method empty_symbol_selector
@@ -33,8 +33,8 @@ WRONG_REQUESTS = """
     feature_consumption_unverified finviz_crypto_unsupported_quote finviz_earnings_invalid_period
     finviz_filters_list_filter_not_found finviz_forex_invalid_symbol finviz_fundamentals_fields_invalid
     finviz_invalid_parameter finviz_screen_filters_invalid finviz_symbol_required finviz_unsupported_symbol
-    forecast_as_of_in_future forecast_model_confirmation_mismatch forecast_model_confirmation_required
-    forecast_model_incompatible forecast_range_in_future forecast_task_cancel_all_invalid_status
+    forecast_model_confirmation_mismatch forecast_model_confirmation_required
+    forecast_model_incompatible forecast_task_cancel_all_invalid_status
     forecast_task_list_invalid_since forecast_training_unsupported future_date_range
     har_rv_intraday_timeframe_required har_rv_lookback_unsupported har_rv_timeframe_too_long history_request_too_large
     incompatible_barrier_for_state_reversal incompatible_parameters indicator_not_found invalid_annualization
@@ -52,10 +52,10 @@ WRONG_REQUESTS = """
     market_ticker_invalid_price_field missing_forecast_parameter missing_stop_loss news_symbol_required
     no_modification_fields nonexistent_local_time options_provider_invalid
     options_unsupported_symbol parameter_dependency_missing position_sizing_inputs_missing price_not_allowed
-    protection_clear_requires_flag report_end_in_future report_execution_gate_invalid_threshold
+    protection_clear_requires_flag report_execution_gate_invalid_threshold
     report_sections_not_found research_capability_unsupported selection_unsupported_for_end_only
     stop_limit_price_not_allowed stop_loss_too_far symbol_required too_many_symbols trade_history_invalid_cursor
-    trade_idea_as_of_in_future trade_idea_invalid_as_of trade_query_invalid_cursor unknown_config_key
+    trade_query_invalid_cursor unknown_config_key
     unknown_feature_column unknown_parameter unsupported_detector unsupported_method
     unsupported_metric unsupported_quantity_method unsupported_volatility_method volatility_season_too_long
     wait_event_invalid_request wait_event_invalid_watch_spec

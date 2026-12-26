@@ -247,11 +247,13 @@ def test_a_request_that_cannot_work_says_why(pairs, request_, code, words):
         assert pairs.reads == []
 
 
-def test_a_benchmark_without_bars_is_an_error(pairs):
+def test_a_benchmark_without_enough_bars_is_an_error(pairs):
     pairs.add("EMPTY", path="Indices")
-    answer = _ask(symbols="EURUSD,GBPUSD", benchmark="EMPTY")
-    assert answer["error_code"] == "benchmark_history_unavailable"
-    assert "The benchmark EMPTY cannot be compared with" in answer["error"]
+    pairs.trade("NEW", "H1", days=2, like="EURUSD", seed=9, size=1e-4)
+    for benchmark, code in (("EMPTY", "no_data"), ("NEW", "benchmark_history_unavailable")):
+        answer = _ask(symbols="EURUSD,GBPUSD", benchmark=benchmark)
+        assert answer["error_code"] == code
+        assert f"The benchmark {benchmark} cannot be compared with" in answer["error"]
 
 
 def test_groups_can_be_written_with_repeated_separators(pairs):

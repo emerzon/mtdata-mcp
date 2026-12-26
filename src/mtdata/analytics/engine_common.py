@@ -129,11 +129,6 @@ def _analysis_window_metadata(
 
 
 
-def _finite(series: pd.Series) -> pd.Series:
-    return pd.to_numeric(series, errors="coerce").replace([np.inf, -np.inf], np.nan)
-
-
-
 def _percentiles(values: Iterable[float]) -> Dict[str, Optional[float]]:
     arr = np.asarray(list(values), dtype=float)
     arr = arr[np.isfinite(arr)]
@@ -215,7 +210,7 @@ def _rates_with_warmup(
 ) -> Tuple[pd.DataFrame, int]:
     """Load bars to evaluate and up to ``warmup`` bars before them."""
     bars, first = history_with_warmup(
-        partial(_rates, gateway, symbol, timeframe), count, warmup, start=start, end=end,
+        partial(fetch_history_frame, symbol, timeframe, gateway=gateway), count, warmup, start=start, end=end,
     )
     note_late_start(bars, start, timeframe)
     return bars, first

@@ -383,7 +383,7 @@ Read it as a churn filter:
 ### Regime
 Use `regime_detect` before new risk and before major scale-ins:
 - without a method on `PRIMARY_TF`: `current_regime.label` is `calm`, `normal` or `volatile`, compared with the last 500 bars
-- `method="bocpd", detail="summary"` on `PRIMARY_TF`: `current_regime.since` is the last lasting change of the volatility. It shows some 15 to 35 bars after it happened
+- `method="bocpd"` on `PRIMARY_TF`: `current_regime.since` is the last lasting change of the volatility. It shows some 15 to 35 bars after it happened
 - if size is above baseline, also check `HIGHER_TF`
 
 The answer is about the size of moves, not about their direction:

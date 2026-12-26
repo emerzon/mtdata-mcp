@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import re
 from importlib import metadata
@@ -14,6 +15,8 @@ import pytest
 from mtdata.bootstrap.tools import bootstrap_tools
 from mtdata.core import schema_evaluation, tool_texts
 from mtdata.core._mcp_instance import mcp
+from mtdata.core._mcp_tools import get_tool_functions, request_model_of
+from mtdata.core.param_help import COMMAND_PARAM_HELP_OVERRIDES
 from mtdata.core.schema_attach import get_public_tool_schemas
 from mtdata.shared.tool_policy import MUTATING_TOOLS
 from tests.core._terminal import Terminal, connect
@@ -58,6 +61,20 @@ def test_each_tool_says_from_when_its_horizon_counts(offered):
     assert whole == ["forecast_barrier_prob", "forecast_barrier_optimize", "trade_idea_compose"]
     assert "the rest of the running bar" in texts["forecast_generate"]
     assert "all of it counts" in texts["forecast_volatility_estimate"]
+
+
+def test_the_text_of_a_request_model_is_the_only_one():
+    """Other texts replaced 58 of them, so whoever corrected a model saw no effect, and both drifted apart."""
+    count, hidden, twice = 0, [], []
+    for tool, function in get_tool_functions().items():
+        model = request_model_of(inspect.unwrap(function))
+        for name, field in model.model_fields.items() if model and tool != "report_generate" else ():
+            if text := field.description:
+                count += 1
+                shown = SCHEMAS[tool]["properties"][field.alias or name]["description"]
+                hidden += [(tool, name)] * (shown != " ".join(tool_texts.as_arguments(text).split()))
+                twice += [(tool, name)] * ((tool, name) in COMMAND_PARAM_HELP_OVERRIDES)
+    assert count > 250 and hidden == [] and twice == []
 
 
 def test_descriptions_say_that_trade_tools_preview_by_default(offered):
@@ -145,12 +162,22 @@ def test_texts_name_all_values_and_no_others(tool, parameter):
     ("Settings as JSON or k=v pairs.", "shell_form_in_text"),
     ("x" * 401, "long_description"),
     ("Filter by buy or sell.", "value_of_another_tool"),
+    ('Which levels to show; side="top" is refused.', "refused_value_in_text"),
 ])
 def test_the_schema_check_finds_texts_that_do_not_fit(text, code):
     schemas = {"confluence_levels": {"properties": {"side": {"enum": ["above", "below"], "description": text}}}}
     findings = []
     schema_evaluation._evaluate_texts("confluence_levels", schemas, "Show levels.", findings)
     assert {finding.code for finding in findings} == {code}
+
+
+def test_the_schema_check_finds_values_that_a_description_promises_in_vain():
+    """equity_profile and screener spent a sentence on source="mt5", which their schemas do not have."""
+    schemas = {"screener": {"properties": {"source": {"enum": ["auto", "finviz"], "description": "Where data come from."}}}}
+    findings = []
+    for text in ('A screener. ``source="mt5"`` returns an error.', "Data of source=finviz, or source=auto|finviz."):
+        schema_evaluation._evaluate_texts("screener", schemas, text, findings)
+    assert [finding.message for finding in findings] == ["The text at / names source=mt5, which this tool refuses."]
 
 
 @pytest.mark.parametrize("text, expected", [

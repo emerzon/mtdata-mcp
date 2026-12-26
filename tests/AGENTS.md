@@ -89,7 +89,7 @@ Large modules use subdirectories for organization:
 ## MOCKING PATTERNS
 
 - **MT5 interactions**: Always use `unittest.mock.patch`, the `mt5_module` fixture, or a `_mt5_stub`. Never call real MT5 API in tests.
-- **All tools on one terminal**: `tests/core/_terminal.py` is a made-up MetaTrader 5 with prices, positions, orders and past trades that every tool can work on. `tests/core/test_answer_forms.py` calls the tools there and compares JSON with the texts of CLI and MCP. A new tool needs a line in its `CALLS`. `tests/core/test_loader_warnings.py` runs the same calls and checks that a warning of the history loader reaches each answer.
+- **All tools on one terminal**: `tests/core/_terminal.py` is a made-up MetaTrader 5 with prices, positions, orders and past trades that every tool can work on. `tests/core/test_answer_forms.py` calls the tools there and compares JSON with the texts of CLI and MCP. A new tool needs a line in its `CALLS`. The same calls serve `tests/core/test_loader_warnings.py` (a warning of the history loader reaches each answer), `test_periods_of_all_tools.py` (empty, future, reversed and loading periods have the same code everywhere) and `test_detail_levels.py` (each published level of `detail` changes the answer).
 - **Made-up terminal**: For everything that depends on time (broker clock, wrong PC clock, closed markets, hidden symbols, missing bars, new deals), use `Terminal` from `tests/_terminal.py`. It keeps broker time and stands in for the MetaTrader5 package itself, so the real adapter and gateway run. Tests give all times in UTC and move the clock instead of waiting. Set `answers = False` to test a process that has not connected yet, such as a single command. `test_made_up_terminal.py` holds the odd answers that it shares with the real one.
 - **Made-up broker**: For everything that sends orders, use the `broker` fixture of `tests/trading/conftest.py` (`_broker.py`). It behaves like the demo account of a real broker with hedging: `test_made_up_broker.py` holds what was seen there, and `_refusals.py` what it refuses and which margin it asks for. Netting accounts follow MetaTrader's help, because nobody could try one.
   - The market: `quote` sets the prices. `fill`, `trigger`, `hit_stop` and `hit_target` move them to an order or a level. With `takes=0.3` the broker needs that long, and until then it refuses every change of the ticket. Orders expire when their time has passed (`wait`).
@@ -108,39 +108,3 @@ Large modules use subdirectories for organization:
 - **Never** delete failing tests to "pass" — fix the underlying issue.
 - **Never** import `conftest.py` directly — pytest discovers it automatically.
 - **Never** let coverage files grow beyond 1,000 lines — split into subdirectories when they approach the limit.
-
-## CLEANUP HISTORY
-
-2026-06-15: Phase 4 test reorganization
-- Split `test_forecast_barriers.py` (2,723 lines) into 8 focused files in `tests/forecast/barriers/`
-  - `test_hit_probabilities.py` (318 lines): hit probabilities, closed form, GBM/HMM/bootstrap/GARCH
-  - `test_optimize_basic.py` (292 lines): optimize signature, optuna, fast_defaults, bool flags
-  - `test_optimize_profiles_ensemble.py` (339 lines): search profiles, ensemble, live price, geometry
-  - `test_optimize_output_grid.py` (456 lines): output modes, grids, constraints, tie probs, trade gate
-  - `test_optimize_guardrails.py` (382 lines): input validation, EV warnings, guardrails
-  - `test_trading_costs.py` (483 lines): spread/commission/slippage, cost-adjusted metrics
-  - `test_statistical_quality.py` (383 lines): statistical significance, error handling, ensemble degradation
-  - `test_candidate_eval.py` (159 lines): candidate viability, unresolved PnL, barrier geometry
-- All 110 tests preserved with identical assertions
-- Renamed 4 files to match `_business_logic` convention
-- Deleted 3 duplicate files (cli, data_service, trading business_logic)
-- Split 4 large files into 19 focused subfiles in 5 subdirectories
-- Total: 235 test files (was 213), +22 files but much better organization
-
-2026-06-15: Phase 5 test reorganization
-- Split `test_data_service_coverage.py` (2,992 lines) into 7 focused files in `tests/services/coverage/`
-  - `_helpers.py` (141 lines): shared imports, fixture builders, patch-target constants
-  - `test_internals.py` (670 lines): helper tests, TestShiftRateTimes, TestFetchRatesWithWarmup, TestBuildRatesDf, TestTrimDfToTarget
-  - `test_fetch_candles_core.py` (846 lines): success paths, error paths, datetime queries, forming-candle and quality-filter behaviour
-  - `test_fetch_candles_indicators.py` (497 lines): indicator specs and display names
-  - `test_fetch_candles_advanced.py` (160 lines): denoise features. Simplified answers are in `candles/test_simplified.py` and `ticks/test_sketches.py`
-  - `test_fetch_ticks.py` (667 lines): all fetch_ticks tests including volume stats
-  - `test_edge_cases.py` (237 lines): edge cases from TestEdgeCases
-- 157 tests preserved with identical assertions; 2 pre-existing failures carried forward unchanged
-- Total: 242 test files (+7 new, 1 removed = net +6)
-
-2026-08-12: Satellite fold (no coverage cut)
-- Deleted `test_forecast_helpers_coverage.py` (strict subset of `test_forecast_common_coverage.py` / `test_forecast_common_business_logic.py`)
-- Folded leftover satellite files into domain homes (wait-event, wait-candle, market_status, ticker, job_store, minimal_output, finviz symbols, CLI help/list/typed-args, remaining_logic_fixes, volume_validation_fix)
-- Kept every unique assertion; dropped only literal duplicates (select-simplify ticks, selectkbest wrapper without y)
-- Total: 269 test files (was 285)

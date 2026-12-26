@@ -15,7 +15,7 @@ def wrap_payload(monkeypatch):
     monkeypatch.setattr(
         _mcp_tools, "_ORIG_TOOL_DECORATOR", lambda *a, **kw: lambda fn: fn
     )
-    monkeypatch.setattr(_mcp_tools, "_upsert_tool_registration", lambda *a, **kw: None)
+    monkeypatch.setattr(_mcp_tools, "_register_tool", lambda *_args: None)
 
     def wrap(name, payload):
         def tool(detail: str = "compact"):

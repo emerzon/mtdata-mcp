@@ -219,34 +219,6 @@ _SYMBOL_DESCRIBE_COMPACT_DIRECT_FIELDS: tuple[str, ...] = (
     "trade_mode_label",
 )
 
-_SYMBOL_DESCRIBE_STANDARD_DIRECT_FIELDS: tuple[str, ...] = (
-    *_SYMBOL_DESCRIBE_COMPACT_DIRECT_FIELDS,
-    "last",
-    "mid",
-    "spread_pct",
-    "spread_valid",
-    "spread_quality",
-    "quote_source_conflict",
-    "timestamp_ahead_of_wall_clock",
-    "timestamp_in_future",
-    "timestamp_skew_seconds",
-    "timestamp_skew_tolerance_seconds",
-    "timestamp_warning",
-    "trade_tick_size",
-    "trade_tick_value",
-    "trade_stops_level",
-    "trade_freeze_level",
-    "volume_limit",
-    "trade_exemode_label",
-    "trade_calc_mode_label",
-    "order_mode_labels",
-    "filling_mode_labels",
-    "spread_is_floating",
-    "swap_mode_label",
-    "swap_long",
-    "swap_short",
-)
-
 _SYMBOL_DESCRIBE_SUMMARY_DIRECT_FIELDS: tuple[str, ...] = (
     "name",
     "description",
@@ -307,21 +279,6 @@ def _copy_symbol_describe_field(
     out[field] = value
     return True
 
-def _apply_raw_margin_fields(payload: Dict[str, Any], symbol_data: Dict[str, Any]) -> None:
-    raw_margin_fields = {
-        "margin_initial": "broker_margin_initial_raw",
-        "margin_maintenance": "broker_margin_maintenance_raw",
-    }
-    for source, target in raw_margin_fields.items():
-        if source in symbol_data:
-            payload[target] = symbol_data[source]
-    if any(target in payload for target in raw_margin_fields.values()):
-        payload["margin_fields_note"] = (
-            "Raw broker symbol template values, not cash required for an order. "
-            "Actual margin depends on account leverage and instrument rules; use "
-            "trade_place dry-run for an order-specific margin estimate."
-        )
-
 
 def _compact_symbol_describe_payload(symbol_data: Dict[str, Any]) -> Dict[str, Any]:
     compact: Dict[str, Any] = {}
@@ -330,16 +287,6 @@ def _compact_symbol_describe_payload(symbol_data: Dict[str, Any]) -> Dict[str, A
     _apply_symbol_currency_diagnostics(compact)
     return compact
 
-
-def _standard_symbol_describe_payload(symbol_data: Dict[str, Any]) -> Dict[str, Any]:
-    standard: Dict[str, Any] = {}
-    for field in _SYMBOL_DESCRIBE_STANDARD_DIRECT_FIELDS:
-        _copy_symbol_describe_field(standard, symbol_data, field)
-    _apply_raw_margin_fields(standard, symbol_data)
-    _apply_symbol_currency_diagnostics(standard)
-    if "time_epoch" in symbol_data:
-        standard["time_epoch"] = symbol_data["time_epoch"]
-    return standard
 
 def _summary_symbol_describe_payload(symbol_data: Dict[str, Any]) -> Dict[str, Any]:
     summary: Dict[str, Any] = {}
@@ -1031,7 +978,6 @@ def symbols_describe(  # noqa: C901
         Output verbosity level:
         - "summary": Symbol identity, currencies, quote freshness, and session/trade labels
         - "compact": Essential identity, status, volume, and contract fields
-        - "standard": Same concise field set as compact for this single-symbol metadata tool
         - "full": Complete metadata including all trading modes, swap details, and session times
     Returns:
     --------
@@ -1283,10 +1229,8 @@ def symbols_describe(  # noqa: C901
             detail_mode = normalize_output_detail(contract.detail, default="compact")
             if detail_mode == "summary":
                 symbol_data = _summary_symbol_describe_payload(symbol_data)
-            elif detail_mode == "compact":
+            elif detail_mode != "full":
                 symbol_data = _compact_symbol_describe_payload(symbol_data)
-            elif detail_mode == "standard":
-                symbol_data = _standard_symbol_describe_payload(symbol_data)
 
             sizing_units = {
                 field: (

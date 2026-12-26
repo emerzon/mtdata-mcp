@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from mtdata.bootstrap.tools import bootstrap_tools, mcp
-from mtdata.core._mcp_tools import get_tool_registry, registered_tool_catalog
+from mtdata.core._mcp_tools import get_tool_functions, registered_tool_catalog
 from mtdata.core.cli.api import _invoke_cli_tool_function
 from mtdata.core.cli.contract import add_command_line_forms
 from mtdata.core.tools import tools_list
@@ -366,7 +366,7 @@ def test_tools_list_cli_inventory_matches_built_command_parsers():
     bootstrap_tools()
     full = _full_catalog()
     rows = {row["name"]: row for row in full["tools"]}
-    registry = get_tool_registry()
+    registry = get_tool_functions()
 
     for name in (
         "forecast_generate",
@@ -428,7 +428,7 @@ def test_tools_catalog_full_exposes_trading_defaults_and_venue_namespace():
 def test_bootstrap_repairs_temporary_tool_name_overwrite(monkeypatch, name):
     from mtdata.bootstrap import tools as bootstrap_module
     from mtdata.core import trading
-    from mtdata.core._mcp_tools import _TOOL_OBJECT_REGISTRY, _TOOL_REGISTRY
+    from mtdata.core._mcp_tools import _TOOL_REGISTRY
 
     def temporary():
         return {"success": True}
@@ -436,12 +436,10 @@ def test_bootstrap_repairs_temporary_tool_name_overwrite(monkeypatch, name):
     monkeypatch.setattr(bootstrap_module, "_BOOTSTRAPPED_MODULES", {})
     monkeypatch.setattr(bootstrap_module, "_BOOTSTRAPPED_TOOLS", {})
     monkeypatch.setitem(_TOOL_REGISTRY, name, temporary)
-    monkeypatch.setitem(_TOOL_OBJECT_REGISTRY, name, temporary)
     bootstrap_module.bootstrap_tools(("mtdata.core.trading",))
 
     tool = getattr(trading, name)
     assert _TOOL_REGISTRY[name] is tool
-    assert _TOOL_OBJECT_REGISTRY[name] is tool._mcp_tool_object
     row = next(item for item in _full_catalog()["tools"] if item["name"] == name)
     assert row["input_schema"]["properties"]["detail"]["default"] == "compact"
 
@@ -479,10 +477,7 @@ def test_tools_catalog_documents_consequential_parameter_units_and_policies():
 
     assert "round-trip" in description("strategy_backtest", "spread_bps")
     assert "basis points" in description("strategy_backtest", "spread_bps")
-    assert "after denoise and indicator calculation" in description(
-        "data_fetch_candles", "ohlcv"
-    )
-    assert "full source OHLCV" in description("data_fetch_candles", "ohlcv")
+    assert "Indicators and denoise use the others anyway" in description("data_fetch_candles", "ohlcv")
     assert all(
         policy in description("labels_triple_barrier", "same_bar_policy")
         for policy in ("sl_first", "tp_first", "neutral")

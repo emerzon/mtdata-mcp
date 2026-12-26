@@ -1401,7 +1401,7 @@ class TestSymbolsDescribe:
         ]
 
         result = _get_symbols_describe()("EURUSD")
-        standard = _get_symbols_describe()("EURUSD", detail="standard")["details"]
+        full = _get_symbols_describe()("EURUSD", detail="full")["details"]
 
         details = result["details"]
         assert details["quote_source"] == "mt5.symbol_info_tick"
@@ -1412,7 +1412,7 @@ class TestSymbolsDescribe:
         assert details["bid"] == 1.1
         assert details["ask"] == 1.10009
         assert "mid" not in details
-        assert standard["mid"] == 1.100045
+        assert full["mid"] == 1.100045
         assert details["spread"] == 0.00009
         assert details["spread_points"] == 9.0
         assert details["spread_pips"] == 0.9
@@ -1637,18 +1637,18 @@ class TestSymbolsDescribe:
         fn = _get_symbols_describe()
         res = fn("EURUSD", detail="compact")
         sd = res["details"]
-        standard = fn("EURUSD", detail="standard")["details"]
+        full = fn("EURUSD", detail="full")["details"]
 
         assert res["symbol"] == "EURUSD"
         assert "trade_mode" not in sd
         assert sd["trade_mode_label"] == "Longonly"
         assert "order_mode_labels" not in sd
-        assert "Market" in standard["order_mode_labels"]
-        assert "Limit" in standard["order_mode_labels"]
+        assert "Market" in full["order_mode_labels"]
+        assert "Limit" in full["order_mode_labels"]
         assert "trade_tick_value" not in sd
-        assert standard["trade_tick_value"] == 1.25
-        assert "trade_tick_value_currency" in standard
-        assert standard["units"]["trade_tick_value"] == (
+        assert full["trade_tick_value"] == 1.25
+        assert "trade_tick_value_currency" in full
+        assert full["units"]["trade_tick_value"] == (
             "account_currency_per_tick_per_broker_lot"
         )
         assert "trade_tick_value_profit" not in sd
@@ -1759,7 +1759,7 @@ class TestSymbolsDescribe:
         fn = _get_symbols_describe()
         res = fn("EURUSD", detail="compact")
         sd = res["details"]
-        standard = fn("EURUSD", detail="standard")["details"]
+        full = fn("EURUSD", detail="full")["details"]
 
         assert res["symbol"] == "EURUSD"
         assert sd["digits"] == 5
@@ -1767,8 +1767,8 @@ class TestSymbolsDescribe:
         assert sd["trade_contract_size"] == 100000.0
         assert "trade_tick_size" not in sd
         assert "trade_tick_value" not in sd
-        assert standard["trade_tick_size"] == 0.00001
-        assert standard["trade_tick_value"] == 1.0
+        assert full["trade_tick_size"] == 0.00001
+        assert full["trade_tick_value"] == 1.0
         assert "margin_initial" not in sd
         assert "margin_maintenance" not in sd
         assert "broker_margin_initial_raw" not in sd
@@ -1830,19 +1830,19 @@ class TestSymbolsDescribe:
 
         fn = _get_symbols_describe()
         compact = fn("XAUUSD", detail="compact")["details"]
-        standard = fn("XAUUSD", detail="standard")["details"]
+        full = fn("XAUUSD", detail="full")["details"]
 
         assert "swap_mode_label" not in compact
         assert "swap_long" not in compact
         assert "trade_exemode_label" not in compact
-        assert standard["trade_exemode_label"] == "Market"
-        assert "Cfd" in standard["trade_calc_mode_label"]
-        assert "IOC" in standard["filling_mode_labels"]
-        assert standard["swap_mode_label"] == "Points"
-        assert standard["swap_long"] == -54.5
-        assert standard["swap_short"] == 46.6
-        assert standard["trade_stops_level"] == 10
-        assert standard["trade_freeze_level"] == 5
+        assert full["trade_exemode_label"] == "Market"
+        assert "Cfd" in full["trade_calc_mode_label"]
+        assert "IOC" in full["filling_mode_labels"]
+        assert full["swap_mode_label"] == "Points"
+        assert full["swap_long"] == -54.5
+        assert full["swap_short"] == 46.6
+        assert full["trade_stops_level"] == 10
+        assert full["trade_freeze_level"] == 5
         for raw_key in (
             "trade_exemode",
             "trade_calc_mode",
@@ -1850,4 +1850,3 @@ class TestSymbolsDescribe:
             "swap_mode",
         ):
             assert raw_key not in compact
-            assert raw_key not in standard

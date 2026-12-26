@@ -90,7 +90,7 @@ _FINVIZ_EARNINGS_SESSION_TIMES = {
     (8, 30, 0): "before_market",
     (16, 30, 0): "after_market",
 }
-_FINVIZ_CALENDAR_TRADER_COMPACT_FIELDS = (
+_FINVIZ_CALENDAR_COMPACT_FIELDS = (
     "calendar_id",
     "symbol",
     "country",
@@ -114,58 +114,6 @@ _FINVIZ_CALENDAR_TRADER_COMPACT_FIELDS = (
     "forecast_value",
     "unit",
     "currency",
-    "eps_estimate",
-    "eps_actual",
-    "eps_surprise",
-    "eps_basis",
-    "eps_reported_surprise",
-    "eps_reported_basis",
-    "eps_surprise_direction_conflict",
-    "sales_estimate",
-    "sales_actual",
-    "sales_surprise",
-    "one_day_price_reaction",
-    "dividend",
-    "amount",
-    "dividend_amount",
-    "ordinary_amount",
-    "special_amount",
-    "yield_pct",
-    "impact",
-    "provider_conflicts",
-)
-_FINVIZ_CALENDAR_STANDARD_FIELDS = (
-    "calendar_id",
-    "symbol",
-    "country",
-    "country_code",
-    "country_attribution",
-    "event",
-    "category",
-    "scheduled_at",
-    "local_time",
-    "local_timezone",
-    "earnings_date",
-    "earnings_timing",
-    "event_time_precision",
-    "is_earning_date_estimate",
-    "ex_dividend_date",
-    "exdate",
-    "ex_date",
-    "pay_date",
-    "record_date",
-    "reference",
-    "reference_date",
-    "actual",
-    "actual_value",
-    "previous",
-    "previous_value",
-    "forecast",
-    "forecast_value",
-    "unit",
-    "scale",
-    "currency",
-    "value_parse_status",
     "eps_estimate",
     "eps_actual",
     "eps_surprise",
@@ -553,7 +501,6 @@ def _compact_finviz_calendar_item(
     item: Any,
     *,
     source_id_only: bool = True,
-    mode: str = "compact",
 ) -> Any:
     if not isinstance(item, dict):
         return item
@@ -567,18 +514,6 @@ def _compact_finviz_calendar_item(
         "",
     ):
         normalized["scheduled_at"] = normalized["date"]
-    trader_compact = str(mode or "compact") in {"compact", "summary"}
-    fields = (
-        _FINVIZ_CALENDAR_TRADER_COMPACT_FIELDS
-        if trader_compact
-        else _FINVIZ_CALENDAR_STANDARD_FIELDS
-    )
-    if (
-        normalized.get("category") not in (None, "")
-        and normalized.get("category") == normalized.get("event")
-    ):
-        normalized = dict(normalized)
-        normalized.pop("category", None)
     omit_reported_zero = (
         normalized.get("eps_surprise_direction_conflict") is True
         and _finviz_signed_direction(normalized.get("eps_reported_surprise")) == 0
@@ -586,29 +521,24 @@ def _compact_finviz_calendar_item(
     )
     out = {
         field: normalized[field]
-        for field in fields
+        for field in _FINVIZ_CALENDAR_COMPACT_FIELDS
         if field in normalized
         and normalized[field] not in (None, "")
         and not (omit_reported_zero and field == "eps_reported_surprise")
     }
-    if (
-        trader_compact
-        and normalized.get("category") not in (None, "")
-        and normalized.get("category") != normalized.get("event")
-    ):
+    if normalized.get("category") not in (None, "", normalized.get("event")):
         out["category"] = normalized["category"]
-    if trader_compact:
-        parse_status = str(normalized.get("value_parse_status") or "").strip()
-        if parse_status in {"partial", "unparseable"}:
-            out["value_parse_status"] = parse_status
-            out["parse_warning"] = {
-                "code": "calendar_value_parse_lossy",
-                "status": parse_status,
-            }
-            for field in ("actual", "previous", "forecast"):
-                raw = normalized.get(field)
-                if raw not in (None, ""):
-                    out[f"raw_{field}"] = raw
+    parse_status = str(normalized.get("value_parse_status") or "").strip()
+    if parse_status in {"partial", "unparseable"}:
+        out["value_parse_status"] = parse_status
+        out["parse_warning"] = {
+            "code": "calendar_value_parse_lossy",
+            "status": parse_status,
+        }
+        for field in ("actual", "previous", "forecast"):
+            raw = normalized.get(field)
+            if raw not in (None, ""):
+                out[f"raw_{field}"] = raw
     return out
 
 
@@ -816,7 +746,6 @@ def _finviz_calendar_row_items(
         _compact_finviz_calendar_item(
             item,
             source_id_only=economic,
-            mode=shape_detail,
         )
         for item in items
     ]
@@ -878,7 +807,7 @@ def _apply_finviz_calendar_units(
                 "forecast_value": numeric_label,
             }
         )
-        if shape_detail not in {"compact", "summary"}:
+        if shape_detail == "full":
             units.update(
                 {
                     "actual": "provider_text",

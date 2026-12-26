@@ -337,9 +337,9 @@ are used, and `component_errors` says what went wrong.
 | Error code | What to do |
 |------------|------------|
 | `insufficient_history` | Ask for fewer bars or days, or open the chart in MT5 so that it downloads more history. The message says how many returns were needed. |
-| `no_data_for_range` | The market was closed in the whole period, or the period is in another timezone than you meant. |
+| `no_data` | The market was closed in the whole period, or the period is in another timezone than you meant. |
 | `no_price_movement` | The price did not change at all. The symbol may no longer be traded. |
-| `forecast_range_in_future` | Move the period into the past. |
+| `future_date_range` | Move the period into the past. |
 | `har_rv_lookback_unsupported` | Use `--params "days=..."` instead of `--lookback`. |
 | `volatility_season_too_long` | Use a shorter season with `sarima`, or use `ets` or `theta`. |
 | `missing_dependency` | Install the package named in `requires`. |

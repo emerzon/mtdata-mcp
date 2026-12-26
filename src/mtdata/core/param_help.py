@@ -11,10 +11,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Boolean output control. Compute and include bid/ask spread metrics from "
         "broker DOM or the fallback quote; disabled by default."
     ),
-    ("forecast_train", "quantity"): (
-        "Train a price-level or return target. Volatility uses the dedicated "
-        "forecast_volatility_estimate tool and is not separately trainable."
-    ),
     ("forecast_train", "params"): (
         "Settings of the method by name, such as {\"n_estimators\":200} for mlf_rf. "
         "forecast_list_methods with detail=full lists them."
@@ -25,27 +21,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("regime_detect", "params"): (
         "Settings of the method by name, such as {\"n_states\":3} for hmm, gmm, ms_ar or clustering, {\"window_bars\":100} "
         "for rule_based, {\"hazard_lambda\":100} for bocpd or {\"penalty\":10} for pelt."
-    ),
-    ("forecast_train", "wait"): (
-        "Wait until the training has ended. By default the answer comes at once, and forecast_task_wait "
-        "waits for the model later."
-    ),
-    ("data_fetch_candles", "timestamp_format"): (
-        "Format each candle's `time` value: iso for ISO in CLIENT_TZ "
-        "(Z when CLIENT_TZ is UTC; the envelope then labels timestamp_format "
-        "iso_utc, otherwise iso_offset), iso_utc for UTC Z strings, "
-        "or epoch for UTC epoch seconds."
-    ),
-    ("data_fetch_candles", "selection"): (
-        "Range pagination anchor: first_n returns the earliest matching candles; "
-        "last_n returns the latest matching candles. Omit for first_n when a "
-        "range is provided, otherwise the latest candles are returned."
-    ),
-    ("data_fetch_ticks", "timestamp_format"): (
-        "Format each MT5 tick event's `time` value: iso for ISO in CLIENT_TZ "
-        "(Z when CLIENT_TZ is UTC; the envelope then labels timestamp_format "
-        "iso_utc, otherwise iso_offset), iso_utc for UTC Z strings, "
-        "or UTC epoch seconds."
     ),
     ("data_fetch_ticks", "selection"): (
         "Which ticks to return if there are more than limit: first_n the oldest, last_n the newest. Left out, a start "
@@ -87,11 +62,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ),
     ("patterns_detect", "top_k"): (
         "How many rows to show, with mode=all of each mode, and for fractals on each side of the price. "
-        "Full detail returns every row."
-    ),
-    ("patterns_detect", "detail"): (
-        "compact and standard list the first top_k patterns, summary only counts them, and full lists all of "
-        "them with their turning points."
+        "By default 3. detail=full shows all, but with mode=all the first 20."
     ),
     ("patterns_detect", "ensemble"): (
         "Search chart patterns with all engines. source_engines names those that found a pattern, and what "
@@ -108,12 +79,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("forecast_list_library_models", "limit"): (
         "Maximum models to return on this page. Omitted compact output uses "
         "20; omitted full output is unbounded."
-    ),
-    ("forecast_models_delete", "dry_run"): (
-        "Preview the exact model and its metadata without deleting it; defaults to true."
-    ),
-    ("forecast_models_delete", "confirm_model_id"): (
-        "Exact full model ID required with --dry-run false for permanent deletion."
     ),
     ("stationarity_test", "tests"): (
         "Comma-separated stationarity tests: adf, kpss, pp."
@@ -133,35 +98,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "VaR/CVaR tail confidence levels. Each value must satisfy "
         "0.5 < confidence < 1."
     ),
-    ("trade_var_cvar_calculate", "symbol"): (
-        "Optional scope: calculate VaR/CVaR for currently open positions in this "
-        "symbol. Omit it for the full open portfolio."
-    ),
-    ("data_fetch_candles", "indicators"): (
-        "Technical indicators such as rsi(14),macd(12,26,9), with names from indicators_list. rsi_14, sma=20, "
-        "rsi(length=14) and a list like [{\"name\":\"rsi\",\"params\":[14]}] also work, but not sma,20. The columns "
-        "of the answer have names like rsi_14."
-    ),
-    ("data_fetch_candles", "limit"): (
-        "Maximum candles to return. Without a start, the latest 20 by default. With one, "
-        "the first 300 by default, and pagination.next_cursor for the others. The bars that "
-        "indicators need before the first candle come on top."
-    ),
-    ("data_fetch_candles", "start"): (
-        "Start of the period. A day, week, month or year (2026-12-04, \"last week\", \"November 2026\") "
-        "begins at midnight: of the broker for D1/W1/MN1, otherwise UTC. A time or a distance "
-        "such as \"2 days ago\" is that exact moment, and the first bar opened then or later."
-    ),
-    ("data_fetch_candles", "end"): (
-        "End of the period. A day, week, month or year is included as a whole, or until now if it is "
-        "not over. A time or a distance such as \"2 days ago\" is that exact moment, and the last bar "
-        "closed by then."
-    ),
-    ("data_fetch_candles", "include_incomplete"): (
-        "Include the latest forming candle; defaults to false. Compact responses "
-        "expose forming_candle_status=skipped and an inclusion hint when a forming "
-        "bar is omitted; full detail also includes counts and booleans."
-    ),
     ("data_fetch_ticks", "limit"): (
         "Ticks to return (default 20, maximum 50000). The newest ticks of a period are only looked for in the 30 days "
         "before its end. If it is longer, the answer has history_window_truncated and effective_start."
@@ -175,21 +111,10 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Static major-equity venue calendar: NYSE, NASDAQ, LSE, XETRA, "
         "EURONEXT, TSE, HKEX, SSE, or ASX. Mutually exclusive with --symbol."
     ),
-    ("forecast_task_wait", "timeout_seconds"): (
-        "Seconds to wait for a terminal task state. Default 30 is a short poll, "
-        "not a training budget. Maximum 86400 (24 hours)."
-    ),
-    ("forecast_task_cancel_all", "status_filter"): (
-        "Cancelable task status: all, pending, or running. Defaults to all active tasks."
-    ),
     ("indicators_list", "trading_style"): (
         "Filter by broad workflow tags (intraday, swing, or position). Many tags "
         "are category heuristics, not indicator-specific recommendations."
     ),
-    ("trade_place", "magic"): "MT5 magic number: integer strategy/order identifier used to group EA or strategy trades. Defaults to configured order_magic when omitted.",
-    ("trade_get_open", "magic"): "MT5 magic number filter for positions from one strategy or EA. Omit for all magic numbers.",
-    ("trade_get_pending", "magic"): "MT5 magic number filter for pending orders from one strategy or EA. Omit for all magic numbers.",
-    ("trade_close", "magic"): "Standalone strategy scope for matching objects in the selected target class. Omit for all magic numbers.",
     ("screener", "filters"): "Filter key=value pairs, operator aliases like beta_under=1, Finviz shorthand, or JSON object. Examples: 'country=USA,marketcap=mega', 'pe_under=15,beta_under=1', 'cap_largeover,exch_nyse', '{\"Exchange\":\"NASDAQ\",\"Sector\":\"Technology\"}'. Common keys include Exchange, Index, Sector, Industry, Country, Market Cap., P/E, Dividend Yield, RSI (14), Average Volume, and Price.",
     ("screener", "limit"): "Max screener results to return on this page.",
     ("screener", "signal"): (
@@ -274,13 +199,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "{\"kind\":\"single_price\",\"level\":1.1}. pct, pips and ticks are distances from the entry, price "
         "means absolute levels. A tick is the trade tick of the broker, 0.1 pip on typical 5-digit FX."
     ),
-    ("forecast_volatility_estimate", "method"): (
-        "Volatility method. The default, adaptive, suits most uses; others "
-        "include har_rv, garch, ewma, yang_zhang, arima and ensemble. Run "
-        "forecast_list_methods --detail full --search-term=NAME to inspect "
-        "parameters for volatility and barrier methods as well as general "
-        "forecast methods."
-    ),
     ("volatility_term_structure", "horizons"): (
         "Comma-separated realized-volatility horizons in bars, for example 1,5,20."
     ),
@@ -340,20 +258,12 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("outliers_detect", "lookback"): (
         "Newest closed bars to check. What is usual at each hour is learned from at least four weeks of them."
     ),
-    ("forecast_generate", "method"): (
-        "Forecast method, such as theta. The default, ensemble, combines several. For volume and other targets of "
-        "target_spec it is theta, and for volatility adaptive. forecast_list_methods names all, and "
-        "forecast_backtest_run shows which one did better than the last price."
-    ),
     ("forecast_conformal_intervals", "method"): (
         "Forecast method whose range is checked. forecast_list_methods names all."
     ),
     ("forecast_generate", "target_spec"): (
         "Series to forecast instead of the close, such as {\"column\":\"tick_volume\"} or "
         "{\"column\":\"close\",\"transform\":\"log\"}."
-    ),
-    ("forecast_generate", "horizon"): (
-        "Bars to forecast. The first is the rest of the running bar, unless --as-of or a historical range is set."
     ),
     ("forecast_generate", "lookback"): (
         "Historical bars to learn from, the newest ones. By default all since --start, or else "
@@ -362,19 +272,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("forecast_generate", "start"): (
         "Learn from all bars since this time, up to --end or the latest closed bar. A date-only value "
         "starts at 00:00 UTC, except for D1/W1/MN1, which use the broker calendar."
-    ),
-    ("forecast_train", "lookback"): (
-        "Historical bars to learn from, the newest ones. By default all since --start, or else "
-        "1,000 bars, five years of weekly bars, or 100 to 300 monthly ones."
-    ),
-    ("forecast_conformal_intervals", "lookback"): (
-        "Historical bars that each forecast learns from. "
-        "By default 1,000 bars, 4,000 for pretrained models, five years of weekly bars, or 100 to 300 monthly ones."
-    ),
-    ("forecast_volatility_estimate", "lookback"): (
-        "Closed bars to use. By default at least 2,000, and at least four weeks. "
-        "HAR-RV rejects lookback, so set params.days and optionally "
-        "params.rv_timeframe for its intraday fit window."
     ),
     ("outliers_detect", "limit"): "Max anomalous bars to return.",
     ("temporal_analyze", "limit"): "Most rows to return. It does not change the window that is analyzed.",
@@ -401,10 +298,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Longest cycle to look for, as a period in bars. By default all that fit --min-cycles times into the bars."
     ),
     ("trade_execution_quality", "side"): "Only purchases (buy) or only sales (sell), whatever they opened or closed.",
-    ("trade_history", "side"): (
-        "For deals, buy/sell filters fill_side and long/short filters "
-        "position_side. Order history accepts buy/sell only."
-    ),
     ("trade_execution_quality", "min_sample"): "With fewer market orders than this, a warning says that averages say little.",
     ("market_microstructure_analyze", "max_ticks"): (
         "Most ticks to analyze. Of a window with more, only the newest are read, and the answer says since when."
@@ -510,14 +403,9 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Yearly dividend yield as a decimal fraction; 0.01 = 1%. Omit it to read the forward price from the quotes."
     ),
     ("options_heston_calibrate", "max_contracts"): "Most contracts to fit. They are spread evenly over the strikes.",
-    ("indicators_list", "detail"): "Output detail: compact table or full rows with aliases and descriptions.",
     ("market_snapshot", "sections"): (
         "Analysis modules to include: quote, status, levels, patterns, regime, "
         "forecast, or all. Defaults to quote,status,levels,patterns."
-    ),
-    ("market_snapshot", "detail"): (
-        "Field verbosity inside selected sections; full does not add sections. "
-        "Use --sections=all for every snapshot module."
     ),
     ("market_scan", "symbols"): (
         "MT5 symbols to scan, as a list or separated by commas. Optional with --group."
@@ -555,9 +443,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("outliers_detect", "threshold"): (
         "How far a bar must lie from the ordinary ones, in standard deviations. A higher number lists fewer bars."
     ),
-    ("labels_triple_barrier", "detail"): (
-        "How many labels to list: the newest 10 with compact, 50 with standard, 200 with full, none with summary."
-    ),
     ("labels_triple_barrier", "limit"): (
         "Most labels to list, the newest ones. summary always covers all of them."
     ),
@@ -590,10 +475,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("news", "max_age"): (
         "Keep items published within this age. Seconds or a duration such as "
         "3600, 60m, or 1h."
-    ),
-    ("market_microstructure_analyze", "minutes_back"): (
-        "Look back this many minutes from end/now instead of using start. "
-        "Defaults to 60 when start/end are omitted."
     ),
     ("news", "limit_per_bucket"): "Most rows of each bucket, for example 3 to see some of everything.",
     ("market_depth_fetch", "require_dom"): "Fail if DOM is unavailable instead of falling back to a quote snapshot.",
@@ -652,11 +533,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Set false to fail if any symbol is missing or its analysis fails. "
         "If every evaluation fails, the scan fails regardless of this setting."
     ),
-    ("market_radar", "allow_partial"): (
-        "Keep usable rows after unknown requested symbols are dropped. "
-        "Explicit watchlists default permissive; set false to fail closed when "
-        "any requested name is missing."
-    ),
     ("symbols_top_markets", "candidate_offset"): (
         "Zero-based offset into the deterministic sorted candidate universe. Resume "
         "at candidate_page.next_offset until candidate_page.has_more is false; "
@@ -664,19 +540,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ),
     ("symbols_top_markets", "scan_budget_seconds"): (
         "Most seconds to scan. After that, the answer is marked as partial. 0 waits for all symbols."
-    ),
-    ("trade_modify", "stop_loss"): (
-        "New stop-loss price. Omit to leave the existing stop unchanged; use "
-        "--clear-stop-loss to remove it."
-    ),
-    ("trade_modify", "take_profit"): (
-        "New take-profit price. Omit to leave the existing target unchanged; use "
-        "--clear-take-profit to remove it."
-    ),
-    ("trade_risk_analyze", "sizing"): (
-        "{\"method\":\"fixed_fraction\",\"risk_pct\":1} risks 1% of equity. {\"method\":\"kelly\",\"win_rate\":0.55,"
-        "\"avg_win\":1.5,\"avg_loss\":1} derives the risk from past results, in multiples of the risk per trade and "
-        "not in money; fraction_multiplier (0.5) and max_risk_pct (2) limit it."
     ),
     ("trade_risk_analyze", "stop_loss"): (
         "Stop-loss price required to compute risk-based position size when "
@@ -686,76 +549,13 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Optional take-profit price used for reward-to-risk when sizing a "
         "candidate trade."
     ),
-    ("trade_close", "close_all"): (
-        "Select the whole account when ticket, symbol, and magic are omitted."
-    ),
-    ("trade_close", "target"): (
-        "Object class: positions, pending, or all_exposure, which cancels the orders first and then closes the "
-        "positions. The default positions target never cancels pending orders."
-    ),
-    ("trade_close", "confirm_close_all"): (
-        "Confirm any live ticketless bulk operation, including symbol and magic scopes."
-    ),
     ("trade_close", "comment"): (
         "Comment of the closing deals, at most 29 characters. If you close a part, the rest of the position gets it, too. "
         "Without one, the rest keeps its own."
     ),
-    ("trade_close", "dry_run"): (
-        "Preview the close request without sending it to the broker."
-    ),
-    ("trade_close", "pnl_filter"): (
-        "Position P&L filter: all, profit, or loss. Swap counts."
-    ),
-    ("trade_close", "close_priority"): (
-        "When multiple positions match, close loss_first, profit_first, or largest_first."
-    ),
-    ("trade_modify", "dry_run"): (
-        "Preview the modification without sending it to the broker."
-    ),
     ("trade_modify", "price"): (
         "New pending-order trigger or entry price. Omit when only "
         "stop_loss/take_profit change."
-    ),
-    ("trade_modify", "stop_limit_price"): (
-        "New limit leg for a stop-limit pending order; omitted values preserve the "
-        "existing broker price."
-    ),
-    ("trade_modify", "clear_stop_loss"): (
-        "Explicitly remove stop-loss protection from the ticket."
-    ),
-    ("trade_modify", "clear_take_profit"): (
-        "Explicitly remove take-profit protection from the ticket."
-    ),
-    ("trade_get_pending", "order_type"): (
-        "Pending-order filter: BUY_LIMIT, BUY_STOP, BUY_STOP_LIMIT, SELL_LIMIT, "
-        "SELL_STOP, or SELL_STOP_LIMIT."
-    ),
-    ("trade_place", "order_type"): (
-        "Order type: BUY/SELL for market orders, or pending types such as "
-        "BUY_LIMIT and SELL_STOP."
-    ),
-    ("trade_place", "dry_run"): (
-        "Preview the order without sending it to the broker."
-    ),
-    ("trade_place", "stop_limit_price"): (
-        "Limit price activated by a BUY_STOP_LIMIT or SELL_STOP_LIMIT trigger."
-    ),
-    ("trade_stress_test", "shocks"): (
-        "Percent change of each symbol, such as {\"EURUSD\":-2,\"*\":-1}, where * stands for all others. "
-        "--shock-pct applies one change to all. -100 is refused, because no price falls to zero; "
-        "-99.99 models an almost complete loss."
-    ),
-    ("trade_stress_test", "shock_pct"): (
-        "Uniform percentage shock for every open position, for example -2."
-    ),
-    ("trade_history", "minutes_back"): (
-        "History lookback in minutes. Defaults to 10080 minutes (7 days) when "
-        "start/end and minutes_back are omitted. Maximum is 10512000 minutes "
-        "(20 years)."
-    ),
-    ("trade_history", "limit"): (
-        "Maximum rows returned per page. Defaults to 20; the safety cap is 500. "
-        "Use --cursor for additional pages."
     ),
     ("trade_modify", "expiration"): (
         "New end of a pending order: '2 hours', a time with its zone such as 2027-01-15T18:00Z, UTC epoch seconds, DAY, or "
@@ -816,15 +616,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Comma-separated metrics to return in place of the summary, e.g. "
         "pe_ratio,rsi_14."
     ),
-    ("forecast_generate", "async_mode"): (
-        "Train the model in the background and return a task ID at once. "
-        "forecast_task_wait then returns the forecast. One-shot commands cannot do this."
-    ),
-    ("forecast_generate", "model_cache"): (
-        "Stored models: use_existing takes a fitting one or trains for this forecast only, "
-        "reuse also stores what it trains, ephemeral ignores the store, and "
-        "require_existing never trains."
-    ),
     ("forecast_list_methods", "profile"): (
         "Filter methods by workflow profile: quickstart is a small native baseline "
         "set, core is the recommended general catalog, and all disables profile "
@@ -845,10 +636,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ),
     ("portfolio_risk_decompose", "horizon_bars"): (
         "Holding periods in bars of the timeframe. By default one and five daily bars, which is a day and a week."
-    ),
-    ("portfolio_risk_decompose", "ewma_half_life"): (
-        "EWMA volatility half-life in bars of the requested timeframe. "
-        "Used only by method=filtered_historical; omit it for bootstrap_historical."
     ),
     ("portfolio_risk_decompose", "proposed_trade"): (
         "Trade whose additional risk is wanted, such as "
@@ -887,9 +674,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ),
     ("trade_execution_quality", "markout_seconds"): (
         "How many seconds after a fill the price is looked up again, to see whether it went the way of the trade."
-    ),
-    ("trade_history", "order"): (
-        "desc returns the latest deals first, or the orders that ended last. asc returns the oldest first."
     ),
     ("trade_stress_test", "include_unshocked"): (
         "Include open positions whose symbol has no matching explicit or wildcard shock."

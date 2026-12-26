@@ -29,6 +29,7 @@ from ..shared.schema import (
 )
 from ..utils.time import MAX_TRADING_MINUTES_BACK
 from ._mcp_tools import _is_public_tool_name, get_mcp_registry
+from .detail_levels import publish_detail_levels
 from .param_help import COMMAND_PARAM_HELP_OVERRIDES
 from .tool_texts import as_arguments, learn_parameters, summary
 
@@ -177,6 +178,14 @@ def _patch_forecast_generate_schema(schema: Dict[str, Any]) -> None:
             "if": _explicit_value("async_mode", True),
             "then": {"properties": {"model_cache": {"enum": ["use_existing", "reuse"]}}},
         },
+        {
+            "if": _explicit_value("quantity", "volatility"),
+            "then": {
+                **_forbid_fields("target_spec", "features", "model_id"),
+                "properties": {"async_mode": {"const": False}, "model_cache": {"const": "use_existing"}},
+            },
+            "else": _forbid_fields("proxy"),
+        },
     )
 
 
@@ -194,11 +203,6 @@ def _patch_indicators_describe_schema(schema: Dict[str, Any]) -> None:
 
 def _patch_data_fetch_candles_schema(schema: Dict[str, Any]) -> None:
     params, required_params = _schema_params(schema)
-    if "cursor" in params:
-        params["cursor"]["description"] = (
-            "Opaque continuation cursor from pagination.next_cursor; reuse it "
-            "with the same symbol, timeframe, start, and end. It needs start or end."
-        )
     if "indicators" in params:
         indicator_options = [
             {"type": "string"},
@@ -206,7 +210,7 @@ def _patch_data_fetch_candles_schema(schema: Dict[str, Any]) -> None:
         ]
         if "indicators" not in required_params:
             indicator_options.append({"type": "null"})
-        params["indicators"] = {"anyOf": indicator_options}
+        params["indicators"] = {"anyOf": indicator_options, "description": params["indicators"].get("description", "")}
     _set_denoise_param(params, required_params)
     _set_simplify_param(params, required_params, {"$ref": "#/$defs/SimplifySpec"}, _SIMPLIFY_MODES)
     _append_schema_rules(
@@ -227,11 +231,6 @@ def _patch_data_fetch_candles_schema(schema: Dict[str, Any]) -> None:
 def _patch_data_fetch_ticks_schema(schema: Dict[str, Any]) -> None:
     params, required_params = _schema_params(schema)
     _set_simplify_param(params, required_params, tick_simplify_definition(), TICK_SIMPLIFY_MODES)
-    if "cursor" in params:
-        params["cursor"]["description"] = (
-            "Opaque continuation cursor from pagination.next_cursor; reuse it "
-            "with the same symbol, start, and end."
-        )
     _append_schema_rules(
         schema,
         {"dependentRequired": {"cursor": ["start", "end"]}},
@@ -246,11 +245,6 @@ def _constrain_minutes_back(params: Dict[str, Any]) -> None:
 
 def _patch_trade_history_schema(schema: Dict[str, Any]) -> None:
     params, _required_params = _schema_params(schema)
-    if "cursor" in params:
-        params["cursor"]["description"] = (
-            "Opaque keyset cursor from pagination.next_cursor; reuse it with "
-            "the same history kind, filters, time controls, and order."
-        )
     _constrain_minutes_back(params)
     side = params.get("side")
     if isinstance(side, dict):
@@ -405,11 +399,7 @@ def _patch_trade_place_schema(schema: Dict[str, Any]) -> None:
         params["order_type"] = {
             "type": "string",
             "enum": list(_SUPPORTED_ORDER_TYPE_ORDER),
-            "description": (
-                "Order type: BUY/SELL for market orders, or "
-                "BUY_LIMIT/BUY_STOP/BUY_STOP_LIMIT/SELL_LIMIT/SELL_STOP/"
-                "SELL_STOP_LIMIT for pending orders."
-            ),
+            "description": params["order_type"].get("description", ""),
         }
     if "expiration" in params:
         params["expiration"] = {
@@ -1058,26 +1048,11 @@ def _patch_report_generate_schema(schema: Dict[str, Any]) -> None:
 
 def _patch_relative_strength_schema(schema: Dict[str, Any]) -> None:
     params, _required = _schema_params(schema)
-    horizons = params.get("horizons")
-    if isinstance(horizons, dict):
-        horizons.update(
-            {
-                "minItems": 1,
-                "uniqueItems": True,
-                "items": {"type": "integer", "minimum": 1, "maximum": 2_000},
-            }
-        )
-    weights = params.get("weights")
-    if isinstance(weights, dict):
-        weights.update(
-            {
-                "minItems": 1,
-                "items": {"type": "number", "minimum": 0.0},
-            }
-        )
     symbols = params.get("symbols")
     if isinstance(symbols, dict):
         symbols["pattern"] = _NONBLANK_PATTERN
+    if "horizons" in params:
+        params["horizons"]["uniqueItems"] = True
     _append_schema_rules(
         schema,
         _at_most_one("symbols", "group"),
@@ -1102,26 +1077,6 @@ def _patch_trade_var_cvar_schema(schema: Dict[str, Any]) -> None:
 
 def _patch_portfolio_risk_decompose_schema(schema: Dict[str, Any]) -> None:
     params, _required = _schema_params(schema)
-    horizon_bars = params.get("horizon_bars")
-    if isinstance(horizon_bars, dict):
-        horizon_bars.update(
-            {
-                "minItems": 1,
-                "items": {"type": "integer", "minimum": 1, "maximum": 50},
-            }
-        )
-    confidence = params.get("confidence")
-    if isinstance(confidence, dict):
-        confidence.update(
-            {
-                "minItems": 1,
-                "items": {
-                    "type": "number",
-                    "exclusiveMinimum": 0.5,
-                    "exclusiveMaximum": 1.0,
-                },
-            }
-        )
     _append_schema_rules(
         schema,
         {
@@ -1155,18 +1110,6 @@ def _patch_execution_quality_schema(schema: Dict[str, Any]) -> None:
     minutes_back = params.get("minutes_back")
     if isinstance(minutes_back, dict):
         minutes_back["maximum"] = MAX_TRADING_MINUTES_BACK
-    markout_seconds = params.get("markout_seconds")
-    if isinstance(markout_seconds, dict):
-        markout_seconds.update(
-            {
-                "minItems": 1,
-                "items": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 3_600,
-                },
-            }
-        )
     _append_schema_rules(
         schema,
         {
@@ -1582,7 +1525,6 @@ def _enforce_public_output_contract(schema: Dict[str, Any]) -> None:
         {
             "type": "boolean",
             "default": False,
-            "description": "Return structured JSON instead of default TOON text.",
         },
     )
     props.setdefault(
@@ -1595,7 +1537,6 @@ def _enforce_public_output_contract(schema: Dict[str, Any]) -> None:
                 },
                 {"type": "string"},
             ],
-            "description": "Output fields to keep, expressed as names or dotted paths.",
         },
     )
 
@@ -1691,6 +1632,7 @@ def _attach_schema_to_tool(
         _compact_schema_shape(public_schema, command_name=name)
     )
     _validate_local_def_refs(public_schema)
+    publish_detail_levels(name, public_schema)
     _PUBLIC_TOOL_SCHEMAS[name] = copy.deepcopy(public_schema)
     internal_schema = _build_internal_schema(public_schema)
     concise_description = as_arguments(summary(str(info.get("doc") or manager_tool.description or "")))

@@ -208,6 +208,7 @@ mtdata/
 ├── src/mtdata/
 │   ├── bootstrap/   # Runtime init, settings, tool loading
 │   ├── core/        # CLI, MCP/server, trading, regime, report tools
+│   ├── analytics/   # Statistics: risk, costs, strategies, market states
 │   ├── forecast/    # Engines, methods, model store, async tasks
 │   ├── patterns/    # Chart / candlestick / structure detection
 │   ├── services/    # MT5 gateway, Finviz, options, news
@@ -215,6 +216,7 @@ mtdata/
 │   └── utils/       # Indicators, denoising, helpers
 ├── webui/           # React + Vite frontend
 ├── docs/            # User guides and references
+├── prompts/         # Ready-made prompts for AI assistants
 └── tests/           # Pytest suite
 ```
 

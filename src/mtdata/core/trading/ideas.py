@@ -127,7 +127,7 @@ def run_trade_idea_compose(request: TradeIdeaComposeRequest) -> Dict[str, Any]:
 
     if error := future_as_of_error(request.as_of):
         return build_error_payload(
-            error, code="trade_idea_as_of_in_future" if "future" in error else "trade_idea_invalid_as_of",
+            error, code="future_date_range" if "future" in error else "invalid_datetime",
             operation="trade_idea_compose", details={"as_of": request.as_of},
             remediation="Give a time in the past, such as 2026-08-12T14:30:00Z.",
         )

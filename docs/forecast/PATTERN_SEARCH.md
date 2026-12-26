@@ -77,7 +77,7 @@ single trend line is hidden, too, while the price is more than 2 ATR away from i
 | The patterns since a date | `--start 2026-12-01` |
 | The chart as it was at some time | `--end "2026-10-20 13:00"` |
 | Old breaks and distant lines, too | `--include-completed true` |
-| Every pattern with its turning points | `--detail full` |
+| Every pattern with its turning points | `--detail full`. With `--mode all`, that shows the first 20 of each mode; add `--top-k` for more |
 
 `--lookback` says how many bars ago a pattern may have ended or broken, 150 by default. It changes nothing else. The
 search always sees 300 bars more, so the same chart has the same patterns whatever the number.
@@ -445,8 +445,8 @@ bars, too, so older patterns can change with every new bar. The answer warns abo
 |-----------|---------|-------------|
 | `--mode` | `candlestick` | What to search: candlestick, classic, harmonic, elliott, fractal or all |
 | `--timeframe` | H1 | Elliott mode scans H1, H4 and D1 if you leave it out, and all modes M30, H1, H4, D1 and W1 |
-| `--detail` | `compact` | `compact` and `standard` show the first rows, `summary` only counts, `full` shows every pattern with its turning points |
-| `--top-k` | 3 | Rows to show, with `--mode all` of each mode. In fractal mode it counts the levels on each side of the price. |
+| `--detail` | `compact` | `compact` shows the first rows, `summary` only counts, `full` adds the turning points and lists all patterns, or with `--mode all` the first 20 of each mode |
+| `--top-k` | 3, or see `--detail` | Rows to show, with `--mode all` of each mode. In fractal mode it counts the levels on each side of the price. |
 | `--lookback` | 150, or all bars since `--start` | How many bars ago a listed pattern may have ended or broken, at most 20,000 |
 | `--start`, `--end` | — | List only the patterns of this period (UTC) |
 | `--include-completed` | false | Also list breaks older than five bars and lines far from the price |

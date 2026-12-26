@@ -436,7 +436,7 @@ def validate_strategies(request: StrategyValidateRequest, gateway: Any) -> Dict[
             start=request.start,
             end=request.end,
         )
-    except RuntimeError as exc:
+    except (RuntimeError, ValueError) as exc:
         return {"success": False, "error": str(exc), "error_code": "history_unavailable"}
     if (found := len(df) - warmup) < _MIN_BARS:
         return {

@@ -22,13 +22,13 @@ from ..analytics.time_groups import near_wide_spread
 from ..analytics.volatility_cones import FEWEST_WINDOWS, volatility_cones
 from ..forecast.common import annualization_context, trades_on_weekends
 from ..forecast.volatility_models import history_bars
-from ..services.data_service import NoHistory, fetch_history_frame
+from ..services.data_service import fetch_history_frame
 from ..services.data_service.query import (
     _parse_fetch_datetime_arg,
     bar_completion_cutoff,
 )
 from ..shared.constants import MAX_HISTORY_BARS, TIMEFRAME_MAP, TIMEFRAME_SECONDS
-from ..shared.schema import DetailLiteral, TimeframeLiteral
+from ..shared.schema import DetailLiteral, NumbersText, TimeframeLiteral, WordsText
 from ..shared.symbols import is_probably_forex_symbol
 from ..utils.bar_completion import closed_bar_count
 from ..utils.coercion import exact_integer, finite_real, round_significant
@@ -89,14 +89,12 @@ def _fetch_diagnostic_bars(
         frame = fetch_history_frame(
             symbol, timeframe, max(2, int(lookback)), as_of=as_of, include_incomplete=include_incomplete,
         )
-    except NoHistory:
-        frame = pd.DataFrame()
     except (RuntimeError, ValueError) as exc:
         return pd.DataFrame(), str(exc)
     if frame.empty:
         return frame, build_error_payload(
-            f"{symbol} has no complete {timeframe} bars at the requested time.",
-            code="insufficient_data", operation=operation,
+            f"No data is available for {symbol} {timeframe} at the requested time: it has no complete bar.",
+            code="no_data", operation=operation,
         )
     forming = False
     if include_incomplete:
@@ -281,7 +279,7 @@ def stationarity_test(
     timeframe: TimeframeLiteral = "H1",
     lookback: Annotated[int, Field(ge=20, le=MAX_HISTORY_BARS)] = 500,
     target: Literal["close", "log_price", "return", "log_return", "diff"] = "log_return",
-    tests: str = "adf,kpss,pp",
+    tests: WordsText = "adf,kpss,pp",
     trend: Literal["c", "ct"] = "c",
     significance: Annotated[float, Field(gt=0.0, lt=1.0)] = 0.05,
     include_incomplete: bool = False,
@@ -628,7 +626,7 @@ def outliers_detect(
     symbol: str,
     timeframe: TimeframeLiteral = "H1",
     lookback: Annotated[int, Field(ge=20, le=MAX_HISTORY_BARS)] = 500,
-    score_fields: str = "return,volume,range",
+    score_fields: WordsText = "return,volume,range",
     method: Literal["mad", "iqr", "zscore"] = "mad",
     threshold: Annotated[float, Field(gt=0.0, allow_inf_nan=False)] = 3.5,
     limit: Annotated[int, Field(ge=1)] = 10,
@@ -836,8 +834,8 @@ def volatility_term_structure(
     symbol: str,
     timeframe: TimeframeLiteral = "H1",
     lookback: Annotated[Optional[int], Field(ge=1, le=MAX_HISTORY_BARS)] = None,
-    horizons: str = "5,10,20,60",
-    percentiles: str = "10,25,50,75,90",
+    horizons: NumbersText = "5,10,20,60",
+    percentiles: NumbersText = "10,25,50,75,90",
     annualize: bool = True,
     include_incomplete: bool = False,
     as_of: Optional[str] = None,
@@ -859,7 +857,7 @@ def volatility_term_structure(
                 set(float(part.strip()) for part in str(percentiles).split(",") if part.strip())
             )
         except Exception:
-            return {"error": "horizons and percentiles must be comma-separated numbers."}
+            return {"error": "horizons must be whole numbers, such as 5,10,20, and percentiles numbers, such as 10,50,90."}
         if not horizon_values or any(value < 1 for value in horizon_values):
             return {"error": "horizons must contain positive integers."}
         if not percentile_values:

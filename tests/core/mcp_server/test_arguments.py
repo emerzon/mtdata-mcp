@@ -9,8 +9,9 @@ import json
 import pytest
 
 from mtdata.core._mcp_instance import mcp
-from mtdata.core._mcp_server import _KNOWN_AS
-from tests.core._terminal import Terminal, connect
+from mtdata.core._mcp_server import _KNOWN_AS, checked_values
+from mtdata.core._mcp_tools import request_model_of
+from tests.core._terminal import Terminal, connect, json_answer
 from tests.core.mcp_server._client import call, text_of
 from tests.core.test_answer_forms import CALLS
 
@@ -53,6 +54,12 @@ def test_a_former_name_does_not_close_the_winners_too(terminal):
     ("market_ticker", {"symbol": "XRPUSD", "nonsense": 1}, 'error: "Unknown argument: nonsense."'),
     ("trade_risk_analyze", {"risk_pct": 1}, r'risk_pct (use sizing={\"risk_pct\": ...})'),
     ("trade_get_open", {"__cli_raw": True}, "Unknown argument: __cli_raw."),
+    ("symbols_list", {"query": "gold"}, "query (use search_term)"),
+    ("tools_list", {"query": "gold"}, "query (use search)"),
+    ("seasonality_detect", {"symbol": "XRPUSD", "until": "yesterday"}, "until (use as_of)"),
+    # limit is the number of rows in these.
+    ("outliers_detect", {"symbol": "XRPUSD", "bars": 500}, "bars (use lookback)"),
+    ("correlation_matrix", {"symbols": "XRPUSD,ETHUSD", "bars": 500}, "bars (use window_bars)"),
     # Request models explain the names that they had before.
     ("trade_place", {**ORDER, "require_sl_tp": False}, "require_sl_tp (is now called require_stop_loss, and nothing was sent."),
     ("cross_correlation", {"symbols": "XRPUSD,ETHUSD", "bootstrap_samples": 50, "seed": 1}, "bootstrap_samples (was removed. The int"),
@@ -60,6 +67,19 @@ def test_a_former_name_does_not_close_the_winners_too(terminal):
 ])
 def test_the_message_says_what_to_write_instead(name, arguments, advice):
     assert advice in refused(name, **arguments)
+
+
+@pytest.mark.parametrize("names", [("as_of", "end"), ("lookback", "window_bars"), ("entry", "price")])
+def test_the_name_that_a_neighbouring_tool_uses_leads_to_the_right_one(names):
+    """stationarity_test(end=...) was asked whether it meant trend, and most others got no hint at all."""
+    asked = 0
+    for tool in mcp._tool_manager.list_tools():
+        known = tool.parameters["properties"].keys() & set(names)
+        if len(known) == 1:
+            right, wrong = *known, *(set(names) - known)
+            assert f"use {right})" in refused(tool.name, **{wrong: 1})
+            asked += 1
+    assert asked >= 5
 
 
 def test_a_client_that_wants_json_gets_the_refusal_as_json():
@@ -148,6 +168,9 @@ def test_true_is_no_number(terminal):
     ("data_fetch_candles", {"symbol": "XRPUSD", "denoise": {"method": "ema", "lenght": 3}}, "denoise.lenght is not a known name."),
     ("trade_risk_analyze", {"sizing": {"method": "best"}}, "sizing has a wrong 'method'; use 'fixed_fraction', 'kelly'."),
     ("trade_risk_analyze", {"sizing": {"method": "kelly", "win_rate": 0.5, "avg_win": 1.2}}, "avg_loss is required."),
+    ("portfolio_risk_decompose", {"horizon_bars": ""}, "horizon_bars has too few values; it takes at least 1."),
+    ("forecast_backtest_run", {"symbol": "XRPUSD", "anchors": ["2026-08-01"] * 201}, "too many values; it takes at most 200."),
+    ("volatility_term_structure", {"symbol": "XRPUSD", "horizons": [5.5, 10]}, "horizons must be whole numbers, such as 5,"),
 ])
 def test_a_wrong_value_is_explained_without_the_jargon_of_pydantic(terminal, name, arguments, problem):
     answer = text_of(call(name, **arguments))
@@ -159,7 +182,7 @@ def test_a_wrong_value_is_explained_without_the_jargon_of_pydantic(terminal, nam
 
 def test_events_can_be_watched_by_their_names(terminal):
     """The answer to a mistake recommended names, but over MCP only objects were taken."""
-    for watchers in (["position_closed"], [{"type": "position_closed"}, "sl_hit"]):
+    for watchers in (["position_closed"], [{"type": "position_closed"}, "sl_hit"], "position_closed,sl_hit"):
         answer = text_of(call("wait_event", symbol="BTCUSD", max_wait_seconds=0, watch_for=watchers))
         assert "wait_event_timeout" in answer
 
@@ -181,6 +204,64 @@ def test_every_advice_names_an_argument_that_some_tool_has():
     advised = {meant.partition("=")[0] for choices in _KNOWN_AS.values() for meant in choices}
 
     assert advised <= names
+
+
+SEVERAL_VALUES = {
+    "anchors": ["2026-12-01T10:00:00Z", "2026-12-02T10:00:00Z"], "confidence": [0.9, 0.995], "engine": ["native", "stock_pattern"],
+    "fields": ["pe_ratio", "rsi_14"], "horizon_bars": [1, 5], "horizons": [5, 20, 60], "impact": ["high", "medium"],
+    "markout_seconds": [5, 30], "methods": ["naive", "drift"], "ohlcv": ["open", "close"], "percentiles": [2.5, 66.6666667, 97.5],
+    "score_fields": ["return", "range"], "sections": ["quote", "status"], "symbol": ["XRPUSD", "BTCUSD"],
+    "symbols": ["XRPUSD", "BTCUSD"], "tests": ["adf", "kpss"], "timeframes": ["H1", "H4"],
+    "weights": [0.2, 0.3, 0.5], "whitelist": ["doji", "hammer"],
+}
+NEEDED = {"symbol": "XRPUSD", "symbols": "XRPUSD,BTCUSD", "group": None}
+
+
+def test_several_values_are_a_list_or_separated_by_commas_in_every_tool():
+    """volatility_term_structure took horizons only as text, and market_relative_strength only as a list."""
+    asked, one_form = set(), []
+    for tool in mcp._tool_manager.list_tools():
+        model = request_model_of(inspect.unwrap(tool.fn))
+        needed = {name: NEEDED.get(name) for name in tool.parameters.get("required", ())}
+
+        def read(name, value):
+            given = {**needed, name: value, **({"mode": "classic"} if name == "engine" else {})}
+            read_as = model.model_validate(given).model_dump() if model else checked_values(tool.fn_metadata.arg_model, given)
+            return read_as[name]
+
+        for name, schema in tool.parameters["properties"].items():
+            options = schema.get("anyOf", [schema])
+            listed = any(option["items"].get("type") in ("string", "integer", "number") for option in options if "items" in option)
+            text = f"{schema.get('description')} {schema.get('default')}".lower()
+            if not listed and not ("comma" in text and any(option.get("type") == "string" for option in options)):
+                continue
+            if tool.name == "report_generate" or name == "output_fields":
+                continue  # They read both forms later.
+            if not {"array", "string"} <= {option.get("type") for option in options}:
+                one_form.append((tool.name, name))
+                continue
+            values = SEVERAL_VALUES[name]
+            forms = [read(name, form) for form in (values, ",".join(map(str, values)), json.dumps(values))]
+            assert forms[0] == forms[1] == forms[2], (tool.name, name)
+            asked.add(name)
+    assert one_form == []
+    assert asked == SEVERAL_VALUES.keys()
+
+
+@pytest.mark.parametrize("tool, name, listed, alone", [
+    ("portfolio_risk_decompose", "confidence", [0.95], 0.95), ("portfolio_risk_decompose", "horizon_bars", [2], 2),
+    ("trade_var_cvar_calculate", "confidence", [0.95], 0.95), ("trade_var_cvar_calculate", "horizon_bars", [2], 2),
+    ("volatility_term_structure", "horizons", [10], 10),
+])
+def test_a_single_number_can_stand_alone_or_in_a_list(tool, name, listed, alone):
+    """The two tools for the value at risk answer the same question, but one took only numbers and the other only lists."""
+    more = {"symbol": "XRPUSD"} if tool == "volatility_term_structure" else {}
+    in_a_list, as_number = (json_answer(tool, lookback=300, **more, **{name: value}) for value in (listed, alone))
+    volatile = {"request_id", "as_of", "valuation_time"}
+    assert in_a_list["success"] is True
+    assert {key: value for key, value in in_a_list.items() if key not in volatile} == {
+        key: value for key, value in as_number.items() if key not in volatile
+    }
 
 
 @pytest.mark.parametrize("tool, more", [

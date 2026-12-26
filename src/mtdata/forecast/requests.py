@@ -38,6 +38,7 @@ from ..shared.schema import (
     normalize_required_symbol,
     reject_removed_cost_model,
     reject_removed_field,
+    several,
     validate_as_of_time_window,
 )
 from ..utils.barriers import (
@@ -127,13 +128,14 @@ def _normalize_backtest_anchors(value: Optional[List[str]]) -> Optional[List[str
 def _normalize_methods_value(value: Any) -> Any:
     if value is None:
         return None
-    if isinstance(value, str):
+    if isinstance(value, str) and not value.lstrip().startswith("["):  # That is a list as JSON text.
         return value.replace(",", " ").split()
     if isinstance(value, (list, tuple, set)):
         return [str(item).strip() for item in value if str(item).strip()]
     return value
 
 
+_MethodNames = Optional[several(str, fewest=None)]
 DEFAULT_CI_ALPHA = 0.1
 
 
@@ -294,8 +296,9 @@ class ForecastGenerateRequest(_PublicForecastRequest):
     method: Optional[str] = Field(
         None,
         description=(
-            f"Forecast method. By default {DEFAULT_FORECAST_METHOD}, {DEFAULT_TARGET_METHOD} with a target_spec, and "
-            f"{DEFAULT_VOLATILITY_METHOD} for volatility. forecast_list_methods names all."
+            f"Forecast method, such as theta. The default, {DEFAULT_FORECAST_METHOD}, combines several. For volume and "
+            f"other targets of target_spec it is {DEFAULT_TARGET_METHOD}, and for volatility {DEFAULT_VOLATILITY_METHOD}. "
+            "forecast_list_methods names all, and forecast_backtest_run shows which one did better than the last price."
         ),
     )
     horizon: int = Field(
@@ -303,11 +306,7 @@ class ForecastGenerateRequest(_PublicForecastRequest):
         ge=1,
         le=MAX_FORECAST_HORIZON,
         description=(
-            "Number of target bar closes to forecast, counted from the open of "
-            "the current forming bar unless as_of or a historical range is set. "
-            "With closed-bar inputs, the first target is the currently forming "
-            "bar when one is open; each row's bar_state identifies forming "
-            "versus future targets."
+            "Bars to forecast. The first is the rest of the running bar, unless as_of or a historical range is set."
         ),
     )
     lookback: Optional[int] = Field(None, ge=1, le=MAX_HISTORY_BARS)
@@ -335,7 +334,7 @@ class ForecastGenerateRequest(_PublicForecastRequest):
         False,
         description=(
             "Train the model in the background and return a task_id at once. forecast_task_wait then returns "
-            "the forecast. Only for methods that train a model."
+            "the forecast. Only for methods that train a model, and not in one-shot commands."
         ),
     )
     model_id: Optional[str] = Field(
@@ -348,9 +347,8 @@ class ForecastGenerateRequest(_PublicForecastRequest):
     model_cache: ModelCacheLiteral = Field(
         "use_existing",
         description=(
-            "What to do with stored models. use_existing takes a fitting one, or trains a model for this forecast "
-            "only. reuse also stores that model for later. ephemeral always trains and leaves the store alone. "
-            "require_existing fails if no stored model fits."
+            "Stored models: use_existing takes a fitting one or trains for this forecast only, reuse also stores what "
+            "it trains, ephemeral ignores the store, and require_existing never trains."
         ),
     )
     detail: DetailLiteral = "compact"
@@ -394,6 +392,24 @@ class ForecastGenerateRequest(_PublicForecastRequest):
         if self.async_mode and self.model_cache not in ("use_existing", "reuse"):
             raise ValueError(
                 "async_mode stores the model that it trains, so model_cache must be use_existing or reuse"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _refuse_what_has_no_effect(self) -> "ForecastGenerateRequest":
+        """Volatility has methods of its own. Clients that repeat the defaults of other settings may do so."""
+        if self.quantity != "volatility":
+            if self.proxy is not None:
+                raise ValueError("proxy says how to measure volatility and needs quantity=volatility. Leave it out")
+            return self
+        useless = [name for name in ("target_spec", "features", "async_mode", "model_id") if getattr(self, name)]
+        if self.model_cache != "use_existing":
+            useless.append("model_cache")
+        if useless:
+            other_series = ". To forecast another series, such as the volume, use quantity=price with target_spec"
+            raise ValueError(
+                "quantity=volatility forecasts how much the price will move. It learns from prices alone and stores no "
+                f"model, so leave out {', '.join(useless)}{other_series if 'target_spec' in useless else ''}"
             )
         return self
 
@@ -442,9 +458,8 @@ class ForecastBacktestRequest(_RollingWindowForecastRequest):
             "tests cover all hours of the day (13 for 12 hourly bars), or to spread them over the period after start."
         ),
     )
-    anchors: Optional[List[str]] = Field(
+    anchors: Optional[several(str)] = Field(
         None,
-        min_length=1,
         max_length=MAX_BACKTEST_ANCHORS,
         description=(
             "Exact test points (1-200) in place of steps, spacing and start, oldest first: the UTC "
@@ -465,7 +480,7 @@ class ForecastBacktestRequest(_RollingWindowForecastRequest):
             "the method would use. HAR-RV takes params.days instead."
         ),
     )
-    methods: Optional[List[str]] = Field(
+    methods: _MethodNames = Field(
         None,
         description=(
             "Methods to compare. Omit it for ensemble, theta and ses (price), ensemble and theta (return), or "
@@ -589,7 +604,10 @@ class ForecastConformalIntervalsRequest(_RollingWindowForecastRequest):
         None,
         ge=1,
         le=MAX_HISTORY_BARS,
-        description="Bars that each forecast learns from.",
+        description=(
+            "Historical bars that each forecast learns from. By default 1,000 bars, 4,000 for pretrained models, five "
+            "years of weekly bars, or 100 to 300 monthly ones."
+        ),
     )
     steps: Optional[Annotated[int, Field(ge=1, le=MAX_BACKTEST_STEPS)]] = Field(
         None,
@@ -617,7 +635,7 @@ class ForecastConformalIntervalsRequest(_RollingWindowForecastRequest):
 
 class _TuningRequest(_RollingWindowForecastRequest):
     symbol: str
-    methods: Optional[List[str]] = Field(
+    methods: _MethodNames = Field(
         None,
         description=(
             "Methods to tune. Omit it for fourier_ols, holt, ses and theta (price), fourier_ols, ses and "
@@ -915,9 +933,8 @@ class ForecastBarrierProbRequest(_PublicForecastRequest):
 
 
 class ForecastOptimizeHintsRequest(_TuningRequest):
-    timeframes: List[TimeframeLiteral] = Field(
+    timeframes: several(TimeframeLiteral) = Field(
         default_factory=lambda: ["H1", "H4", "D1"],
-        min_length=1,
         description="Timeframes to compare. The horizon counts bars, so it covers more time on longer ones.",
         json_schema_extra={"uniqueItems": True},
     )
@@ -1052,10 +1069,9 @@ class ForecastVolatilityEstimateRequest(_PublicForecastRequest):
     method: str = Field(
         DEFAULT_VOLATILITY_METHOD,
         description=(
-            "Volatility method. The default, adaptive, suits most uses and leaves "
-            "nothing to tune. Others include har_rv, garch, ewma, yang_zhang, arima "
-            "and ensemble. Use forecast_list_methods with detail=standard and "
-            "search_term to see them all."
+            "Volatility method. The default, adaptive, suits most uses; others include har_rv, garch, ewma, yang_zhang, "
+            "arima and ensemble. forecast_list_methods with category=volatility names all, and with detail=full their "
+            "settings."
         ),
     )
     proxy: Optional[VolatilityProxyLiteral] = Field(
@@ -1072,10 +1088,8 @@ class ForecastVolatilityEstimateRequest(_PublicForecastRequest):
         ge=1,
         le=MAX_HISTORY_BARS,
         description=(
-            "Closed bars to use. By default at least 2,000, and at least four "
-            "weeks. Conflicts with params.lookback when the two values disagree. "
-            "HAR-RV rejects lookback; use params.days and optionally "
-            "params.rv_timeframe for its intraday fit window."
+            "Closed bars to use. By default at least 2,000, and at least four weeks. HAR-RV rejects lookback, so set "
+            "params.days and optionally params.rv_timeframe for its intraday fit window."
         ),
     )
     as_of: Optional[str] = None

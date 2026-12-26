@@ -12,6 +12,8 @@ _IN_PLAIN_WORDS = {
     "extra_forbidden": "is not a known name",
     "union_tag_not_found": "needs {discriminator}",
     "union_tag_invalid": "has a wrong {discriminator}; use {expected_tags}",
+    "too_short": "has too few values; it takes at least {min_length}",
+    "too_long": "has too many values; it takes at most {max_length}",
 }
 
 

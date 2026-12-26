@@ -162,7 +162,7 @@ class TestDefaultWindow:
         terminal = market(ended=20 * HOUR)
         last = pd.Timestamp(terminal.path["time"].iloc[-1] + 60, unit="s", tz="UTC")
         result = _profile(start=_ago(terminal, -5 * HOUR))
-        assert result["error_code"] == "no_data" and "leave out start and end" in result["remediation"]
+        assert result["error_code"] == "no_data" and "leave it out" in result["remediation"]
         assert f"closed at {last:%Y-%m-%dT%H:%M}Z" in result["error"]
 
 

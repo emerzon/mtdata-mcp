@@ -76,4 +76,4 @@ def test_diagnostic_history_orders_numeric_epochs_and_keeps_last_revision():
     assert error is None
     assert frame["close"].tolist() == [2, 3]
     assert "duplicate" in frame.attrs["warnings"][0]
-    assert empty["error_code"] == "insufficient_data"
+    assert empty.startswith("No data is available for TEST H1")

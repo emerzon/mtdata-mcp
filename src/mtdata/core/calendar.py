@@ -13,7 +13,7 @@ from mtdata.shared.execution_logging import run_logged_operation
 from ..services.research.capabilities import CALENDAR, ResearchSourcePin
 from ..services.research.errors import finviz_only_source_error
 from ..services.research.payload import stamp_provider
-from ..shared.schema import DetailLiteral
+from ..shared.schema import DetailLiteral, WordsText
 from ._mcp_instance import mcp
 
 logger = logging.getLogger(__name__)
@@ -47,7 +47,7 @@ def calendar(
         ),
     ] = None,
     impact: Annotated[
-        Optional[str],
+        Optional[WordsText],
         Field(
             description=(
                 "Economic impact filter: low, medium, high, or a comma-separated "

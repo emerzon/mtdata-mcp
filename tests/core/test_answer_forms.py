@@ -154,7 +154,7 @@ def forms(monkeypatch, capsys, name, raw, detail="compact"):
     """One answer as an MCP client and a user of the CLI get it."""
     server = FastMCP("one answer")
     monkeypatch.setattr(_mcp_tools, "_ORIG_TOOL_DECORATOR", server.tool)
-    monkeypatch.setattr(_mcp_tools, "_upsert_tool_registration", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(_mcp_tools, "_register_tool", lambda *_args: None)
 
     def tool(detail: str = "compact"):
         return deepcopy(raw)

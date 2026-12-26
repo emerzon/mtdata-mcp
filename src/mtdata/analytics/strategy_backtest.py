@@ -56,7 +56,7 @@ def strategy_backtest(request: StrategyBacktestRequest, gateway: Any = None) -> 
             start=request.start,
             end=request.end,
         )
-    except RuntimeError as exc:
+    except (RuntimeError, ValueError) as exc:
         return {"success": False, "error": str(exc), "error_code": "history_unavailable"}
     # The signal at the close of the bar before decides the first trade.
     first = max(warmup, rules.required_bars)

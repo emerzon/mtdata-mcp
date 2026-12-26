@@ -11,7 +11,6 @@ from ...analytics.market_state import EARLIER_BARS, RECENT_BARS
 from ...analytics.volatility_changes import bars_for_hours
 from ...forecast.common import log_returns_from_prices
 from ...services.data_service.candles import (
-    NoHistory,
     fetch_history_frame,
     history_with_warmup,
 )
@@ -88,8 +87,6 @@ def regime_detect(
             answer = describe(window, request.methods, request.min_regime_bars)
         except Refused as exc:
             return exc.payload
-        except NoHistory as exc:
-            return {"error": str(exc), "error_code": "no_data"}
         except (RuntimeError, ValueError) as exc:  # from the loader
             return {"error": str(exc)}
         warnings += answer.pop("warnings", [])

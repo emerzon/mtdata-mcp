@@ -62,8 +62,8 @@ def test_ambiguous_test_points_are_refused(anchors, message):
 
 def test_the_schema_explains_what_is_chosen_automatically():
     fields = ForecastBacktestRequest.model_json_schema()["properties"]
-    wanted = next(option for option in fields["anchors"]["anyOf"] if option.get("type") == "array")
-    assert (wanted["minItems"], wanted["maxItems"]) == (1, 200)
+    wanted = fields["anchors"]["anyOf"][0]
+    assert (wanted["anyOf"][0]["minItems"], wanted["maxItems"]) == (1, 200)
     assert "oldest first" in fields["anchors"]["description"]
     assert "in place of steps, spacing and start" in fields["anchors"]["description"]
     for name in ("steps", "spacing", "lookback", "methods", "spread_bps", "commission_bps_per_side"):

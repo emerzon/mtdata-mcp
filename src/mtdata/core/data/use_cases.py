@@ -760,7 +760,7 @@ def _normalize_candle_query_error(  # noqa: C901
             "exact MT5 symbol name, including any suffixes or aliases."
         )
     elif "could not parse date" in normalized or "invalid date" in normalized:
-        error_code = "data_fetch_candles_invalid_date"
+        error_code = "invalid_datetime"
         remediation = (
             "Use an ISO 8601 date or timestamp, for example 2026-08-03 or "
             "2026-08-03T14:30:00Z."
@@ -2120,10 +2120,10 @@ def _normalize_tick_query_error(
             "any suffix or alias."
         )
     elif "could not parse" in normalized and "date" in normalized:
-        error_code = "data_fetch_ticks_invalid_date"
+        error_code = "invalid_datetime"
         remediation = "Use an ISO-8601 timestamp such as 2026-07-16T12:00:00Z."
     elif "start must be before or equal to end" in normalized:
-        error_code = "data_fetch_ticks_invalid_date_range"
+        error_code = "invalid_date_range"
         remediation = "Set start to a timestamp earlier than or equal to end."
     elif "start datetime" in normalized and "in the future" in normalized:
         error_code = "future_date_range"

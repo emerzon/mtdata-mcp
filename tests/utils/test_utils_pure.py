@@ -19,7 +19,6 @@ from mtdata.utils.utils import (
     _parse_start_datetime,
     _table_from_rows,
     _utc_epoch_seconds,
-    to_float_np,
     validate_historical_range,
 )
 
@@ -190,34 +189,6 @@ class TestFormatTimeMinimal:
     def test_explicit_second_timestamp_assumes_utc_for_naive_datetime(self):
         result = _format_datetime_second_explicit(datetime(2024, 1, 1, 12, 30, 45))
         assert result == "2024-01-01T12:30:45Z"
-
-class TestToFloatNp:
-    def test_list_of_ints(self):
-        result = to_float_np([1, 2, 3])
-        np.testing.assert_array_equal(result, [1.0, 2.0, 3.0])
-
-    def test_series(self):
-        s = pd.Series([1.5, 2.5])
-        result = to_float_np(s)
-        np.testing.assert_array_almost_equal(result, [1.5, 2.5])
-
-    def test_drop_na(self):
-        result = to_float_np([1.0, float('nan'), 3.0], drop_na=True)
-        np.testing.assert_array_equal(result, [1.0, 3.0])
-
-    def test_finite_only(self):
-        result = to_float_np([1.0, float('inf'), 3.0], finite_only=True)
-        np.testing.assert_array_equal(result, [1.0, 3.0])
-
-    def test_return_mask(self):
-        arr, mask = to_float_np([1.0, 2.0], return_mask=True)
-        assert len(arr) == 2
-        assert all(mask)
-
-    def test_coerce_strings(self):
-        result = to_float_np(["1", "abc", "3"], coerce=True, drop_na=True)
-        np.testing.assert_array_equal(result, [1.0, 3.0])
-
 
 class TestUtcEpochSeconds:
     def test_naive_datetime(self):

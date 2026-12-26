@@ -915,7 +915,6 @@ def _submit_async_training(
 def _run_registered_forecast_method(
     *,
     method_l: str,
-    method: ForecastMethodLiteral,
     df: pd.DataFrame,
     target_series: pd.Series,
     horizon: int,
@@ -991,25 +990,13 @@ def _run_registered_forecast_method(
     if X is not None:
         call_kwargs['exog_used'] = X
     call_context = ForecastCallContext(
-        method=method_l,
-        symbol=symbol,
         timeframe=str(timeframe),
         quantity=quantity,
-        horizon=int(horizon),
-        seasonality=learned.seasonality,
-        base_col=str(base_col),
-        ci_alpha=ci_alpha,
-        as_of=as_of,
-        denoise_spec_used=denoise_spec_used,
         history_df=df,
         target_series=target_series,
-        exog_used=X,
-        future_exog=future_exog,
         target_info=target_info,
         window=window or training_window(as_of=as_of),
         coming=coming,
-        features=dict(features) if isinstance(features, dict) else None,
-        feature_info=dict(feature_info) if isinstance(feature_info, dict) else None,
     )
     prepare_call = getattr(forecaster, "prepare_forecast_call", None)
     if callable(prepare_call):
@@ -2010,7 +1997,6 @@ def forecast_engine(  # noqa: C901
         try:
             forecast = _run_registered_forecast_method(
                 method_l=method_l,
-                method=method,
                 df=df,
                 target_series=target_series,
                 horizon=horizon,

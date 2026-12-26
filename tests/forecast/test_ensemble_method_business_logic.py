@@ -242,7 +242,7 @@ def test_methods_that_need_the_history_get_only_what_was_known(monkeypatch):
             return params, {**call_kwargs, "context": context}
 
         def forecast(self, series, horizon, seasonality, params, exog_future=None, *, context, **kwargs):
-            assert context.method == "naive" and context.symbol == "BTCUSD"
+            assert context.timeframe == "H1" and context.quantity == "price"
             assert context.history_df["close"].tolist() == series.tolist()
             seen.append(len(series))
             return ForecastResult(forecast=np.full(horizon, series.iloc[-1]))

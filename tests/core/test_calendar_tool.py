@@ -272,7 +272,7 @@ def test_economic_calendar_trade_balance_uses_currency_unit_when_unparseable() -
             "forecast": "n.a.",
         }
     )
-    row = _compact_finviz_calendar_item(normalized, mode="compact")
+    row = _compact_finviz_calendar_item(normalized)
 
     assert normalized["unit"] == "currency"
     assert normalized["value_parse_status"] == "unparseable"

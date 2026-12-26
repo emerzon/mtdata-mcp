@@ -257,7 +257,7 @@ def _check_failures(
         return
     if not loaded:
         raise Refusal(
-            next(iter(failures.values())), code="insufficient_data" if nothing else "data_fetch_failed",
+            next(iter(failures.values())), code="no_data" if nothing else "data_fetch_failed",
             remediation="Choose a longer period, or one in which these markets were open." if nothing else None,
             **({"details": {"reasons": dict(failures)}} if len(failures) > 1 else {}),
         )

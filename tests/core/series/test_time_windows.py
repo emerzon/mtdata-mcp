@@ -103,7 +103,7 @@ def test_more_bars_than_one_request_may_load_are_refused(pair, monkeypatch):
 
 
 def test_an_empty_window_is_an_error(pair):
-    assert _ask(start="2026-12-19", end="2026-12-19")["error_code"] == "insufficient_data"  # A Saturday.
+    assert _ask(start="2026-12-19", end="2026-12-19")["error_code"] == "no_data"  # A Saturday.
     assert _ask(month="Jan")["error_code"] == "insufficient_data"
 
 

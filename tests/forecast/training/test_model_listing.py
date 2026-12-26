@@ -3,9 +3,12 @@
 import pandas as pd
 import pytest
 
+from mtdata.bootstrap.tools import bootstrap_tools
 from mtdata.core import forecast_tasks
+from mtdata.core.detail_levels import DETAIL_LEVELS
 from mtdata.forecast import interface
 from mtdata.forecast.interface import ForecastMethod
+from tests.core._levels import levels_that_count
 from tests.forecast.training._made_up import HOUR
 
 pytestmark = pytest.mark.usefixtures("quick_training")
@@ -40,6 +43,16 @@ def test_listing_says_until_when_a_model_can_be_used(tools, train, market, detai
         market.next_bar()
         assert not tools.generate(method=method, model_cache="require_existing", **settings)["success"]
         market.next_bar(-bars)
+
+
+def test_every_published_level_says_more_about_models_and_jobs(tools):
+    bootstrap_tools()
+    job = tools.train(method="made_up", wait=True)["task_id"]
+    for tool, arguments in {
+        "forecast_models_list": {}, "forecast_task_list": {}, "forecast_task_status": {"task_id": job},
+        "forecast_task_wait": {"task_id": job},
+    }.items():
+        assert levels_that_count(tool, **arguments) == DETAIL_LEVELS[tool].keys(), tool
 
 
 @pytest.mark.parametrize("settings", [

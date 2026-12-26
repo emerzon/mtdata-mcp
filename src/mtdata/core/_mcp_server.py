@@ -45,10 +45,19 @@ _KNOWN_AS = {
     "loss_only": ("pnl_filter=loss",),
     **dict.fromkeys(("ticker", "instrument", "pair"), ("symbol", "symbols")),
     **dict.fromkeys(("tf", "interval"), ("timeframe", "timeframes")),
-    **dict.fromkeys(("bars", "count"), ("limit", "lookback")),
+    "bars": ("lookback", "window_bars", "limit"),
+    "count": ("limit", "lookback", "window_bars"),
     "fetch_limit": ("lookback",),
     "from": ("start",),
-    "to": ("end",),
+    **dict.fromkeys(("to", "until"), ("end", "as_of")),
+    # The same thing has two names in our own tools.
+    "as_of": ("end",),
+    "end": ("as_of",),
+    "lookback": ("window_bars",),
+    "window_bars": ("lookback",),
+    "entry": ("price",),
+    "price": ("entry",),
+    "query": ("search", "search_term"),
 }
 
 

@@ -6,7 +6,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from ..shared.schema import (
     DenoiseSpecInput,
+    DetailLiteral,
     TimeframeLiteral,
+    WordsText,
     reject_removed_field,
 )
 from ..utils.coercion import exact_integer
@@ -14,7 +16,9 @@ from ..utils.utils import validate_historical_range
 
 DEFAULT_LOOKBACK = 150
 MAX_LOOKBACK = 20_000
-PatternsDetailLiteral = Literal["compact", "standard", "summary", "full"]
+_SHOWN_ROWS = 3
+# The whole answer of mode=all had up to 59,000 tokens for one symbol. With 20 rows of each mode, it is about 8,000.
+_SHOWN_ROWS_OF_ALL_MODES = 20
 PatternModeLiteral = Literal["candlestick", "classic", "harmonic", "fractal", "elliott", "all"]
 
 
@@ -24,7 +28,7 @@ class PatternsDetectRequest(BaseModel):
     symbol: str
     timeframe: Optional[TimeframeLiteral] = None
     mode: PatternModeLiteral = "candlestick"
-    detail: PatternsDetailLiteral = "compact"
+    detail: DetailLiteral = "compact"
     lookback: Optional[int] = Field(
         None,
         ge=1,
@@ -58,8 +62,8 @@ class PatternsDetectRequest(BaseModel):
         description="Search the bars until this time (UTC), as if it were now.",
     )
     robust_only: bool = False
-    whitelist: Optional[str] = None
-    top_k: int = Field(3, ge=1)
+    whitelist: Optional[WordsText] = None
+    top_k: Optional[int] = Field(None, ge=1)
 
     @field_validator("symbol")
     @classmethod
@@ -75,7 +79,7 @@ class PatternsDetectRequest(BaseModel):
 
     denoise: DenoiseSpecInput = None
     config: Optional[Dict[str, Any]] = None
-    engine: Optional[str] = None
+    engine: Optional[WordsText] = None
 
     @field_validator("engine")
     @classmethod
@@ -92,6 +96,15 @@ class PatternsDetectRequest(BaseModel):
     series_time: Literal["string", "epoch"] = "string"
     include_completed: bool = False
     allow_partial: bool = True
+
+    @property
+    def shown_rows(self) -> Optional[int]:
+        """How many rows of each mode the answer lists, or None for all of them."""
+        if self.top_k is not None:
+            return self.top_k
+        if self.detail != "full":
+            return _SHOWN_ROWS
+        return _SHOWN_ROWS_OF_ALL_MODES if self.mode == "all" else None
 
     @model_validator(mode="after")
     def _validate_request(self) -> "PatternsDetectRequest":

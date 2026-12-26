@@ -389,7 +389,7 @@ def test_an_unknown_symbol_is_an_error(market):
     assert (answer["success"], answer["error_code"]) == (False, "symbol_not_found")
 
 
-@pytest.mark.parametrize("as_of, code", [("2099-01-01", "trade_idea_as_of_in_future"), ("soon", "trade_idea_invalid_as_of")])
+@pytest.mark.parametrize("as_of, code", [("2099-01-01", "future_date_range"), ("soon", "invalid_datetime")])
 def test_a_moment_that_is_not_in_the_past_is_refused(market, as_of, code):
     answer = run_trade_idea_compose(TradeIdeaComposeRequest(symbol="EURUSD", as_of=as_of))
 

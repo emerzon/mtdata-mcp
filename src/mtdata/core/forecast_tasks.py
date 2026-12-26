@@ -107,7 +107,13 @@ class ForecastTrainRequest(BaseModel):
     method: str = Field(..., description="Forecast method name (e.g. mlf_rf, sf_autoarima, skt_theta).")
     horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON)
     lookback: Optional[int] = Field(
-        None, ge=1, le=MAX_HISTORY_BARS, description="Bars to learn from: the newest ones, or the last ones of the time window.",
+        None,
+        ge=1,
+        le=MAX_HISTORY_BARS,
+        description=(
+            "Historical bars to learn from, the newest ones. By default all since start, or else 1,000 bars, five years "
+            "of weekly bars, or 100 to 300 monthly ones."
+        ),
     )
     as_of: Optional[str] = Field(
         None,
@@ -140,9 +146,8 @@ class ForecastTrainRequest(BaseModel):
     wait: bool = Field(
         False,
         description=(
-            "Wait for training to reach a terminal state and return the stored model. "
-            "One-shot CLI execution enables this automatically; persistent MCP, Web "
-            "API, and interactive CLI sessions default to background submission."
+            "Wait until the training has ended. By default the answer comes at once, and forecast_task_wait waits for "
+            "the model later."
         ),
     )
 
@@ -177,10 +182,7 @@ class ForecastTrainRequest(BaseModel):
 
 class ForecastTaskStatusRequest(BaseModel):
     task_id: str = Field(..., description="Task ID returned by forecast_train or auto-training.")
-    detail: DetailLevel = Field(
-        "compact",
-        description="Response detail level: 'compact' for summary fields or 'full' for expanded task details.",
-    )
+    detail: DetailLevel = "compact"
 
 
 class ForecastTaskCancelRequest(BaseModel):
@@ -193,7 +195,7 @@ _TaskDuration = Annotated[float, Field(ge=0.0, allow_inf_nan=False), BeforeValid
 class ForecastTaskCancelAllRequest(BaseModel):
     status_filter: Literal["all", "pending", "running"] = Field(
         "all",
-        description="Active task status to cancel. Defaults to all pending and running tasks.",
+        description="Which tasks to cancel: pending, running, or all of both.",
     )
     method: Optional[str] = Field(None, description="Optional method filter.")
     data_scope: Optional[str] = Field(None, description="Optional data_scope filter such as EURUSD_H1.")
@@ -209,30 +211,22 @@ class ForecastTaskWaitRequest(BaseModel):
         30.0,
         le=86_400.0,
         description=(
-            "Seconds to wait for a terminal task state. Default 30 is a short "
-            "poll, not a training budget; the maximum is 86400 (24 hours)."
+            "Seconds to wait for the end of the task. The default of 30 is a short look, not a time limit for the "
+            "training."
         ),
     )
-    detail: DetailLevel = Field(
-        "compact",
-        description="Response detail level: 'compact' for summary fields or 'full' for expanded task details.",
-    )
+    detail: DetailLevel = "compact"
 
 
 class ForecastModelsDeleteRequest(BaseModel):
     model_id: str = Field(..., description="Model ID in format method/data_scope/params_hash.")
     dry_run: bool = Field(
         True,
-        description=(
-            "Preview the exact model without deleting it. Set false only after "
-            "reviewing the preview."
-        ),
+        description="Show the model and its metadata without deleting it.",
     )
     confirm_model_id: Optional[str] = Field(
         None,
-        description=(
-            "Exact model ID confirmation required together with dry_run=false."
-        ),
+        description="The full model ID again. dry_run=false requires it, and deletes the model for good.",
     )
 
 
@@ -247,10 +241,7 @@ class ForecastModelsCleanupRequest(BaseModel):
         description="Optional adapter-family filter such as statsforecast or sktime.",
     )
     dry_run: bool = Field(True, description="Preview matching models without deleting them.")
-    detail: DetailLevel = Field(
-        "compact",
-        description="Response detail level: compact returns model IDs; full includes age and size fields.",
-    )
+    detail: DetailLevel = "compact"
     limit: Annotated[int, BeforeValidator(exact_integer)] = Field(
         500, ge=1, le=500, description="Most models to preview or delete at once.",
     )

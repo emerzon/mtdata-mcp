@@ -253,7 +253,6 @@ PARAM_HINTS = {
         "Inclusive end time. A date-only value includes the full UTC day, except "
         "session-based D1/W1/MN1 market-data windows use the broker calendar."
     ),
-    "search": "Case-insensitive search text used to filter returned rows.",
     "search_term": "Case-insensitive search text used to filter returned rows.",
     "category": "Category filter for catalog/listing tools.",
     "day_of_week": "Weekday filter (0-6 or Mon..Sun).",
@@ -263,7 +262,7 @@ PARAM_HINTS = {
         "Smooth the prices first: a method of denoise_list_methods such as kalman, or "
         "{\"method\":\"ema\",\"params\":{\"span\":10}}."
     ),
-    "include_incomplete": "Include the latest forming candle; defaults to false. Compact candle responses expose forming_candle_status=skipped and an inclusion hint when a forming bar is omitted; full detail also includes forming-candle counts and booleans.",
+    "include_incomplete": "Use the bar that is still forming, too.",
     "method": "Method/algorithm for this tool.",
     "adapter": "Optional forecast adapter-family filter, such as statsforecast or sktime.",
     "library": "Forecast library/group (e.g. native, statsforecast, sktime).",
@@ -299,8 +298,6 @@ PARAM_HINTS = {
     "position_ticket": "Filter history rows by the linked position ticket.",
     "deal_ticket": "Filter deal history by deal ticket.",
     "order_ticket": "Filter history by order ticket.",
-    "minutes_back": "Look back this many minutes from end/now instead of using start.",
-    "commission_bps_per_side": "Commission in basis points per fill, charged on entry and exit.",
     "robust_only": "Search only well-known candlestick patterns of two bars or more, such as engulfing.",
     "whitelist": "Candlestick patterns to search, separated by commas, such as doji,hammer. Needs mode=candlestick.",
     "universe": "Symbol scan universe: visible (fast default) or all (includes hidden tradable symbols and may be slower).",
@@ -312,7 +309,9 @@ PARAM_HINTS = {
     ),
     "label_on": "Barrier evaluation basis: close or high_low.",
     "min_ev": "Lowest average result of a TP/SL pair after costs, in the unit of mode.",
-    "min_edge": "Lowest win rate minus break-even rate of a TP/SL pair, among trades that reach a level.",
+    "min_edge": (
+        "Lowest edge_vs_breakeven of a TP/SL pair: its win rate minus the break-even rate, among trades that reach a level."
+    ),
     "min_kelly": "Lowest Kelly leverage of a TP/SL pair: position value per unit of equity, such as 1.",
     "data_scope": "Task data-scope filter.",
     "since_minutes": "Only include task/activity records newer than this many minutes.",
@@ -321,13 +320,11 @@ PARAM_HINTS = {
     "supports_ci": "Only methods with a range of their own, which custom targets need. Price ranges work with every method.",
     "supports_training": "Filter to methods that support background training.",
     "seed": "Random seed for reproducibility.",
-    "slippage_bps": "Slippage in basis points per fill, charged on entry and exit.",
     "candidate_filter": "TP/SL pairs to list: only viable ones, or all.",
     "preset": "TP/SL grid preset: scalp, intraday, swing, or position.",
     "option_type": "Option side filter: call, put, or both.",
     "min_open_interest": "Minimum option open interest filter.",
     "min_volume": "Minimum option volume filter.",
-    "maturity_days": "Time to expiry in days.",
     "spot": "Current underlying spot price.",
     "strike": "Option strike price.",
     "rebate": (
@@ -373,27 +370,45 @@ def spell_timeframe(value: Any) -> Any:
     return name if name in TIMEFRAME_MAP else value
 
 
-def _with_commas(value: Any) -> Any:
-    if isinstance(value, str) and value.lstrip().startswith("["):
-        try:
-            value = json.loads(value)  # Some clients write a list as JSON text.
-        except ValueError:
-            return value
-    if not isinstance(value, (list, tuple)):
-        return value
-    if not value:
-        raise ValueError("The list is empty. Name a symbol, or leave the argument out.")
-    return ",".join(map(str, value))
-
-
 def _as_list(value: Any) -> Any:
-    return [part.strip() for part in value.split(",") if part.strip()] if isinstance(value, str) else value
+    """Read values that are separated by commas, a list that a client wrote as JSON text, or a single number."""
+    if isinstance(value, str):
+        if value.lstrip().startswith("["):
+            try:
+                return json.loads(value)
+            except ValueError:
+                pass
+        return [part.strip() for part in value.split(",") if part.strip()]
+    return [value] if isinstance(value, (int, float)) and not isinstance(value, bool) else value
 
 
-# Callers name several symbols as a list or separated by commas. A tool gets the form that it works with.
-_ListOrText = Union[Annotated[List[str], Field(min_length=1)], str]
-SymbolsText = Annotated[str, BeforeValidator(_with_commas, json_schema_input_type=_ListOrText)]
-SymbolsList = Annotated[List[str], BeforeValidator(_as_list, json_schema_input_type=_ListOrText)]
+def _with_commas(value: Any) -> Any:
+    if isinstance(value, str) and not value.lstrip().startswith("["):
+        return value
+    values = _as_list(value)
+    if not isinstance(values, (list, tuple)):
+        return value
+    if not values:
+        raise ValueError("The list is empty. Name at least one, or leave the argument out.")
+    return ",".join(f"{item:.15g}" if isinstance(item, float) else str(item) for item in values)
+
+
+def _list_or_text(item: Any, fewest: Optional[int] = 1) -> Any:
+    return Union[Annotated[List[item], Field(min_length=fewest)], str]
+
+
+def several(item: Any, *, fewest: Optional[int] = 1) -> Any:
+    """The type of a list that callers can also write with commas, or as a single number."""
+    return Annotated[
+        List[item], Field(min_length=fewest),
+        BeforeValidator(_as_list, json_schema_input_type=_list_or_text(item, fewest)),
+    ]
+
+
+# Callers write several values as a list or separated by commas. A tool gets the form that it works with.
+WordsText = SymbolsText = Annotated[str, BeforeValidator(_with_commas, json_schema_input_type=_list_or_text(str))]
+NumbersText = Annotated[str, BeforeValidator(_with_commas, json_schema_input_type=_list_or_text(float))]
+SymbolsList = several(str)
 
 _TIMEFRAME_CHOICES = tuple(TIMEFRAME_MAP.keys())
 TimeframeLiteral = Annotated[Literal[_TIMEFRAME_CHOICES], BeforeValidator(spell_timeframe)]  # type: ignore

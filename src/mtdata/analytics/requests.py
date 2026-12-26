@@ -37,6 +37,7 @@ from mtdata.shared.schema import (
     normalize_required_symbol,
     reject_removed_cost_model,
     reject_removed_field,
+    several,
     validate_complete_time_window,
 )
 from mtdata.utils.coercion import (
@@ -108,9 +109,7 @@ class MarketMicrostructureRequest(BaseModel):
         gt=0,
         le=MAX_TRADING_MINUTES_BACK,
         description=(
-            "Look back this many minutes from end/now instead of using start. "
-            "Defaults to 60 when start/end are omitted. Maximum is "
-            f"{MAX_TRADING_MINUTES_BACK} minutes (20 years)."
+            "Look back this many minutes from end/now instead of using start. Defaults to 60 when start/end are omitted."
         ),
     )
     # In 15 markets, only BTCUSD had hours with more bid updates than this: 51% and 91% of the hours in two halves of
@@ -162,7 +161,9 @@ class TradeExecutionQualityRequest(BaseModel):
     benchmark_fallback: Literal["skip", "order_price"] = "skip"
     # A quote counts until the next one. On a demo account, 5 s left 18% of 610 fills without a quote, and 60 s none.
     quote_window_seconds: _Count = Field(60, ge=1, le=300)
-    markout_seconds: List[_Count] = Field(default_factory=lambda: [1, 5, 30])
+    markout_seconds: several(Annotated[int, Field(ge=1, le=3600), BeforeValidator(exact_integer)]) = Field(
+        default_factory=lambda: [1, 5, 30],
+    )
     min_sample: _Count = Field(30, ge=1)
     detail: DetailLiteral = "compact"
 
@@ -182,10 +183,7 @@ class TradeExecutionQualityRequest(BaseModel):
     @field_validator("markout_seconds")
     @classmethod
     def _markouts(cls, value: List[int]) -> List[int]:
-        normalized = sorted({int(item) for item in value})
-        if not normalized or normalized[0] <= 0 or normalized[-1] > 3600:
-            raise ValueError("markout_seconds must contain values from 1 to 3600")
-        return normalized
+        return sorted(set(value))
 
     @model_validator(mode="after")
     def _window(self) -> "TradeExecutionQualityRequest":
@@ -505,8 +503,12 @@ class PortfolioRiskDecomposeRequest(BaseModel):
             f"and at most {MAX_LOOKBACK:,}."
         ),
     )
-    horizon_bars: List[_Count] = Field(default_factory=lambda: [1, 5])
-    confidence: List[_Real] = Field(default_factory=lambda: [0.95, 0.99])
+    horizon_bars: several(Annotated[int, Field(ge=1, le=50), BeforeValidator(exact_integer)]) = Field(
+        default_factory=lambda: [1, 5],
+    )
+    confidence: several(Annotated[float, Field(gt=0.5, lt=1.0), BeforeValidator(_require_finite_real)]) = Field(
+        default_factory=lambda: [0.95, 0.99],
+    )
     method: Literal["filtered_historical", "bootstrap_historical"] = Field(
         default="filtered_historical",
         description=(
@@ -520,8 +522,8 @@ class PortfolioRiskDecomposeRequest(BaseModel):
         DEFAULT_VOLATILITY_HALF_LIFE,
         gt=1.0,
         description=(
-            "EWMA volatility half-life in bars of the requested timeframe. "
-            "Applies only to method=filtered_historical."
+            "EWMA volatility half-life in bars of the requested timeframe. Used only by method=filtered_historical; omit it "
+            "for bootstrap_historical."
         ),
     )
     simulations: _Count = Field(
@@ -536,21 +538,10 @@ class PortfolioRiskDecomposeRequest(BaseModel):
     allow_partial: bool = False
     detail: DetailLiteral = "compact"
 
-    @field_validator("horizon_bars")
+    @field_validator("horizon_bars", "confidence")
     @classmethod
-    def _horizons(cls, value: List[int]) -> List[int]:
-        out = sorted({int(item) for item in value})
-        if not out or out[0] < 1 or out[-1] > 50:
-            raise ValueError("horizon_bars must contain values from 1 to 50")
-        return out
-
-    @field_validator("confidence")
-    @classmethod
-    def _confidence(cls, value: List[float]) -> List[float]:
-        out = sorted({float(item) for item in value})
-        if not out or any(not math.isfinite(item) or not 0.5 < item < 1.0 for item in out):
-            raise ValueError("confidence values must satisfy 0.5 < confidence < 1")
-        return out
+    def _in_order(cls, value: List[float]) -> List[float]:
+        return sorted(set(value))
 
     @model_validator(mode="after")
     def _historical_ewma_unused(self) -> "PortfolioRiskDecomposeRequest":
@@ -573,8 +564,10 @@ class MarketRelativeStrengthRequest(BaseModel):
     group: Optional[str] = None
     universe: Literal["visible", "all"] = "visible"
     timeframe: TimeframeLiteral = "H1"
-    horizons: List[_Count] = Field(default_factory=lambda: [5, 20, 60])
-    weights: List[_Real] = Field(default_factory=lambda: [0.2, 0.3, 0.5])
+    horizons: several(Annotated[int, Field(ge=1, le=2_000), BeforeValidator(exact_integer)]) = Field(
+        default_factory=lambda: [5, 20, 60],
+    )
+    weights: several(_NonnegativeReal) = Field(default_factory=lambda: [0.2, 0.3, 0.5])
     volatility_lookback: _Count = Field(60, ge=10, le=2_000)
     benchmark: Optional[str] = None
     max_symbols: _Count = Field(100, ge=2, le=500)
@@ -632,10 +625,6 @@ class MarketRelativeStrengthRequest(BaseModel):
             raise ValueError("horizons must not contain duplicates")
         self.horizons = [horizon for horizon, _ in pairs]
         self.weights = [weight for _, weight in pairs]
-        if not self.horizons or self.horizons[0] < 1 or self.horizons[-1] > 2_000:
-            raise ValueError("horizons must contain values from 1 to 2000")
-        if any(float(item) < 0 or not math.isfinite(float(item)) for item in self.weights):
-            raise ValueError("weights must be finite and non-negative")
         scale = max(self.weights)
         if scale <= 0:
             raise ValueError("weights must sum to a positive value")

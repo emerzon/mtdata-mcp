@@ -87,20 +87,17 @@ _ERROR_GUIDANCE: Dict[str, Dict[str, Any]] = {
             "Increase the lookback, request more bars, or use a longer timeframe."
         ),
     },
-    "report_end_in_future": {
-        "remediation": (
-            "Set end to an ISO 8601 timestamp at or before the current UTC time."
-        ),
-        "related_tools": ["report_generate"],
+    "no_data": {
+        "remediation": "Choose a period in which the symbol was traded, or leave it out for the newest bars.",
+    },
+    "stale_data": {
+        "remediation": "Try again in a few seconds.",
+    },
+    "future_date_range": {
+        "remediation": "Choose a time at or before the current one, in UTC.",
     },
     "invalid_date_range": {
-        "remediation": "Set start to a timestamp earlier than or equal to end.",
-    },
-    "trade_idea_as_of_in_future": {
-        "remediation": (
-            "Pass an as_of timestamp in UTC that is not in the future."
-        ),
-        "related_tools": ["trade_idea_compose", "forecast_generate"],
+        "remediation": "Choose a start that lies before the end.",
     },
     "invalid_datetime": {
         "remediation": (
@@ -167,7 +164,6 @@ _ERROR_GUIDANCE: Dict[str, Dict[str, Any]] = {
     },
 }
 
-_CANONICAL_DATE_RANGE_MESSAGE = "start must be before or equal to end."
 _GUIDANCE_KEYS = {
     "remediation",
     "related_tools",
@@ -189,17 +185,30 @@ _METHOD_ERROR_CODES = frozenset(
 )
 
 
-# The text of an error says more than a code that only names the tool. Some exceptions pass many handlers.
+# The text of an error says more than a code that only names the tool. Some exceptions pass many handlers. The loader
+# of history begins with "No data is available for" if a period has no bars, and with "No data is available yet for" if
+# the terminal has quotes of that time, but no bars yet.
 _CODE_OF_TEXT = (
     ("mtdata loads at most", "history_request_too_large"),
     ("that MT5 keeps", "mt5_clock_error"),
     ("Invalid as_of time", "invalid_datetime"),
+    ("as_of must be a valid", "invalid_datetime"),
     ("Could not parse date", "invalid_datetime"),
+    ("Could not parse historical datetime", "invalid_datetime"),
+    ("start and end must be parseable", "invalid_datetime"),
+    ("start must be before or equal to end", "invalid_date_range"),
+    ("start must be earlier than end", "invalid_date_range"),
+    (" is in the future; ", "future_date_range"),
+    ("must not be in the future", "future_date_range"),
+    ("No data is available yet for", "stale_data"),
+    ("No data is available for", "no_data"),
 )
+_WITH_ADVICE = frozenset({
+    "future_date_range", "invalid_date_range", "invalid_datetime", "mt5_clock_error", "no_data", "stale_data",
+})
 _CODE_OF_TEXT_IF_GENERIC = (
     ("Invalid method:", "invalid_method"),
     ("Feature-bearing forecasts require", "feature_consumption_unsupported"),
-    ("as_of must be a valid", "invalid_datetime"),
     ("does not support stored model", "invalid_input"),
 )
 # How mtdata words that an argument is wrong, such as "tests must contain ..." or "ensemble applies only to ...".
@@ -387,6 +396,20 @@ def _error_payload_text(value: Any) -> list[str]:
     return []
 
 
+def _code_of_text(text: str, code: str) -> str:
+    """The exact code if the words of an error name one, or else the one that the tool gave."""
+    if code == "order_send_ambiguous":  # The order may be out, whatever failed after it.
+        return code
+    return next((exact for words, exact in _CODE_OF_TEXT if words in text), code)
+
+
+def _is_better_advice(exact: str, code: str, operation: str) -> bool:
+    """Whether the advice for the code that the text names replaces that of the tool, which keeps it for a code of its own."""
+    return exact in _WITH_ADVICE and exact != code and not (
+        exact != "mt5_clock_error" and operation and code.startswith(f"{operation}_")
+    )
+
+
 def _canonical_error_code(
     payload: Dict[str, Any],
     current_code: str,
@@ -402,9 +425,8 @@ def _canonical_error_code(
         and normalized_code == f"{normalized_operation}_error"
     )
     text = str(payload.get("error"))
-    for words, code in _CODE_OF_TEXT:
-        if words in text:
-            return code
+    if not payload.get("order_sent") and (exact := _code_of_text(text, normalized_code)) != normalized_code:
+        return exact
     if normalized_code == "invalid_date":
         return "invalid_datetime"
     if normalized_code.endswith(_WRONG_INPUT_CODES):
@@ -451,21 +473,6 @@ def _canonical_error_code(
     )
     if symbol_failure:
         return "symbol_not_found"
-    if any(
-        phrase in evidence
-        for phrase in (
-            "start_datetime must be before end_datetime",
-            "start must be before end",
-            "start must be before or equal to end",
-        )
-    ):
-        return "invalid_date_range"
-    if (
-        normalized_operation == "report_generate"
-        and "in the future" in evidence
-        and "end" in evidence
-    ):
-        return "report_end_in_future"
     return "invalid_input" if _BLAMES_AN_ARGUMENT.match(text) else current_code
 
 
@@ -506,14 +513,10 @@ def normalize_error_payload(
     )
     # Advice for a general code does not fit the exact one that was found in the message.
     outdated_guidance = error_code != original_error_code and (
-        error_code == "mt5_clock_error"
+        _is_better_advice(_code_of_text(error_text, ""), original_error_code.lower(), operation_value.lower())
         or original_error_code.lower() in {*_GENERIC_ERROR_CODES, f"{operation_value.lower()}_error"}
     )
     rid = str(out.get("request_id") or "").strip() or (request_id or new_request_id())
-
-    normalized_error = str(error_text)
-    if error_code == "invalid_date_range":
-        normalized_error = _CANONICAL_DATE_RANGE_MESSAGE
 
     if not str(out.get("remediation") or "").strip():
         suggestion = out.get("suggestion")
@@ -528,7 +531,7 @@ def normalize_error_payload(
 
     normalized: Dict[str, Any] = {
         "success": False,
-        "error": normalized_error,
+        "error": error_text,
         "error_code": error_code,
         "request_id": rid,
     }
@@ -569,17 +572,20 @@ def build_error_payload(
     example: Optional[str] = None,
     documentation: Optional[str] = None,
 ) -> Dict[str, Any]:
+    exact = _code_of_text(str(message), str(code))
+    if _is_better_advice(exact, str(code), str(operation or "")):
+        remediation = related_tools = valid_values = example = documentation = None
     payload: Dict[str, Any] = {
         "success": False,
         "error": str(message),
-        "error_code": str(code),
+        "error_code": exact,
         "request_id": request_id or new_request_id(),
     }
     if operation:
         payload["operation"] = str(operation)
     _apply_error_guidance(
         payload,
-        code=str(code),
+        code=exact,
         operation=operation,
         remediation=remediation,
         related_tools=related_tools,
