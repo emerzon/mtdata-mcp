@@ -9,7 +9,9 @@ describe('the connection in the toolbar', () => {
   it.each([
     [new Failure(503, answers.not_ready), 'MT5 not ready', /no connection to the broker/],
     [new Failure(503, '<html>Service unavailable</html>'), 'API down', /^No answer from the API\. Does mtdata-webapi run/],
-    [new Failure(401, { success: false, error: 'Missing or invalid API token' }), 'API down', /^Missing or invalid API token/],
+    [new Failure(500, { success: false, error: 'Something broke.' }), 'API down', /^Something broke\. Does mtdata-webapi run/],
+    [new Failure(401, { success: false, error: 'Missing or invalid API token.' }), 'No access', /^Missing or invalid API token\. Enter the token of the server/],
+    [new Failure(403, { success: false, error: 'Remote API access requires WEBAPI_AUTH_TOKEN.' }), 'No access', /^Remote API access/],
   ])('says after %j what is wrong', async (ready, label, reason) => {
     serve({ ready })
     renderPage(<ConnectionStatus />)

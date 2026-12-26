@@ -170,7 +170,7 @@ sent then. If the server cannot tell yet, the message stays, and you can ask onc
 | “No commission is charged …” | mtdata learns it from your past deals in the symbol, and found none. Enter what your broker charges in **Idea**, or in **Backtest** under **Advanced Options**. |
 | “Live is off …” | You have switched the updates off, and this browser remembers that. Open **Lines** and switch **Live** on. |
 | “… cannot be shown” | Press **Try again**. If that does not help, a stored setting can be the cause: the message has a button that deletes all settings of this page, also your watchlist. |
-| API asks for a token | Set `WEBAPI_AUTH_TOKEN` in `.env`, restart `mtdata-webapi`, then enter the same value in **Auth**. |
+| “No access”, or a message about a token | Enter the `WEBAPI_AUTH_TOKEN` of the server in **Auth**, after each reload of the page. If the server has none yet, set one in `.env` and restart `mtdata-webapi`. |
 
 More HTTP detail lives in [WEB_API.md](WEB_API.md). What the UI covers versus
 omits is listed for contributors in [WEBUI_TOOL_COVERAGE.md](WEBUI_TOOL_COVERAGE.md).
