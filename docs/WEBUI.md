@@ -145,7 +145,9 @@ this**, even if you close the panel meanwhile. The form is back at preview then.
 If the answer gets lost, your order may have been carried out all the same. Look at your
 positions and orders first, then press **Ask again** on the same day. The server says what
 became of the request, and does not carry it out twice. A request that never arrived is
-sent then. If the server cannot tell yet, the message stays, and you can ask once more.
+sent then. If the server cannot tell yet, the message stays, and you can ask once more. The page
+keeps to the same key when you send the same order again, so that it cannot go out twice. If you
+are sure that it was not carried out, enter a text of your own under **idempotency_key** first.
 
 ### Do not run these from the browser
 
