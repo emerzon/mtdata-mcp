@@ -374,7 +374,8 @@ List the methods of `dimred`, such as PCA, with their settings, defaults and mea
 ### Forecasting
 
 #### `GET /api/methods`
-List available forecasting models and their requirements.
+List available forecasting models, their requirements, and their `params`. A parameter with `choices`, such as
+`trend` of `ets`, takes no other values.
 
 - **Query Params:** `detail` (`compact` | `standard` | `summary` | `full`,
   default `compact`).

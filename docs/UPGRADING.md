@@ -233,7 +233,8 @@ day, month, or year that it names; "Dec 4" used to be its first moment. Dates wi
   and a few others took the clock of the PC. `data_as_of` of scans, and `period_end` of correlation and
   cointegration, are now the end of the last bar, as in all other tools, and no longer its beginning.
   **Units** are in the names: `_pct` means percent, and 1.0 is 1%.
-- **Warnings** have a `code` only if a program may have to react. "data_warning" is gone.
+- **Warnings** have a `code` only if a program may have to react, or may want to leave them out, such as
+  `indicators_include_forming_bar` for a candle that has not closed. "data_warning" is gone.
 - **Quotes** are usable for 60 seconds instead of 10; `usable_for_live_trading` follows that.
 - **Failures** can be told apart. Over MCP, `isError` is true whenever `success` is false, also for a
   blocked preview. On the command line, status 2 means that the command itself is wrong, and 1
@@ -278,7 +279,8 @@ before. Those of the order tools are [above](#fields-of-the-order-tools).
 **Routes of the Web API.** The headlines of `GET /api/session-strip` have a route of their own,
 `GET /api/news`. `GET /api/pivots` takes D1 without a `timeframe`, not H1. Names that a route does not
 know are refused, and so is a forecast with `async_mode=true` without your token. If you have not set
-one, the API answers only [requests that name this computer](WEB_API.md#authentication).
+one, the API answers only [requests that name this computer](WEB_API.md#authentication). `GET /health` also
+names the version now, so let a monitor look for `"status":"ok"` and not for the whole answer.
 
 ## Once after the update
 
