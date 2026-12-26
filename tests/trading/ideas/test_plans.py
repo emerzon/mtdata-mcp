@@ -262,7 +262,7 @@ def test_a_hidden_symbol_is_shown_only_for_the_plan(market, monkeypatch):
     assert (visible, symbol.visible) == ([False], False)
 
 
-def test_the_value_of_a_hidden_symbol_is_read_once_it_is_shown(market, monkeypatch):
+def test_the_value_of_a_hidden_symbol_is_read_once_it_has_a_quote(market, monkeypatch):
     """Without tick values, the past deals would be worth nothing, and the commission would count as unknown."""
     market.commission = 5.5
     market.traded("2026-12-20 10:00", 1.0)
@@ -271,7 +271,7 @@ def test_the_value_of_a_hidden_symbol_is_read_once_it_is_shown(market, monkeypat
 
     def without_values(name):
         info = read(name)
-        if info is not None and not info.visible:
+        if info is not None and not info.bid:
             vars(info).update(dict.fromkeys(names, 0.0))
         return info
 

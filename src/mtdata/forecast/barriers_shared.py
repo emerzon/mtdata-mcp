@@ -345,9 +345,9 @@ def _live_reference_time_context(symbol: str, *, now_epoch: Optional[float] = No
 
 def _learned_commission(symbol: str) -> Optional[float]:
     """What this account has paid per fill in the symbol, in basis points. None if it has never traded it."""
-    from ..utils.mt5 import mt5, symbol_history_guard
+    from ..utils.mt5 import _symbol_ready_guard, mt5
 
-    with symbol_history_guard(symbol):  # MetaTrader does not tell what a hidden symbol is worth.
+    with _symbol_ready_guard(symbol):  # MetaTrader may not know what a hidden symbol is worth before its first quote.
         return learned_commission_bps(mt5.account_info(), symbol, mt5.symbol_info(symbol), mt5)
 
 
