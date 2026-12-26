@@ -49,6 +49,16 @@ def test_a_commission_that_nobody_knows_is_not_mentioned(broker):
         }
 
 
+def test_an_order_that_only_makes_a_position_smaller_names_no_commission(monkeypatch):
+    """It opens nothing, so what opening and closing cost would be too much."""
+    broker = Broker(netting=True).add().install(monkeypatch)
+    broker.commission = 3.5
+    broker.traded("2026-12-10 10:00", 12.0)
+    broker.open(BUY, 0.5, sl=1.095, tp=1.11)
+    answer = json_answer("trade_place", symbol="EURUSD", volume=0.2, order_type="SELL")
+    assert answer["position_effect"] == "reduces" and "candidate_risk" not in answer
+
+
 def test_a_live_order_does_not_wait_for_the_deals_of_a_year(broker, monkeypatch):
     read = []
     monkeypatch.setattr(trade_costs, "account_commission_bps", lambda *_: read.append("deals") or 0.3)

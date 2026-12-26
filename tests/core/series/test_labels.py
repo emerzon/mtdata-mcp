@@ -145,7 +145,9 @@ def test_bars_without_a_spread_are_named(market):
     """The lowest spread of four hours of EURUSD is zero, so the trades seemed to have paid one."""
     market = market()
     market.trade("EURUSD", "H4", days=400, spread=0)
-    assert "The bars hold no spread, so none is charged." in texts(_ask(timeframe="H4"))
+    answer = _ask(timeframe="H4")
+    assert "The bars hold no spread, so none is charged." in texts(answer)
+    assert "without a spread (95% range" in answer["verdict"] and "avg_lowest_spread_pct" not in answer["summary"]
     assert "hold no spread" not in texts(_ask(timeframe="H4", spread_bps=0))
 
 
