@@ -266,10 +266,13 @@ class SQLiteIdempotencyStore:
 
 
 def create_default_idempotency_store() -> SQLiteIdempotencyStore:
-    """Create the durable store configured for all trading transports."""
-    path = os.getenv("MTDATA_TRADE_IDEMPOTENCY_DB") or str(_DEFAULT_DATABASE_PATH)
+    """Create the durable store configured for all trading transports.
+
+    A relative path has to be the same file for all of them, wherever they were started.
+    """
+    path = Path(os.getenv("MTDATA_TRADE_IDEMPOTENCY_DB") or _DEFAULT_DATABASE_PATH).expanduser()
     ttl_seconds = get_float_env(
         "MTDATA_TRADE_IDEMPOTENCY_TTL_SECONDS",
         _DEFAULT_TTL_SECONDS,
     )
-    return SQLiteIdempotencyStore(path, ttl_seconds=max(ttl_seconds, 1.0))
+    return SQLiteIdempotencyStore(_DEFAULT_DATABASE_PATH.parent / path, ttl_seconds=max(ttl_seconds, 1.0))

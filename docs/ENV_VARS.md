@@ -263,7 +263,7 @@ Trainings that `forecast_train` and `forecast_generate --async-mode true` start,
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `MTDATA_ORDER_MAGIC` | `234000` | Magic number stamped on all orders placed by mtdata. Change this to distinguish mtdata orders from orders placed by other EAs or scripts on the same account. |
-| `MTDATA_TRADE_IDEMPOTENCY_DB` | `~/.mtdata/trade_idempotency.sqlite3` | SQLite database with the idempotency keys of `trade_place`, `trade_modify` and `trade_close`. All CLI and server processes that can reach the same MT5 account should use the same path. A key belongs to one account (login and server), so several accounts can share the file. It is opened when a live request brings the first key; if that fails, only requests with a key are refused. |
+| `MTDATA_TRADE_IDEMPOTENCY_DB` | `~/.mtdata/trade_idempotency.sqlite3` | SQLite database with the idempotency keys of `trade_place`, `trade_modify` and `trade_close`. All CLI and server processes that can reach the same MT5 account should use the same path. A relative path starts in `~/.mtdata`. A key belongs to one account (login and server), so several accounts can share the file. It is opened when a live request brings the first key; if that fails, only requests with a key are refused. |
 | `MTDATA_TRADE_IDEMPOTENCY_TTL_SECONDS` | `86400` | How long keys keep the answer to their request. Keys of interrupted requests do not expire, because the broker may have carried them out. |
 
 ---
