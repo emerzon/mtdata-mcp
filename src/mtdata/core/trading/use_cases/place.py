@@ -14,6 +14,7 @@ from mtdata.core.trading.book import EndCall, find_open
 from mtdata.core.trading.execution import _modify_pending_order, _modify_position
 from mtdata.core.trading.gateway import create_trading_gateway
 from mtdata.core.trading.idempotency import TradeIdempotencyStoreProtocol
+from mtdata.core.trading.orders import _TRADE_DECISION_LOCK
 from mtdata.core.trading.prepare import OrderPlan, level_distances, refusal
 from mtdata.core.trading.requests import TradePlaceRequest
 from mtdata.core.trading.use_cases.common import (
@@ -114,7 +115,8 @@ def _place(
     elif request.dry_run:
         answer = _describe(plan_order(**order), request)
     elif pending:
-        answer = _compare_with_broker(place_pending_order(**order, tag=mark), gateway)
+        with _TRADE_DECISION_LOCK:  # The next order has to count this one, so the terminal has to show it first.
+            answer = _compare_with_broker(place_pending_order(**order, tag=mark), gateway)
     else:
         answer = _close_if_unprotected(place_market_order(**order, tag=mark), request, close_positions)
     answer = _standardize_trade_operation_payload(
@@ -214,10 +216,10 @@ def _describe(plan: OrderPlan, request: TradePlaceRequest) -> Dict[str, Any]:
 
 
 def _compare_with_broker(answer: Dict[str, Any], gateway: Any) -> Dict[str, Any]:
-    """Show the levels that the broker keeps for a pending order. It must not wait without the stop loss that it was to have."""
-    wanted = {name: answer[name] for name in ("stop_loss", "take_profit") if answer.get(name)}
-    if not answer.get("success") or not wanted:
+    """Show a pending order as the broker keeps it. It must not wait without the stop loss that it was to have."""
+    if not answer.get("success"):
         return answer
+    wanted = {name: answer[name] for name in ("stop_loss", "take_profit") if answer.get(name)}
     mt5, ticket = create_trading_gateway(gateway), answer["ticket"]
     kind, row = _find_placed(mt5, ticket)
     if row is not None and "stop_loss" in wanted and not row.sl:
@@ -227,9 +229,10 @@ def _compare_with_broker(answer: Dict[str, Any], gateway: Any) -> Dict[str, Any]
         if row is None or not row.sl:
             return _cancel_without_stop(answer, mt5, kind, row, why)
     if row is None:
-        _add_warning(answer, "levels_not_checked", (
-            "The terminal does not show the order yet, so nobody knows whether the broker keeps its stop and target."
-        ))
+        if wanted:
+            _add_warning(answer, "levels_not_checked", (
+                "The terminal does not show the order yet, so nobody knows whether the broker keeps its stop and target."
+            ))
         return answer
     if kind == "positions":
         answer.update(order_status="filled", fill_status="filled", price=row.price_open)

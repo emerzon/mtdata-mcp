@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from mtdata.core.trading import execution, orders
+from mtdata.core.trading.use_cases import place as place_order
 from tests.trading._broker import BUY, close, modify, place
 
 
@@ -44,6 +45,27 @@ def test_an_order_and_a_wider_stop_do_not_use_the_same_room(broker, limits, paus
         assert pool.submit(close, ticket=waiting, target="pending").result(timeout=10)["success"] is True
         go_on.set()
     assert early.result()["success"] is True and late.result()["guardrail_rule"] == "wallet_risk"
+
+
+def test_an_order_waits_until_the_terminal_shows_the_one_before(broker, limits, monkeypatch):
+    """The list can be a moment behind the broker. Both orders were accepted then, because the second did not count the first."""
+    def look(*arguments, look=place_order._find_placed):
+        looking.set()
+        assert go_on.wait(10)
+        return look(*arguments)
+
+    looking, go_on, broker.lag = threading.Event(), threading.Event(), 0.5
+    monkeypatch.setattr(place_order, "_find_placed", look)
+    limits(MAX_TOTAL_EXPOSURE_LOTS="0.15")
+    order = {"order_type": "BUY_LIMIT", "price": 1.09, "stop_loss": 1.085}
+    with ThreadPoolExecutor() as pool:
+        first = pool.submit(place, **order)
+        assert looking.wait(10)
+        second = pool.submit(place, **order)
+        with pytest.raises(TimeoutError):
+            second.result(timeout=0.2)
+        go_on.set()
+    assert first.result()["success"] is True and second.result()["guardrail_rule"] == "account_risk"
 
 
 def test_what_others_have_changed_while_a_request_waited_for_its_turn_counts(broker, pause):

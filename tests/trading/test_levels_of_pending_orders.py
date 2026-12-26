@@ -91,6 +91,10 @@ def test_an_order_that_is_filled_at_once_is_not_called_waiting(broker, takes_lev
     assert actions(broker) == (["PENDING"] if takes_levels else ["PENDING", "SLTP"])
 
 
-def test_an_order_without_levels_is_not_read_again(broker):
-    answer = place(order_type="BUY_LIMIT", price=1.09, require_stop_loss=False)
-    assert (answer["success"], answer["stop_loss"], len(broker.sent)) == (True, None, 1)
+@pytest.mark.parametrize("lag, filled, status", [(0.0, False, "working"), (0.0, True, "filled"), (60.0, False, "working")])
+def test_an_order_without_levels_is_read_back_as_well(broker, lag, filled, status):
+    """It was called working although the market had taken it at once. Without levels there is nothing to warn of."""
+    broker.lag, broker.on_send = lag, lambda _request: broker.fill(1001) if filled else None
+    answer = place(order_type="SELL_LIMIT", price=1.1002, require_stop_loss=False)
+    assert (answer["success"], answer["order_status"], answer["stop_loss"], len(broker.sent)) == (True, status, None, 1)
+    assert "levels_not_checked" not in codes(answer)
