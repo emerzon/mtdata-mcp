@@ -230,7 +230,7 @@ def trade_distribution(returns: np.ndarray) -> Dict[str, Any]:
         rows[outcome] = {"count": len(values)}
         if outcome != "breakeven":
             rows[outcome].update(
-                avg_return=float(values.mean()), max=float(values.max()), min=float(values.min())
+                avg_return_pct=percent(values.mean()), max_return_pct=percent(values.max()), min_return_pct=percent(values.min()),
             )
     return rows
 

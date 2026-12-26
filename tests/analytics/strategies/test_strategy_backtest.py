@@ -201,6 +201,22 @@ def test_the_answer_begins_with_how_sure_it_is_and_has_each_figure_once():
     assert signal["fast_ma"] == round(signal["fast_ma"], 6)
 
 
+def test_every_return_says_whether_it_is_in_percent():
+    full = _run(Broker(bars_from(random_walk(400)), spread_bps=1.0), lookback=300, detail="full")
+    names = set()
+
+    def collect(value):
+        for name, item in value.items() if isinstance(value, dict) else enumerate(value):
+            names.add(str(name))
+            if isinstance(item, (dict, list)):
+                collect(item)
+
+    collect(full)
+    returns = {name for name in names if "return" in name}
+    assert {"return_net", "avg_return_pct", "net_return_pct"} <= returns
+    assert not {name for name in returns if not name.endswith("_pct")} - set(full["units"])
+
+
 def test_a_rule_that_proves_itself_shows_how_much_to_stake():
     rng = np.random.default_rng(4)
     waves = 100 * np.exp(0.05 * np.sin(np.arange(3_200) / 14) + rng.normal(0, 0.01, 3_200))

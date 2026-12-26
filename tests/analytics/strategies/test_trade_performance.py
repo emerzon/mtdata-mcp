@@ -240,7 +240,7 @@ def test_months_add_up_to_the_whole_result():
 
 def test_the_distribution_groups_trades_by_outcome():
     rows = trade_distribution(np.array([0.02, 0.04, -0.01, 0.0]))
-    assert rows["winning"] == {"count": 2, "avg_return": pytest.approx(0.03), "max": 0.04, "min": 0.02}
+    assert rows["winning"] == {"count": 2, "avg_return_pct": 3.0, "max_return_pct": 4.0, "min_return_pct": 2.0}
     assert rows["losing"]["count"] == 1
     assert rows["breakeven"] == {"count": 1}
     assert "losing" not in trade_distribution(np.array([0.1]))

@@ -479,8 +479,8 @@ non-nominal. `detail=full` places the basis and measured ages under
   as sufficient execution evidence.
 - Historical bars, forecasts, volatility estimates, and research backtests do
   not publish this execution-sounding boolean. Use `history_policy_ok`,
-  `direction_actionable` or `signal_status`, and `usage` for their respective
-  contracts, then obtain a current quote before execution.
+  `direction_actionable`, and `usage` for their respective contracts, then
+  obtain a current quote before execution.
 - Forecast optimizers that explicitly gate candidate viability may require both
   model-history and reference-quote readiness. Probability forecasts remain
   research outputs: they expose `execution_blockers` when an input fails but do
