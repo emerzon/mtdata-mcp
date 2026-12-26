@@ -13,6 +13,7 @@ import pytest
 
 from mtdata.bootstrap.runtime import WebApiRuntimeSettings
 from mtdata.core import web_api
+from mtdata.core.trading.use_cases.keys import shared_store
 from tests._terminal import utc
 from tests.trading._broker import LOST, Broker
 from tests.trading.ideas._market import add_bars
@@ -21,7 +22,7 @@ from ._broker import local_client
 
 ANSWERS = Path(__file__).parents[3] / "webui" / "src" / "test" / "answers.json"
 ORDER = {"symbol": "EURUSD", "volume": 0.1, "order_type": "BUY", "stop_loss": 1.09, "take_profit": 1.12}
-CHART = {"symbol": "EURUSD", "timeframe": "H1", "timestamp_format": "epoch"}
+CHART = {"symbol": "EURUSD", "timeframe": "H1", "timestamp_format": "epoch", "allow_stale": True}
 # Minutes, hours and days, with moves that fit to each other.
 BARS = {1: (6_000, 0.00012), 16385: (2_200, 0.001), 16388: (1_200, 0.002), 16408: (400, 0.004)}
 
@@ -46,9 +47,7 @@ def outline(value: Any) -> Any:
 @pytest.fixture
 def ask(monkeypatch):
     """Ask the API as the page does, on a made-up broker whose clock stands still."""
-    from mtdata.core.trading.use_cases import keys
-
-    keys.shared_store().clear()
+    shared_store().clear()
     monkeypatch.setattr(web_api, "_get_api_access_runtime_settings", lambda: WebApiRuntimeSettings(auth_token="secret"))
     client = local_client(headers={"Authorization": "Bearer secret"})
 
@@ -106,16 +105,14 @@ def _open_market(broker: Broker, ask: Any) -> dict[str, Any]:
     }
 
 
-def _closed_market(ask: Any, monkeypatch: Any) -> dict[str, Any]:
-    """Sunday noon. The last quote came on Friday evening."""
-    friday = "2026-12-18 21:59:59"
-    broker = _with_bars(Broker(friday).add(last_quote=friday))
-    broker.now = utc("2026-12-20 12:00")
+def _without_new_quotes(ask: Any, monkeypatch: Any, name: str, last_quote: str, now: str, bars: int) -> dict[str, Any]:
+    broker = _with_bars(Broker(last_quote).add(last_quote=last_quote))
+    broker.now = utc(now)
     broker.install(monkeypatch)
     return {
-        "history_closed": ask("history", limit=120, include_incomplete=False, **CHART),
-        "tick_closed": ask("tick", symbol="EURUSD"),
-        "radar_closed": ask("radar", symbols="EURUSD", timeframe="D1"),
+        f"history_{name}": ask("history", limit=bars, include_incomplete=False, **CHART),
+        f"tick_{name}": ask("tick", symbol="EURUSD"),
+        f"radar_{name}": ask("radar", symbols="EURUSD", timeframe="D1"),
     }
 
 
@@ -134,6 +131,8 @@ def _orders(broker: Broker, ask: Any) -> dict[str, Any]:
     broker.replies = [LOST]
     body = {"arguments": {**ORDER, "dry_run": False}, "confirm": True}
     answers["order_unclear"] = ask("tools/trade_place/invoke", body=body, key="b")
+    shared_store().reserve("c")  # The first request with this key has not ended.
+    answers["order_running"] = ask("tools/trade_place/invoke", body=body, key="c", status=409)
     return answers
 
 
@@ -142,7 +141,9 @@ def test_the_page_is_tested_with_the_answers_that_it_gets(monkeypatch, ask):
     answers = {**_open_market(broker, ask), **_orders(broker, ask)}
     broker.connected = False
     answers["not_ready"] = ask("ready", status=503)
-    answers |= _closed_market(ask, monkeypatch)
+    # A weekend, and an open market in which nobody trades.
+    answers |= _without_new_quotes(ask, monkeypatch, "closed", "2026-12-18 21:59:59", "2026-12-20 12:00", bars=120)
+    answers |= _without_new_quotes(ask, monkeypatch, "quiet", "2026-12-22 13:50:00", "2026-12-22 14:00", bars=2)
     recorded = json.loads(ANSWERS.read_text(encoding="utf-8")) if ANSWERS.exists() else {}
     changed = [name for name in {**answers, **recorded} if outline(answers.get(name)) != outline(recorded.get(name))]
     if changed:
