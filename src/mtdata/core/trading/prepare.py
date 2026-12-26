@@ -11,7 +11,11 @@ from typing import Any, Collection, Dict, List, Optional
 from ...bootstrap.settings import trade_guardrails_config
 from ...shared.market_units import forex_points_per_pip
 from ...utils.coercion import coerce_optional_bool, exact_integer, round_finite
-from ...utils.freshness import QUOTE_ORDER_MAX_AGE_SECONDS, format_age_seconds
+from ...utils.freshness import (
+    QUOTE_ORDER_MAX_AGE_SECONDS,
+    format_age_seconds,
+    has_known_hours,
+)
 from ...utils.mt5 import (
     _ensure_symbol_ready,
     _symbol_ready_guard,
@@ -494,7 +498,7 @@ def _check_quote(mt5: Any, plan: OrderPlan) -> Dict[str, float]:
         else:
             plan.refuse(
                 code, text, remedy, market_status=context.get("market_status"),
-                next_market_open=context.get("assumed_closure_end"),
+                next_market_open=context.get("assumed_closure_end") if has_known_hours(plan.symbol, plan.info) else None,
             )
     return {"bid": bid, "ask": ask}
 
@@ -555,7 +559,11 @@ def _why_quote_is_unusable(symbol: str, context: Dict[str, Any]) -> tuple[str, s
         why = {"weekend": " for the weekend", "holiday": " for a holiday"}.get(reason, "")
         code = f"market_closed_{reason}" if why else "market_closed"
         opens = context["assumed_closure_end"]
-        return code, f"The market of {symbol} is closed{why} until {opens}.", f"Try again after {opens}."
+        if has_known_hours(symbol):
+            return code, f"The market of {symbol} is closed{why} until {opens}.", f"Try again after {opens}."
+        return code, f"The market of {symbol} is closed{why} and does not open before {opens}.", (
+            "Try again when it is open. market_status shows in next_open when that usually is."
+        )
     if isinstance(context.get("quote_source_conflict"), dict):
         text = f"The terminal shows two different quotes of {symbol} for the same moment."
         return "quote_source_conflict", text, "Try again in a moment."

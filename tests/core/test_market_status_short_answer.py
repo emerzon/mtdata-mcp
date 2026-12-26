@@ -106,11 +106,38 @@ def test_an_open_market_says_when_it_closes(monkeypatch, now, symbol, next_close
     assert answer.get("next_close") == next_close
 
 
-def test_no_opening_is_named_if_the_hours_are_not_known_exactly(monkeypatch):
+def test_no_opening_is_named_if_nothing_shows_the_hours(monkeypatch):
     gold = {"path": PATHS["XAUUSD"], "last_quote": "2026-12-11 21:54"}
     answer = _status(monkeypatch, "2026-12-12 12:00", XAUUSD=gold)
     assert (answer["status"], answer["reason"]) == ("weekend_closed", "weekend")
     assert "next_open" not in answer
+
+
+@pytest.mark.parametrize(("now", "last_quote", "status", "next_open"), [
+    ("2026-12-12 12:00", "2026-12-11 21:59", "weekend_closed", "2026-12-13T23:00:00Z"),
+    ("2026-12-13 22:30", "2026-12-11 21:59", "session_closed", "2026-12-13T23:00:00Z"),
+    ("2026-12-08 22:20", "2026-12-08 21:59", "session_closed", "2026-12-08T23:00:00Z"),
+    ("2026-12-25 12:00", "2026-12-24 21:59", "holiday_closed", "2026-12-27T23:00:00Z"),
+    ("2026-12-08 13:20", "2026-12-08 13:10", "quote_not_live_ready", None),
+])
+@pytest.mark.parametrize("visible", [True, False])
+def test_the_bars_show_when_gold_opens(monkeypatch, now, last_quote, status, next_open, visible):
+    """It pauses from 22:00 to 23:00 UTC like an index, which no list here knows. There was no next_open at all."""
+    terminal = Terminal(now).add("XAUUSD", path=PATHS["XAUUSD"], price=2_600.0, last_quote=last_quote, visible=visible)
+
+    def traded(epoch):
+        day, hour = int(epoch // DAY + 3) % 7, epoch % DAY // HOUR  # Monday is 0.
+        return hour != 22 and not (day == 5 or day == 4 and hour > 21 or day == 6 and hour < 23) and epoch <= utc(last_quote)
+
+    for timeframe, days, step in ((terminal.TIMEFRAME_H1, 30, HOUR), (terminal.TIMEFRAME_M1, 9, 60.0)):
+        times = np.arange(terminal.now // HOUR * HOUR - days * DAY, terminal.now, step)
+        terminal.add_bars("XAUUSD", timeframe, [epoch for epoch in times if traded(epoch)])
+    terminal.install(monkeypatch, server_tz="America/New_York+7")
+
+    answer = unwrap(market_status)(symbol="XAUUSD")
+
+    assert (answer["status"], answer.get("next_open")) == (status, next_open)
+    assert terminal.symbols["XAUUSD"].visible is visible
 
 
 def test_an_old_quote_stands_with_its_age(monkeypatch):

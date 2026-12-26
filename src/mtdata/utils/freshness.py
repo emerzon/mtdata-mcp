@@ -272,6 +272,11 @@ def _closure_now(symbol: Any, moment: datetime, symbol_info: Any) -> Optional[_C
     return _Closure(*window, "weekend", "standard_weekend_hours")
 
 
+def has_known_hours(symbol: Any, symbol_info: Any = None) -> bool:
+    """Whether the hours of a symbol are known. Of metals and everything unknown, only that they rest on weekends."""
+    return _trading_schedule(symbol, symbol_info)[0] != "weekdays"
+
+
 def next_open_or_close(symbol: Any, *, now_epoch: float, symbol_info: Any = None) -> dict[str, str]:
     """Return next_open of a closed market or next_close of an open one, if its exact hours are known."""
     schedule, venue = _trading_schedule(symbol, symbol_info)

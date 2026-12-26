@@ -32,7 +32,11 @@ from ..utils.coercion import (
     coerce_optional_bool,
     parse_bool_like,
 )
-from ..utils.freshness import closed_session_context, next_open_or_close
+from ..utils.freshness import (
+    closed_session_context,
+    has_known_hours,
+    next_open_or_close,
+)
 from ..utils.market_metadata import build_tick_freshness_context
 from ..utils.mt5 import (
     MT5ConnectionError,
@@ -60,7 +64,7 @@ from .mt5_gateway import create_mt5_gateway
 logger = logging.getLogger(__name__)
 
 _SYMBOL_SCHEDULE_LOOKBACK_DAYS = 7
-_M1_TIMEFRAME_FALLBACK = 1
+_M1_TIMEFRAME_FALLBACK, _H1_TIMEFRAME_FALLBACK = 1, 16385
 _WEEKDAY_NAMES = (
     "monday",
     "tuesday",
@@ -544,6 +548,21 @@ def _infer_symbol_schedule_from_recent_candles(
     }
 
 
+def _next_open_by_bars(gateway: Any, symbol: str, info: Any, now_utc: datetime) -> Dict[str, str]:
+    """When a closed market usually opens again: at the next hour of the week in which one of the last four weeks had a bar."""
+    from ..utils.time_of_day import next_openings  # brings pandas along
+
+    now, timeframe = now_utc.timestamp(), getattr(gateway, "TIMEFRAME_H1", _H1_TIMEFRAME_FALLBACK)
+    try:
+        with _symbol_ready_guard(symbol, info, gateway=gateway):
+            bars = gateway.copy_rates_range(symbol, timeframe, now_utc - timedelta(weeks=5), now_utc)
+        opens = next_openings(bars["time"], 1, 3_600, now=now) if bars is not None and len(bars) else None
+    except Exception as exc:
+        logger.warning("Failed to learn when %s opens from its candles: %s", symbol, exc)
+        return {}
+    return {"next_open": format_epoch_utc(opens[0])} if opens is not None and len(opens) and opens[0] > now else {}
+
+
 def _symbol_market_now(
     now_utc: datetime,
     *,
@@ -763,6 +782,8 @@ def _check_symbol_market_status(
             if scheduled_closure.get(key) is not None:
                 result[key] = scheduled_closure[key]
     turn = next_open_or_close(symbol_name, now_epoch=now_utc.timestamp(), symbol_info=info)
+    if open_state.endswith("_closed") and not has_known_hours(symbol_name, info):
+        turn = _next_open_by_bars(mt5_gateway, symbol_name, info, now_utc)
     key = "next_close" if live_ready is True else "next_open"
     if key in turn:
         result[key] = turn[key]
