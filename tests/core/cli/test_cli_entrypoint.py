@@ -610,6 +610,22 @@ def test_noninteractive_shell_rejects_nested_shell_after_global_options(
     assert observed == [["market_ticker", "EURUSD"]]
 
 
+@pytest.mark.parametrize("operator", ["&&", "||", ";", "|"])
+def test_a_line_of_a_batch_holds_one_command(monkeypatch, capsys, operator):
+    """With --json on both sides, the error was that --json is given twice, and the second command was lost."""
+    from mtdata.core.cli import api
+
+    observed = []
+    line = f"market_ticker EURUSD --json {operator} trade_place EURUSD --json\n"
+    monkeypatch.setattr(api.sys, "stdin", io.StringIO(line + 'symbols_list --search-term "a && b"\n'))
+    monkeypatch.setattr(api, "main", lambda: observed.append(list(api.sys.argv[1:])) or 0)
+    assert api.run_shell(interactive=False) == 2
+    refused, other = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert refused["result"]["error"] == f"{operator} joins commands in Bash or PowerShell, but not here. Nothing has run."
+    assert refused["result"]["remediation"] == "Write each command on a line of its own."
+    assert other["success"] is True and observed == [["symbols_list", "--search-term", "a && b"]]
+
+
 @pytest.mark.parametrize(
     "batch",
     [

@@ -578,6 +578,7 @@ def seasonality_detect(
             "verdict": _cycle_verdict(target, rows, of_ranges),
             "dominant_period_bars": rows[0]["period_bars"] if rows else None,
             "items": rows,
+            **({"volatility_cycles": of_ranges} if of_ranges else {}),
             "samples": n,
             "search_range_bars": {"min": lower, "max": upper},
             **_diagnostic_history_metadata(

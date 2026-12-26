@@ -696,7 +696,7 @@ class TestFetchCandlesCore(unittest.TestCase):
         self.assertEqual(result['meta']['diagnostics']['query']['quality_rows_removed'], 4)
         self.assertTrue(any('non-finite time/OHLC values' in str(w) for w in result.get('warnings', [])))
         self.assertTrue(any('inconsistent OHLC ranges' in str(w) for w in result.get('warnings', [])))
-        self.assertTrue(any('duplicate candle timestamp' in str(w) for w in result.get('warnings', [])))
+        self.assertIn('duplicate_candles_removed', [w.get('code') for w in result['warnings'] if isinstance(w, dict)])
         self.assertTrue(any('Sorted candle rows by timestamp' in str(w) for w in result.get('warnings', [])))
 
     # ------------------------------------------------------------------ #

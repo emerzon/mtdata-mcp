@@ -926,9 +926,11 @@ def _select_output_fields(
         }
     if unresolved:
         selected["unresolved_output_fields"] = unresolved
-        selected["valid_output_fields"] = _available_output_fields(
-            forms, declared_paths=declared_paths, preserved_keys=preserved_keys,
-        )
+        selected["valid_output_fields"] = [
+            path for path in _available_output_fields(forms, declared_paths=declared_paths, preserved_keys=preserved_keys)
+            # Diagnostics are most of the list, and hardly anybody has misspelled one of them.
+            if not path.startswith("meta.") or any(name.startswith("meta") for name in unresolved)
+        ]
         projection_remediation = (
             "Choose names from valid_output_fields. Those of the full answer can be selected without detail=full."
         )

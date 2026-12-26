@@ -698,6 +698,11 @@ def _read_shell_line(
         return [], build_error_payload(
             f"Invalid command line: {exc}", code="invalid_input", operation="shell"
         )
+    if operator := next((word for word in words if word in {"&&", "||", ";", "|"}), None):
+        return words, build_error_payload(
+            f"{operator} joins commands in Bash or PowerShell, but not here. Nothing has run.", code="invalid_input",
+            operation="shell", remediation="Write each command on a line of its own.",
+        )
     name = (split_global_options(words)[1] or [""])[0]
     command = name.replace("-", "_")
     argv = [*inherited, *words]

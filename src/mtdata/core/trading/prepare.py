@@ -511,6 +511,7 @@ def _compare_spread(mt5: Any, plan: OrderPlan, quote: Dict[str, float]) -> None:
     """
     point = validation._safe_float_attr(plan.info, "point") or 0.0
     try:
+        # Bars hold the lowest spread of their minute, which can be 0 on accounts with raw spreads.
         # Not with the loader of candles, which brings the libraries for analysis along. A preview would wait for them.
         usual = float(median(mt5.copy_rates_from_pos(plan.symbol, mt5.TIMEFRAME_M1, 0, 1440)["spread"]))
     except Exception:
@@ -524,8 +525,8 @@ def _compare_spread(mt5: Any, plan: OrderPlan, quote: Dict[str, float]) -> None:
         stop_loss=entry - (now - usual) * point,
     )[0]
     plan.warn("wide_spread", (
-        f"The spread is {now:.0f} points, usually it is {usual:.0f}."
-        + (f" This order costs about {extra:,.2f} more than at other times." if extra else "")
+        f"The spread is {now:.0f} points. In most minutes of the last day it came down to {usual:.0f} or less."
+        + (f" This order costs about {extra:,.2f} more than at such a moment." if extra else "")
         + " Consider waiting, or a limit order."
     ))
 
@@ -848,7 +849,8 @@ def judge_loss(plan: OrderPlan, loss: Optional[float], equity: Optional[float]) 
         )
     elif round(share, 1) > DEFAULT_KELLY_MAX_RISK_PCT and not too_far:
         plan.warn("high_risk", (
-            f"The stop would cost {share:.1f}% of the equity. {DEFAULT_KELLY_MAX_RISK_PCT:g}% is a common limit for one trade."
+            f"The stop would cost {share:.1f}% of the equity. {DEFAULT_KELLY_MAX_RISK_PCT:g}% is a common limit for one trade. "
+            "To have such orders refused, set MTDATA_TRADE_MAX_RISK_PCT_OF_EQUITY."
         ))
     return share
 

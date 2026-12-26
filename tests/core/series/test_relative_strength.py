@@ -181,6 +181,9 @@ def test_a_symbol_whose_first_bar_is_still_forming_is_named(pairs):
     answer = _ask(symbols=",".join(PAIRS))
     assert set(_rows(answer)) == set(PAIRS) - {"AUDUSD"}
     assert "Left out for bars that could not be loaded or used: AUDUSD." in texts(answer)
+    # Who asked for these symbols could take the first of the others for the leader of all.
+    assert answer["partial_failure"] is True and [row["symbol"] for row in answer["skipped"]] == ["AUDUSD"]
+    assert "symbols_left_out" in [warning.get("code") for warning in answer["warnings"]]
 
 
 def test_a_symbol_that_shares_no_hours_with_the_others_is_left_out(market):

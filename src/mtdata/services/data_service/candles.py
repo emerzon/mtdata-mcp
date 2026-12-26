@@ -2476,6 +2476,8 @@ def fetch_candles(  # noqa: C901
             if not isinstance(warns, list):
                 warns = []
             for warning_text in ohlcv_warnings:
+                if "duplicate candle" in warning_text:  # Bars of the answer were removed, so a program may have to react.
+                    warning_text = {"code": "duplicate_candles_removed", "scope": "candles", "message": warning_text}
                 if warning_text not in warns:
                     warns.append(warning_text)
             payload['warnings'] = warns

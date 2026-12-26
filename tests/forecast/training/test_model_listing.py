@@ -90,7 +90,8 @@ def test_model_of_another_version_is_marked_because_it_fits_no_request(tools, tr
         former.setattr(ForecastMethod, "hash_fingerprint", staticmethod(lambda fingerprint: "former"))
         model_id = train()
     problem = "The stored model was made by another version of mtdata. Train it again."
-    assert tools.models()[0]["problem"] == problem
+    row, = tools.models()
+    assert row["problem"] == problem and row.get("expires_in_days") is None  # It said that it was good for days.
     refused = tools.generate(method="made_up", model_id=model_id)
     assert (refused["error"], refused["error_code"]) == (problem, "forecast_model_unusable")
 

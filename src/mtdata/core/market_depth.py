@@ -175,6 +175,7 @@ def _compact_market_ticker_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         "related_live_symbols",
         "timestamp_warning",
         "warning",
+        "warnings",
         "quote_source_state",
         "send_path_tick_fresh",
         "send_path_freshness_error",
@@ -697,6 +698,10 @@ def market_depth_fetch(symbol: str, spread: bool = False, require_dom: bool = Fa
 market_depth_fetch = mcp.tool()(market_depth_fetch)
 
 
+# Trades in most markets cost less than a tenth of that. usable_for_live_trading only judges the age of the quote.
+_EXPENSIVE_SPREAD_PCT = 1.0
+
+
 @mcp.tool()
 def market_ticker(  # noqa: C901
     symbol: str,
@@ -953,6 +958,11 @@ def market_ticker(  # noqa: C901
                 ask=ask,
                 quote_source_conflict=out.get("quote_source_conflict"),
             )
+            if spread_pct is not None and spread_pct >= _EXPENSIVE_SPREAD_PCT:
+                out.setdefault("warnings", []).append({
+                    "code": "wide_spread",
+                    "message": f"The spread is {spread_pct:.2g}% of the price. A trade loses that much as soon as it is open.",
+                })
             if out.get("usable_for_live_trading") is False or out.get("data_stale") is True:
                 related_live_symbols = find_live_extended_session_symbols(
                     mt5_gateway,

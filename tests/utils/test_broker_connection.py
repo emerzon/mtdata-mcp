@@ -144,3 +144,27 @@ def test_a_terminal_that_is_gone_is_named_as_before(terminal):
     terminal.initialize, terminal.terminal_info = (lambda **_login: False), (lambda: None)
     with pytest.raises(mt5.MT5ConnectionError, match="Ensure MT5 terminal is running"):
         mt5.ensure_mt5_connection_or_raise()
+
+
+def test_a_terminal_can_be_named_by_its_path(monkeypatch):
+    """With several terminals, or a portable one, MetaTrader's package can find the wrong one, or none."""
+    asked = []
+    terminal = Terminal("2026-12-08 13:20:10").add("EURUSD")
+    terminal.install(monkeypatch, server_tz="America/New_York+7")
+    monkeypatch.setattr(terminal, "initialize", lambda *args, **_options: asked.append(args) or True)
+    for path in (r"D:\\Portable\\terminal64.exe", None):
+        monkeypatch.setattr(mt5.mt5_config, "terminal_path", path)
+        assert mt5.MT5Connection()._ensure_connection()
+    assert asked == [(r"D:\\Portable\\terminal64.exe",), ()]
+
+
+@pytest.mark.parametrize(("ask", "named"), [(1.1001, False), (1.13, True)])
+def test_a_spread_that_costs_a_percent_is_named(monkeypatch, ask, named):
+    """usable_for_live_trading only judges the age of the quote, and LTCUSD with a spread of 2.6% passed without a word."""
+    terminal = Terminal("2026-12-08 13:20:10").add("EURUSD")
+    terminal.install(monkeypatch, server_tz="America/New_York+7")
+    quote = terminal.symbol_info_tick
+    monkeypatch.setattr(terminal, "symbol_info_tick", lambda name: quote(name)._replace(bid=1.1, ask=ask))
+    monkeypatch.setattr(terminal, "copy_ticks_range", lambda *_args: None)
+    answer = market_ticker("EURUSD", json=True)
+    assert (answer["ask"], "wide_spread" in str(answer.get("warnings"))) == (ask, named)

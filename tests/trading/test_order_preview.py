@@ -97,7 +97,7 @@ def test_a_spread_far_above_the_usual_one_is_named(monkeypatch, spread, usual, w
     messages = [row["message"] for row in warnings if row["code"] == "wide_spread"]
     assert bool(messages) is warned
     if spread == 46 and warned:
-        assert "The spread is 46 points, usually it is 1. This order costs about 45.00 more" in messages[0]
+        assert "The spread is 46 points. In most minutes of the last day it came down to 1 or less. This order costs about 45.00 more" in messages[0]
 
 
 @pytest.mark.parametrize("order, inside, outside, words", [

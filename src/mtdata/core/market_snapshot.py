@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Annotated, Any, Dict, Optional
+from typing import Annotated, Any, Dict, Optional, Tuple
 
 from pydantic import Field
 
@@ -449,12 +449,13 @@ def _nearest_level_value(
     side: str,
     *,
     reference_price: Optional[float] = None,
-) -> Any:
+) -> Tuple[Any, Any]:
+    """The price of the nearest level, and whether it has held (its status)."""
     if not isinstance(payload, dict):
-        return None
+        return None, None
 
     # The final quote may have moved since the levels section was built.
-    best = None
+    best = None, None
     best_distance = None
     for level in payload.get(f"{side}s") or []:
         value = level.get("value")
@@ -462,10 +463,10 @@ def _nearest_level_value(
         if price is None:
             continue
         if reference_price is None:
-            return value
+            return value, level.get("status")
         distance = reference_price - price if side == "support" else price - reference_price
         if distance >= 0 and (best_distance is None or distance < best_distance):
-            best, best_distance = value, distance
+            best, best_distance = (value, level.get("status")), distance
     return best
 
 
@@ -591,14 +592,18 @@ def _snapshot_summary_payload(sections: Dict[str, Any]) -> Dict[str, Any]:  # no
         # Levels are bid prices, like the bars that they come from.
         quoted = compute_spread_metrics(out.get("bid"), out.get("ask"))["mid"] is not None
         reference_price = positive_quote_value(out.get("bid") if quoted else levels.get("current_price"))
-        support = _nearest_level_value(
+        support, support_status = _nearest_level_value(
             levels, "support", reference_price=reference_price
         )
-        resistance = _nearest_level_value(
+        resistance, resistance_status = _nearest_level_value(
             levels, "resistance", reference_price=reference_price
         )
         out["nearest_support"] = support
         out["nearest_resistance"] = resistance
+        # A level that the price has crossed before is no support that held.
+        for name, status in (("nearest_support_status", support_status), ("nearest_resistance_status", resistance_status)):
+            if status is not None:
+                out[name] = status
         out["support_count"] = len(levels.get("supports") or [])
         out["resistance_count"] = len(levels.get("resistances") or [])
         range_count = len(levels.get("ranges") or [])

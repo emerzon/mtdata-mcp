@@ -364,7 +364,7 @@ class DataFetchCandlesRequest(_DetailNormalizedRequest):
         ge=1,
         le=DATA_FETCH_CANDLES_MAX_LIMIT,
         description=(
-            f"Maximum candles to return. Without a start, the latest {DATA_FETCH_CANDLES_DEFAULT_LIMIT} by default. With "
+            f"Maximum candles to return, up to {DATA_FETCH_CANDLES_MAX_LIMIT:,}. Without a start, the latest {DATA_FETCH_CANDLES_DEFAULT_LIMIT} by default. With "
             f"one, the first {DATA_FETCH_CANDLES_PERIOD_LIMIT} by default, and pagination.next_cursor for the others. The "
             "bars that indicators need before the first candle come on top."
         ),

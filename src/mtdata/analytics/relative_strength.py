@@ -51,7 +51,7 @@ _NAMES_IN_A_WARNING = 10
 class _Universe(NamedTuple):
     candidates: List[str]
     benchmark: Optional[str]
-    warnings: List[str]
+    warnings: List[Any]
 
 
 def _error(message: str, code: str, **details: Any) -> Dict[str, Any]:
@@ -261,7 +261,7 @@ def rank_relative_strength(request: MarketRelativeStrengthRequest, gateway: Any)
         if names := list(names):
             skipped.update(dict.fromkeys(names, reason))
             if warn:
-                warnings.append(f"Left out for {reason}: {_names(names)}.")
+                warnings.append({"code": "symbols_left_out", "message": f"Left out for {reason}: {_names(names)}."})
 
     def fetch(symbol: str, bars: int) -> pd.DataFrame:
         return fetch_history_frame(symbol, request.timeframe, bars, end=request.as_of, retry=False, gateway=gateway)
@@ -385,7 +385,9 @@ def rank_relative_strength(request: MarketRelativeStrengthRequest, gateway: Any)
         # Half of the pairs with the dollar rise when it falls, so for forex a share of rising symbols says nothing.
         **({"breadth": _breadth(rows)} if len(rows) > 1 and not all(map(is_probably_forex_symbol, quotes)) else {}),
     }
-    if request.detail in ("standard", "full") and skipped:
+    if request.symbols and skipped:  # Whoever names symbols must notice that one of them has no rank.
+        answer["partial_failure"] = True
+    if skipped and (request.symbols or request.detail in ("standard", "full")):
         answer["skipped"] = [
             {"symbol": symbol, "reason": failures.get(symbol, reason)} for symbol, reason in skipped.items()
         ]
@@ -394,7 +396,7 @@ def rank_relative_strength(request: MarketRelativeStrengthRequest, gateway: Any)
     return answer
 
 
-def _nothing_left(request: MarketRelativeStrengthRequest, skipped: Mapping[str, str], warnings: List[str]) -> Dict[str, Any]:
+def _nothing_left(request: MarketRelativeStrengthRequest, skipped: Mapping[str, str], warnings: List[Any]) -> Dict[str, Any]:
     """Answer a request whose filters or whose data leave no two symbols to compare."""
     reasons = "; ".join(f"{reason} ({number})" for reason, number in Counter(skipped.values()).most_common())
     if request.max_spread_pct is None and request.min_tick_volume is None:

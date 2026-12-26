@@ -819,6 +819,9 @@ def test_market_snapshot_compact_has_stable_level_side_schema(
     result = _raw_market_snapshot(symbol="EURUSD", detail="compact")
     snapshot = result["snapshot"]
 
+    held = {level["value"]: level.get("status") for level in [*supports, *resistances]}
+    assert snapshot.get("nearest_support_status") == held.get(nearest_support)
+    assert snapshot.get("nearest_resistance_status") == held.get(nearest_resistance)
     assert snapshot["nearest_support"] == nearest_support
     assert snapshot["nearest_resistance"] == nearest_resistance
     assert snapshot["support_count"] == len(supports)

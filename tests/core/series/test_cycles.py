@@ -42,6 +42,9 @@ def test_returns_without_a_cycle_name_that_of_volatility(market):
     answer = _ask()
     assert (answer["items"], answer["dominant_period_bars"]) == ([], None)
     assert answer["verdict"] == "Returns have no cycle beyond chance, but volatility has one of 24 bars (1 day)."
+    # The verdict once stood alone, without a number to judge it by.
+    cycle = answer["volatility_cycles"][0]
+    assert cycle["period_bars"] == 24 and cycle["p_value"] < 1e-4
 
 
 def test_a_day_is_as_long_as_its_trading_hours(market):

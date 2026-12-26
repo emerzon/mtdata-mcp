@@ -398,7 +398,8 @@ def _model_payload(handle: Any, *, detail: DetailLevel) -> Dict[str, Any]:
             "last_used": format_epoch_utc(info["last_used"]),
             "age_days": _days(info["age_seconds"]),
             "idle_days": _days(info["idle_seconds"]),
-            "expires_in_days": _days(info["expires_in_seconds"]),
+            # A model that cannot be loaded is of no use for any longer.
+            "expires_in_days": _days(info["expires_in_seconds"]) if problem is None else None,
             "expired": info["expired"],
         })
         if detail == "full":
@@ -1105,6 +1106,8 @@ def forecast_models_list(
             "row_key": "models",
             "expired_models_hidden": max(0, len(all_handles) - len(handles)),
         }
+        if unusable := sum(_load_problem(handle, store) is not None for handle in handles):
+            out["unusable_models"] = unusable
         count_by_method: Dict[str, int] = {}
         for handle in handles:
             method_name = str(getattr(handle, "method", "") or "unknown")
