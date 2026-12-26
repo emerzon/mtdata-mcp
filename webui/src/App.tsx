@@ -67,7 +67,7 @@ function Workspace({ liveRun }: { liveRun: LiveRun }) {
           />
         </ErrorBoundary>
 
-        <section className="relative min-w-0 flex-1" aria-label="Chart" data-chart-surface>
+        <section className="@container relative min-w-0 flex-1" aria-label="Chart" data-chart-surface>
           <ErrorBoundary name="The chart" retryOn={chart}>
             <OHLCChart
               chart={chart}
