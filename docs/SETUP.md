@@ -388,6 +388,7 @@ mtdata/
 │   │   ├── report/     # `report_generate` runtime
 │   │   ├── report_templates/  # Per-style report templates
 │   │   └── trading/    # `trade_*` tools and account / risk modules
+│   ├── analytics/      # Statistics: risk, costs, strategies, market states
 │   ├── forecast/       # Forecasting methods
 │   ├── patterns/       # Pattern detection
 │   ├── services/       # MT5 data access, Finviz, options data
@@ -395,6 +396,7 @@ mtdata/
 │   └── utils/          # Shared utilities (indicators, denoising, etc.)
 ├── webui/              # React frontend
 ├── docs/               # Documentation
+├── prompts/            # Ready-made prompts for AI assistants
 └── tests/              # Test suite
 ```
 
@@ -405,11 +407,11 @@ mtdata/
 ### Running Tests
 
 ```bash
-# Install test dependencies
-pip install pytest
+# Install what the tests need
+pip install -e ".[web,forecast-classical]" pytest pytest-xdist ruff
 
-# Run tests
-python -m pytest tests/
+# Run tests on four cores
+python -m pytest tests -n 4
 ```
 
 ### Web UI Development

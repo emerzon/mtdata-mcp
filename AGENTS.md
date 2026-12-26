@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-Python code lives in `src/mtdata/`. Runtime setup is in `bootstrap/`; CLI, MCP, Web API, reporting, regimes, and trading tools are in `core/`; market access belongs in `services/`; forecasting and pattern logic live in their named packages; shared schemas and utilities are in `shared/` and `utils/`. The React/Vite client is under `webui/src/`. Keep tests in `tests/`, grouped by the corresponding domain (`tests/core/`, `tests/services/`, and so on). Documentation belongs in `docs/`, maintenance utilities in `scripts/`, and reusable agent prompts in `prompts/`.
+Python code lives in `src/mtdata/`. Runtime setup is in `bootstrap/`; CLI, MCP, Web API, reporting, regimes, and trading tools are in `core/`; market access belongs in `services/`; forecasting and pattern logic live in their named packages; the other statistics behind the tools are in `analytics/`, which may import `forecast/` but not `core/` (some older imports from `core/trading/` remain); shared schemas and utilities are in `shared/` and `utils/`. The React/Vite client is under `webui/src/`. Keep tests in `tests/`, grouped by the corresponding domain (`tests/core/`, `tests/services/`, and so on). Documentation belongs in `docs/`, maintenance utilities in `scripts/`, and reusable agent prompts in `prompts/`.
 
 ## Build, Test, and Development Commands
 

@@ -153,5 +153,5 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 ## ANTI-PATTERNS
 
 - **Never** import from `core/__init__.py`. Always `from mtdata.core.data import ...`.
-- **Never** add business logic here — delegate to `forecast/`, `services/`, `utils/`, `patterns/`.
+- **Never** add business logic here — delegate to `analytics/`, `forecast/`, `services/`, `utils/`, `patterns/`.
 - **Never** bypass `shared/error_envelope.py` for error responses in tool functions.
