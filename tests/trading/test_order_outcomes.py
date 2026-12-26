@@ -29,6 +29,13 @@ def test_an_order_without_a_clear_reply_is_looked_up(broker, reply):
     assert place(**LEVELS, idempotency_key="k")["duplicate"] is True and len(broker.sent) == 1
 
 
+def test_a_part_that_was_filled_although_the_request_was_locked_uses_the_key_up(broker):
+    broker.replies = [lambda request: broker.execute(request, volume=0.05, retcode=broker.TRADE_RETCODE_LOCKED)]
+    answer = place(**LEVELS, idempotency_key="k")
+    assert (answer["error_code"], answer["filled_volume"]) == ("partially_filled", 0.05)
+    assert place(**LEVELS, idempotency_key="k")["duplicate"] is True and len(broker.sent) == 1
+
+
 @pytest.mark.parametrize("order", [LEVELS, WAITING])
 def test_a_request_that_the_broker_calls_locked_is_only_looked_up_for_a_second(broker, order):
     """It is a refusal in all likelihood, so its key stays free."""

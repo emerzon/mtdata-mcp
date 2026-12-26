@@ -68,6 +68,26 @@ def test_an_order_waits_until_the_terminal_shows_the_one_before(broker, limits, 
     assert first.result()["success"] is True and second.result()["guardrail_rule"] == "account_risk"
 
 
+@pytest.mark.parametrize("meanwhile, accepted", [
+    (lambda broker, held: broker._change(held, sl=1.08), True),  # The new stop is a closer one now, which always works.
+    (lambda broker, _held: broker.quote(1.105, 1.1051), False),  # More would be lost up to the stop.
+])
+def test_the_limits_judge_what_is_there_after_the_wait(broker, limits, pause, meanwhile, accepted):
+    held = broker.open(BUY, 0.1, sl=1.099)
+    limits(MAX_RISK_PCT_OF_EQUITY="1")
+    checked, go_on = pause()
+    with ThreadPoolExecutor() as pool:
+        order = pool.submit(place, volume=0.01, stop_loss=1.099)
+        assert checked.wait(10)
+        change = pool.submit(modify, held, stop_loss=1.092 if not accepted else 1.0895)
+        with pytest.raises(TimeoutError):
+            change.result(timeout=0.2)
+        meanwhile(broker, held)
+        go_on.set()
+    assert order.result()["success"] is True
+    assert (change.result()["success"], change.result().get("guardrail_rule")) == (accepted, None if accepted else "wallet_risk")
+
+
 def test_what_others_have_changed_while_a_request_waited_for_its_turn_counts(broker, pause):
     """The ticket is read again then: another program has moved the target, and this change must not undo that."""
     held = broker.open(BUY, 0.1, sl=1.099, tp=1.12)

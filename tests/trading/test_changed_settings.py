@@ -10,6 +10,7 @@ from mtdata.bootstrap import settings
 from mtdata.bootstrap.settings import load_environment
 from mtdata.core.trading import trade_account_info
 from tests.trading._broker import BUY, close, modify, place, preview
+from tests.trading.test_risk_and_broker_rules import analyze
 
 ORDER = {"stop_loss": 1.095, "take_profit": 1.12}
 SWITCH = "MTDATA_TRADING_ENABLED"
@@ -60,6 +61,20 @@ def test_the_switch_in_the_file_stops_a_running_server(broker, server):
     assert close(ticket=waiting, target="pending")["success"] is True
     write("MTDATA_TRADE_MAX_VOLUME=1\n")
     assert place(**ORDER)["success"] is True
+
+
+@pytest.mark.parametrize("request_", [
+    lambda held, _waiting: modify(held, stop_loss=1.08), lambda _held, waiting: modify(waiting, price=1.099), lambda *_: place(**ORDER),
+    lambda *_: analyze(direction="long", stop_loss=1.095), lambda *_: trade_account_info(__cli_raw=True),
+])
+def test_each_tool_notices_the_switch_by_itself(broker, server, request_):
+    """Whichever comes first after the change."""
+    write = server("MTDATA_TRADE_MAX_VOLUME=1\n")
+    held = place(**ORDER)["ticket"]
+    waiting = place(order_type="BUY_LIMIT", price=1.05, stop_loss=1.045)["ticket"]
+    write(f"{SWITCH}=0\n")
+    broker.sent.clear()
+    assert "Orders are switched off" in str(request_(held, waiting)) and not broker.sent
 
 
 @pytest.mark.parametrize("look", [preview, place])
