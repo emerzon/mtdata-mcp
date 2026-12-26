@@ -56,7 +56,9 @@ def test_trading_order_requests_expose_canonical_detail_field() -> None:
     assert TradePlaceRequest(**base, detail="compact").detail == "compact"
     assert TradePlaceRequest(**base, detail="standard").detail == "standard"
     with pytest.raises(ValidationError, match="detail"):
-        TradePlaceRequest(**base, detail="summary")
+        TradePlaceRequest(**base, detail="everything")
+    # It means compact, as in the other tools for which it would change nothing.
+    assert TradePlaceRequest(**base, detail="summary").detail == "summary"
     assert TradeModifyRequest(ticket=100, detail="summary").detail == "summary"
     assert TradeCloseRequest(detail="summary").detail == "summary"
 
