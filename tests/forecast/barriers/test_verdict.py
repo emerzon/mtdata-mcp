@@ -63,7 +63,9 @@ def test_old_bars_block_every_recommendation(market, monkeypatch):
         forecast_barrier_optimize("BTCUSD", params={**FREE, **given}),
     ):
         assert result["recommendation"] == "avoid" and result["execution_blockers"] == ["model_history_outside_policy"]
-        assert result["warnings"] == ["The last bars are too old for a live trade."]
+        assert result["warnings"] == [
+            {"code": "model_history_outside_policy", "message": "The last bars are too old for a live trade."},
+        ]
 
 
 def test_without_costs_the_reason_does_not_mention_any():

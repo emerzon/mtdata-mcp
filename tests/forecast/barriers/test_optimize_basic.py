@@ -118,7 +118,7 @@ def test_an_old_quote_blocks_the_recommendation(market):
     assert result["status"] == "ok" and result["recommendation"] == "avoid"
     assert result["execution_blockers"] == ["reference_quote_not_live"]
     assert result["reference_price_source"] == "last_tick_ask"
-    assert any("not live" in text for text in result["warnings"])
+    assert "reference_quote_not_live" in [warning.get("code") for warning in result["warnings"]]
 
 
 def test_past_analysis_does_not_look_at_the_quote(market, monkeypatch):

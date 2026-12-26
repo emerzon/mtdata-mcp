@@ -31,7 +31,7 @@ class TradingResults:
     by_test: Dict[str, Dict[int, Dict[str, Any]]] = field(default_factory=dict)
     cost_model: Optional[Dict[str, Any]] = None
     cost_quality: Optional[str] = None
-    warnings: List[str] = field(default_factory=list)
+    warnings: List[Any] = field(default_factory=list)
 
 
 def trade_rule(horizon: int, threshold: Optional[float], *, at_cost: bool = False) -> str:

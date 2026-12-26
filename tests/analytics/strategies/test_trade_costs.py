@@ -233,8 +233,9 @@ def test_costs_are_not_complete_if_the_commission_is_unknown(deals, contract):
     described = model.describe(priced)
     assert (described["commission_source"], described["commission_bps_per_side"], described["complete"]) == ("none_found", 0.0, False)
     warning, = model.warnings(priced)
-    assert warning.startswith("No commission is charged, because none could be learned from past deals in TEST")
-    assert "commission_bps_per_side to what your broker charges, or to 0" in warning
+    assert warning["code"] == "commission_unavailable"
+    assert warning["message"].startswith("No commission is charged, because none could be learned from past deals in TEST")
+    assert "commission_bps_per_side to what your broker charges, or to 0" in warning["message"]
     # Whoever says that there is none knows it.
     known = _model(broker, commission_bps_per_side=0.0)
     assert known.complete(priced) and not known.warnings(priced)

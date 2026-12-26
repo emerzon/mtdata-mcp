@@ -97,6 +97,15 @@ def test_an_unknown_pause_is_named_but_does_not_stop_the_answer(ask):
     assert "no bar between 2026-12-08T22:00:00Z and 2026-12-08T23:00:00Z" in after["stale_warning"]
 
 
+def test_the_age_of_an_old_candle_is_not_mistaken_for_that_of_the_quote(ask):
+    """The warning named the age of the quote, next to a number that is the age of the last candle."""
+    weeks = [(f"2026-{sunday} 22:00", f"2026-{friday} 21:59") for sunday, friday in (("11-29", "12-04"), ("12-06", "12-11"))]
+    weekly, _ = ask("EURUSD", "Forex", "W1", "2026-12-10 05:00", [weeks[0], ("2026-12-06 22:00", "2026-12-08 22:59")])
+    hourly, _ = ask("EURUSD", "Forex", "H1", "2026-12-12 12:00", weeks)
+    assert "The last quote is 1d 6h old, so the last candle, which closed " in weekly["stale_warning"]
+    assert "old, so the last candle is not the present price." in hourly["stale_warning"]
+
+
 def test_a_holiday_that_is_not_in_the_table_does_not_stop_the_answer(ask):
     good_friday, _ = ask("US500", "Indices", "H1", "2026-04-03 18:05", [("2026-03-29 22:00", "2026-04-02 20:59")])
     assert good_friday["data"][-1]["time"] == "2026-04-02T20:00Z"

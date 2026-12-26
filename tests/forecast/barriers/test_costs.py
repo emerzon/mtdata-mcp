@@ -83,7 +83,8 @@ def test_an_account_that_never_traded_the_symbol_does_not_know_its_commission(ma
     assert pair["ev_basis"] == "after all costs except commission; slippage is assumed"
     for answer in (_search(), pair):
         assert answer["trading_costs"]["missing_assumptions"] == ["commission"]
-        assert any(text.startswith(said) for text in answer["warnings"])
+        warning, = (item for item in answer["warnings"] if "code" in item and item["code"] == "commission_unavailable")
+        assert warning["message"].startswith(said)
     for answer in (_search(commission_bps=0), forecast_barrier_hit_probabilities(
         "EURUSD", tp_pct=0.5, sl_pct=0.4, params=FLAT, commission_bps=0,
     )):

@@ -154,7 +154,7 @@ def test_an_unknown_commission_prevents_a_positive_verdict():
     assert (result["cost_model"]["complete"], result["cost_model"]["commission_source"]) == (False, "none_found")
     assert row["evidence"]["classification"] == "inconclusive"
     assert "not every cost is known. The warnings say what is missing" in row["evidence"]["explanation"]
-    assert "commission_bps_per_side" in result["warnings"][0]
+    assert "commission_bps_per_side" in result["warnings"][0]["message"]
     # A rule that loses even without it is bad for certain.
     costly, = _run(broker, lookback=3_000, commission_bps_per_side=None, spread_bps=900.0)["rankings"]
     assert costly["evidence"]["classification"] == "negative"

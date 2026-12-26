@@ -94,7 +94,7 @@ def test_missing_quotes_are_reported(market):
     result = _pair()
     assert result["reference_price_source"] == "close" and result["recommendation"] == "avoid"
     assert result["execution_blockers"] == ["live_reference_quote_not_used"]
-    assert "There is no live quote, so levels are measured from the last close." in result["warnings"]
+    assert "There is no live quote, so levels are measured from the last close." in [warning["message"] for warning in result["warnings"]]
     assert result["ev_basis"] == "after all costs except spread; commission and slippage are assumed"
     # Looking back needs no quote, and no warning about it.
     assert "warnings" not in _pair(**RESEARCH)

@@ -680,7 +680,10 @@ def _attach_latest_candle_quote_freshness(
     )
     if freshness_label:
         payload["freshness"] = freshness_label
-    quote_warning = f"The last quote is {_format_age_seconds(quote_age)} old, so the last candle is not the present price."
+    quoted, closed = _format_age_seconds(quote_age), payload.get("data_age_seconds")
+    # On monthly bars, the warning gave the age of the quote in words and that of the candle, weeks more, as a number.
+    closed = f", which closed {_format_age_seconds(closed)} ago," if closed and closed - quote_age > 3600 else ""
+    quote_warning = f"The last quote is {quoted} old, so the last candle{closed} is not the present price."
     payload["stale_warning"] = " ".join(filter(None, [quote_warning, payload.get("stale_warning")]))
 
 

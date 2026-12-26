@@ -315,7 +315,7 @@ class TradeCostModel:
             return "observed"
         return "estimated" if quoted < min(_MIN_QUOTES, total / 2) or not quoted else "mixed"
 
-    def warnings(self, *batches: PricedTrades) -> List[str]:
+    def warnings(self, *batches: PricedTrades) -> List[Any]:
         """What to know before trusting the costs."""
         notes: List[str] = []
         if not any(len(batch.trades) for batch in batches):
@@ -333,7 +333,7 @@ class TradeCostModel:
                 "the same average spread. Set spread_bps to use your own figure."
             )
         if self.commission_source == "none_found":
-            notes.append(commission_unknown(self.symbol))
+            notes.append({"code": "commission_unavailable", "message": commission_unknown(self.symbol)})
         if not self._financing_is_known(batches):
             notes.append(
                 "The broker's overnight rates are unavailable, so trades held overnight "

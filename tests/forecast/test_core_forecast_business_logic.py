@@ -1797,3 +1797,19 @@ def test_forecast_barrier_optimize_returns_connection_error_payload(monkeypatch)
     assert out["error_code"] == "mt5_connection_error"
     assert out["operation"] == "mt5_ensure_connection"
     assert isinstance(out.get("request_id"), str)
+
+
+def test_every_unavailable_method_is_named_on_the_first_page(monkeypatch):
+    """The answer counted all of them, but named only those of the page that it showed."""
+    from mtdata.core.output_profiles import _compact_catalog_payload
+
+    rows = [
+        {"method": name, "available": works, "description": name, "params": [], "requires": [] if works else ["torch"]}
+        for name, works in (("aaa", True), ("bbb", False), ("ccc", True), ("ddd", False))
+    ]
+    monkeypatch.setattr(cf, "_get_forecast_methods_data", lambda: {"total": 4, "categories": {"classical": []}, "methods": rows})
+    answer = _unwrap(cf.forecast_list_methods)(profile="all", limit=2)
+    _compact_catalog_payload(answer, tool_name="forecast_list_methods")
+    assert [row["method"] for row in answer["methods"]] == ["aaa", "ccc"]
+    assert [row["method"] for row in answer["unavailable"]] == ["bbb", "ddd"]
+    assert answer["filtered_total"] == answer["available"] + len(answer["unavailable"])

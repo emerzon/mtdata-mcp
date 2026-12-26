@@ -699,7 +699,7 @@ def _compact_catalog_payload(
             )
         compact_methods.append(item)
     payload["methods"] = compact_methods
-    if unavailable:
+    if unavailable := payload.pop("unavailable_methods", None) or unavailable:
         payload["unavailable"] = unavailable
 
 

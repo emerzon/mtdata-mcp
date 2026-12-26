@@ -196,7 +196,7 @@ def _answer(
     if setup.denoise:
         answer.update(denoise_used=setup.denoise, **zero_phase_note(setup.denoise))
     if warnings:
-        answer["warnings"] = list(dict.fromkeys(warnings))
+        answer["warnings"] = [warning for place, warning in enumerate(warnings) if warning not in warnings[:place]]
     answer["detail"] = "full" if full else "compact"
     answer["units"] = reported_units(answer, backtest_units(quantity))
     return answer

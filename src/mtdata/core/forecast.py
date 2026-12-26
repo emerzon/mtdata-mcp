@@ -1965,6 +1965,11 @@ def _forecast_list_methods_impl(  # noqa: C901
         }
         if unavailable_count and not show_unavailable:
             out["unavailable_hidden"] = unavailable_count
+        if missing := [
+            {"method": row["method"], "reason": row["unavailable_reason"]}
+            for row in compact_methods if row.get("unavailable_reason")
+        ]:
+            out["unavailable_methods"] = missing  # of all pages, or their number would not fit the names of the first one
         if detail_value == "standard":
             out["detail"] = "standard"
         if profile_methods is not None:

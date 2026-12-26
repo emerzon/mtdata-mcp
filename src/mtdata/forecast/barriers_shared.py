@@ -389,7 +389,7 @@ class Market:
     def last(self, bars: int) -> "Market":
         return replace(self, frame=self.frame.iloc[-bars:].reset_index(drop=True))
 
-    def charged(self, given: Dict[str, Any], *, long: bool) -> Tuple[TradeCosts, List[str]]:
+    def charged(self, given: Dict[str, Any], *, long: bool) -> Tuple[TradeCosts, List[Dict[str, Any]]]:
         """All costs of a trade, and a warning if one is unknown. ``given`` are those that the user has named.
 
         The others are the same as in backtests and trade ideas: what this account has paid so far, and a usual slippage.
@@ -399,7 +399,7 @@ class Market:
         if costs.commission is None:
             per_fill = _learned_commission(self.symbol)
             if per_fill is None:
-                warnings.append(commission_unknown(self.symbol))
+                warnings.append({"code": "commission_unavailable", "message": commission_unknown(self.symbol)})
             else:
                 usual["commission"] = 2 * per_fill / 100
         if costs.slippage is None:
@@ -429,14 +429,16 @@ class Market:
         blockers, warnings = [], list(answer.pop("warnings", []))
         if not bars.get("history_policy_ok"):
             blockers.append("model_history_outside_policy")
-            warnings.append("The last bars are too old for a live trade.")
+            warnings.append({"code": blockers[-1], "message": "The last bars are too old for a live trade."})
         if self.quote and not self.quote.get("reference_usable_for_live"):
             blockers.append("reference_quote_not_live")
-            warnings.append("The quote is not live. Check it with market_ticker and ask again before you trade.")
+            said = "The quote is not live. Check it with market_ticker and ask again before you trade."
+            warnings.append({"code": blockers[-1], "message": said})
         elif not self.quote and not self.entry:
             blockers.append("live_reference_quote_not_used")
             if self.live_wanted:
-                warnings.append("There is no live quote, so levels are measured from the last close.")
+                said = "There is no live quote, so levels are measured from the last close."
+                warnings.append({"code": blockers[-1], "message": said})
         if self.entry:
             answer.pop("recommendation", None)
             result = "verdict and ev_pct" if "ev_pct" in answer else "status_reason and best.ev" if "best" in answer else ""

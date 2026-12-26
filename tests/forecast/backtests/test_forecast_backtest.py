@@ -496,6 +496,13 @@ def test_graphics_memory_is_released_after_large_models(monkeypatch, settings, c
     assert cleanup.called is cleaned
 
 
+def test_an_unknown_commission_is_a_warning_with_a_code(monkeypatch):
+    answer = rising(monkeypatch).test(methods=["drift"], horizon=5, steps=20, commission_bps_per_side=None)
+    assert answer["cost_model"]["commission_source"] == "none_found"
+    codes = [warning["code"] for warning in answer["warnings"] if isinstance(warning, dict)]
+    assert codes == ["commission_unavailable"]
+
+
 def test_a_request_is_passed_on_completely(monkeypatch):
     with patch.object(backtest, "forecast_backtest", return_value={"success": True}) as run:
         request = ForecastBacktestRequest(
