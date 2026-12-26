@@ -173,8 +173,21 @@ def test_after_an_early_close_nothing_opens_before_the_market_does(monkeypatch):
     # Indices rest on Good Friday, which is no holiday of forex.
     thursday = _index_hours("2026-12-17T22:00Z")
     assert _said(next_openings(thursday, 1, HOUR, now=_opened("2026-12-19T12:00Z"))) == ["12-20 23:00"]
-    # If the history ends long before the closure, bars are missing, and the next one is still the next one.
-    assert _said(next_openings(times[times < _opened("2026-12-22T10:00Z")], 1, HOUR, now=now)) == ["12-22 10:00"]
+    # Without a moment up to which the bars are known, some can be missing, and the next one is still the next one.
+    assert _said(next_openings(times[times < _opened("2026-12-22T10:00Z")], 1, HOUR)) == ["12-22 10:00"]
+
+
+def test_hours_without_a_bar_do_not_come_any_more(monkeypatch):
+    """Forex opens an hour before an index on Sunday, and on a holiday of the exchange it trades all day."""
+    monkeypatch.setattr(mt5_config, "server_tz_name", NEW_YORK_PLUS_7)
+    friday, sunday = _index_hours("2026-12-18T19:00Z"), _opened("2026-12-20T22:30Z")
+    assert _said(next_openings(friday, 2, HOUR, now=sunday)) == ["12-20 23:00", "12-21 00:00"]
+    assert _said(next_openings(friday, 1, HOUR, now=sunday - 2 * DAY + 2 * HOUR)) == ["12-20 23:00"]
+    # The running bar has not come yet. After many weeks, bars are missing in any case.
+    assert _said(next_openings(friday, 1, HOUR, now=_opened("2026-12-18T19:59Z"))) == ["12-18 19:00"]
+    assert _said(next_openings(friday, 1, HOUR, now=sunday + 40 * DAY)) == ["12-18 19:00"]
+    minutes = np.arange(_opened("2026-11-01T00:00Z"), _opened("2026-12-01T00:00Z"), 60)
+    assert next_openings(minutes, 3, 60, now=minutes[-1] + 6 * DAY)[0] == minutes[-1] + 6 * DAY
 
 
 def test_the_market_opens_at_the_same_time_after_the_clocks_have_changed(monkeypatch):
@@ -257,7 +270,7 @@ def test_openings_need_a_week_of_history():
 def test_coins_know_no_holiday():
     times = np.arange(*(datetime.fromisoformat(text).timestamp() for text in ("2026-11-03T00:00Z", "2026-12-24T22:00Z")), HOUR)
     np.testing.assert_allclose(_expected(times, np.ones(len(times) - 1), 5), 1, rtol=0.01)
-    np.testing.assert_array_equal(next_openings(times, 5, HOUR, now=times[-1] + 9 * HOUR), times[-1] + HOUR * np.arange(1, 6))
+    np.testing.assert_array_equal(next_openings(times, 5, HOUR, now=times[-1] + 1.9 * HOUR), times[-1] + HOUR * np.arange(1, 6))
 
 
 THURSDAY = 11 * WEEK + 3 * DAY

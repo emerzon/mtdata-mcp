@@ -1610,7 +1610,8 @@ def fetch_history_frame(  # noqa: C901
     returned frame's ``attrs`` without changing the DataFrame return contract. ``newest_bars_missing`` is "few" or
     "many" if a quote is newer than the newest bar. A symbol that is quoted but rarely changes can lack a few, and one
     that was hidden and has no quote yet, too.
-    ``asked_at`` is the moment for which they were asked: now, or the end of the period.
+    ``asked_at`` is the moment for which they were asked: now, or the end of the period. It is left out if many bars are
+    missing, so that nobody takes them for hours without trading.
     If closed bars up to now were asked for, ``running_bar`` is the bar after them, unless the market is closed.
     For stocks, ``splits`` has those of the warnings that name a jump of the price which may be a split.
     """
@@ -1784,7 +1785,8 @@ def fetch_history_frame(  # noqa: C901
     df.attrs["history_quality"] = history_quality
     df.attrs["warnings"] = list(history_warnings)
     df.attrs["newest_bars_missing"] = newest_bars_missing
-    df.attrs["asked_at"] = now if parsed_end is None else min(parsed_end.timestamp(), now)
+    if newest_bars_missing != "many":
+        df.attrs["asked_at"] = now if parsed_end is None else min(parsed_end.timestamp(), now)
     df.attrs["running_bar"] = running_bar
     return df
 

@@ -58,6 +58,9 @@ def test_every_period_with_missing_bars_waits_for_them(terminal, period, last):
     assert _last(frame) == last
     assert terminal.now - began == pytest.approx(0.2, abs=0.1)
     assert frame.attrs["warnings"] == []
+    # Whoever looks for the next bar must know up to when they are complete.
+    until = period.get("as_of") or period.get("end", "now")
+    assert frame.attrs["asked_at"] == pytest.approx(began if until == "now" else utc(until), abs=0.3)
 
 
 @pytest.mark.parametrize(("as_of", "reads"), [
@@ -91,6 +94,14 @@ def test_who_does_not_wait_learns_that_a_hidden_symbol_needs_another_look(termin
     assert (_last(frame), frame.attrs["newest_bars_missing"], frame.attrs["warnings"]) == ("2026-12-16T05:00Z", "few", [])
     terminal.wait(0.3)
     assert _last(fetch_history_frame("EURUSD", "H1", 50, retry=False)) == "2026-12-16T14:00Z"
+
+
+def test_many_missing_bars_are_no_pause_of_the_market(terminal):
+    """A forecast leaves out hours that have passed without a bar, and here nobody can know whether they had one."""
+    terminal.delay = 1e9
+    frame = fetch_history_frame("EURUSD", "H1", 50)
+    assert (_last(frame), frame.attrs["newest_bars_missing"]) == ("2026-12-16T05:00Z", "many")
+    assert "asked_at" not in frame.attrs
 
 
 def test_one_bar_is_enough_to_see_that_more_have_arrived(terminal):

@@ -27,7 +27,7 @@ def _open_market(monkeypatch, now, last="2026-12-24 21:00"):
         rows["high"], rows["low"] = np.maximum(rows["open"], rows["close"]), np.minimum(rows["open"], rows["close"])
         rests = (rows["time"] >= market.raw(utc(last)) + 3_600) & (rows["time"] < market.raw(utc("2026-12-27 12:00")))
         market.bars["US500", CODES[timeframe]] = rows[~rests]
-    if now.startswith("2026-12-25"):
+    if now < "2026-12-27 23:00":
         market.symbols["US500"].last_quote = utc(last) + 840
 
 
@@ -66,6 +66,15 @@ def test_all_tools_expect_the_gap_after_a_holiday(monkeypatch, size):
     assert size() == pytest.approx(usual, rel=0.1)
     _open_market(monkeypatch, "2026-12-29 14:00", last="2026-12-24 18:00")
     assert size(as_of="2026-12-25T14:00Z") == pytest.approx(usual, rel=0.1)
+
+
+@pytest.mark.parametrize("size", [_range, _volatility, _from_short_bars, _odds, _plan])
+def test_hours_that_have_passed_do_not_come_any_more(monkeypatch, size):
+    """Forex opens an hour before the index on Sunday. In that hour, the next bar was again that of 14:00 on Christmas Eve."""
+    _open_market(monkeypatch, "2026-12-27 22:30")
+    usual = size()
+    _open_market(monkeypatch, "2026-12-27 22:30", last="2026-12-24 18:00")
+    assert size() == pytest.approx(usual, rel=0.1)
 
 
 def test_the_gap_belongs_to_the_first_long_bar_until_that_is_over(monkeypatch):

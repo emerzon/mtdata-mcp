@@ -111,9 +111,10 @@ def next_openings(
     index or of gold, which no list here knows: all of the next 12 openings of US500 on H1 were right at 96% of 150
     moments, and at 50% of them if only weekends were left out.
 
-    Markets that rest on weekends also rest on 25 December and 1 January. If they do ``now``, nothing opens before the
-    end of that, although the market may have closed early. The result is None with less than a week of history up to
-    ``last``, and for bars that are longer than a day.
+    ``now`` is the moment up to which all bars are known. Those that would be over by then have never come: the market has
+    closed early, or rests for a holiday. Markets that rest on weekends also rest on 25 December and 1 January. If they do
+    ``now``, nothing opens before the end of that. The result is None with less than a week of history up to ``last``, and
+    for bars that are longer than a day.
     """
     times = np.asarray(times, dtype=float)
     last = float(times[-1] if last is None else last)
@@ -130,7 +131,8 @@ def next_openings(
     open_at = np.sort(np.concatenate([open_at, *quiet]))
 
     # A holiday with a weekend takes three days, and long bars can have one time a week that is a weekend by now.
-    most = 2 * horizon + 5 * _DAY // seconds
+    missed = now - last if now is not None and 0 < now - last < _WEEK else 0
+    most = 2 * horizon + (5 * _DAY + int(missed)) // seconds
     weeks_ahead = np.arange(most // len(open_at) + 2)
     coming = (clock // _WEEK * _WEEK + _WEEK * weeks_ahead[:, None] + open_at).ravel()
     coming = coming[coming > clock][:most]
@@ -141,6 +143,8 @@ def next_openings(
     if np.mean(forex_is_closed(recent[::max(1, 3_600 // seconds)], seconds)) < 0.1:
         # A bar can begin before the market opens, as that of Sunday 20:00 with a broker that keeps UTC.
         opens = opens[~forex_is_closed(opens, seconds) & (opens + seconds > (forex_opens_again(last, now) or last))]
+    if missed:
+        opens = opens[opens + seconds > now]
     return opens[:horizon]
 
 

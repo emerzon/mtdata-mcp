@@ -88,6 +88,8 @@ def short_openings(
 
     It is None for weeks and months, which contain every hour, and with less than a week of history.
     """
+    if now is not None and now > start:
+        now = start + (now - start) // seconds * seconds  # The first long bar counts as a whole until it is over.
     known = times[times < start]
     opens = next_openings(known, horizon * seconds // short, short, now=now) if seconds <= _DAY and len(known) else None
     if opens is None:
