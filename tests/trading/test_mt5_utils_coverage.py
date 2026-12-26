@@ -412,6 +412,7 @@ class TestMT5Connection:
 
     @patch("mtdata.utils.mt5.mt5_config")
     def test_ensure_connection_with_credentials_success(self, cfg, caplog):
+        cfg.terminal_path = None
         conn = MT5Connection()
         _mt5_mock.terminal_info.return_value = None
         cfg.credential_state.return_value = "complete"
@@ -436,6 +437,7 @@ class TestMT5Connection:
 
     @patch("mtdata.utils.mt5.mt5_config")
     def test_ensure_connection_cred_fail_does_not_fallback_to_current_terminal(self, cfg, caplog):
+        cfg.terminal_path = None
         conn = MT5Connection()
         _mt5_mock.terminal_info.return_value = None
         cfg.credential_state.return_value = "complete"
@@ -478,6 +480,7 @@ class TestMT5Connection:
 
     @patch("mtdata.utils.mt5.mt5_config")
     def test_ensure_connection_no_cred_success(self, cfg):
+        cfg.terminal_path = None
         conn = MT5Connection()
         _mt5_mock.terminal_info.return_value = None
         cfg.credential_state.return_value = "none"

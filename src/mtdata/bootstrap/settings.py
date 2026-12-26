@@ -541,6 +541,7 @@ class MT5Config:
         self._login_value = login
         self.password = os.getenv("MT5_PASSWORD")
         self.server = os.getenv("MT5_SERVER")
+        self.terminal_path = os.getenv("MT5_TERMINAL_PATH", "").strip().strip('"') or None
         timeout_raw = os.getenv("MT5_TIMEOUT")
         timeout = get_int_env("MT5_TIMEOUT", 30)
         if timeout <= 0 or timeout > 3600:

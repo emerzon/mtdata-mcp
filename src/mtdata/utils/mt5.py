@@ -1577,11 +1577,14 @@ class MT5Connection:
                 return True
             try:
                 timeout_ms = mt5_config.get_timeout_milliseconds()
+                # Without a path, MetaTrader's package looks for a terminal itself.
+                where = (mt5_config.terminal_path,) if mt5_config.terminal_path else ()
                 if credential_state == "complete":
                     login = mt5_config.get_login()
                     password = mt5_config.get_password()
                     server = mt5_config.get_server()
                     if not mt5.initialize(
+                        *where,
                         login=login,
                         password=password,
                         server=server,
@@ -1608,7 +1611,7 @@ class MT5Connection:
                     else:
                         logger.debug("Connected to the configured MT5 account")
                 else:
-                    if not mt5.initialize(timeout=timeout_ms):
+                    if not mt5.initialize(*where, timeout=timeout_ms):
                         logger.error(
                             "Failed to initialize MT5 (error_code=%s)",
                             _mt5_error_code(mt5.last_error()),

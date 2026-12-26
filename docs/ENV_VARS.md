@@ -68,6 +68,7 @@ no effect. The log, `trade_account_info`, and every order preview point it out.
 | `MT5_PASSWORD` | — | Its password, if mtdata shall log in itself |
 | `MT5_SERVER` | — | Server of the account |
 | `MT5_TIMEOUT` | `30` | Connection timeout in seconds |
+| `MT5_TERMINAL_PATH` | — | Full path of `terminal64.exe`. You need it only if you have several terminals, or a portable one that is not found. |
 
 All of these are optional if MT5 is logged in already. mtdata then works with whatever
 account is [logged in at the moment](TRADING_SAFETY.md#if-another-account-is-logged-in).
