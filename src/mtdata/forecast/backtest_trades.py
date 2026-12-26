@@ -35,10 +35,10 @@ class TradingResults:
 
 
 def trade_rule(horizon: int, threshold: Optional[float], *, at_cost: bool = False) -> str:
-    """Describe the trades. With ``at_cost``, the threshold is what a trade costs on average."""
+    """Describe the trades. With ``at_cost``, the threshold is what it costs on average to trade every forecast."""
     size = f" by more than {100.0 * threshold:.3g}%" if threshold else " by more than a trade costs" if threshold is None else ""
     held = f"{horizon} bars" if horizon > 1 else "one bar"
-    why = " That is what a trade costs here on average, so smaller moves cannot pay for it." if at_cost and threshold else ""
+    why = " Trading every forecast would cost that much on average, so smaller moves cannot pay." if at_cost and threshold else ""
     return (
         f"Buy at the next bar's open if the forecast ends above the last close{size}, "
         f"sell if it ends below{size}, and close the trade after {held}.{why}"

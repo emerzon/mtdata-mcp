@@ -161,7 +161,8 @@ def test_the_rule_is_described_in_plain_words():
     assert "after one bar" in trade_rule(1, 0.0)
     at_cost = trade_rule(12, 0.0000617, at_cost=True)
     assert "above the last close by more than 0.00617%, sell" in at_cost
-    assert at_cost.endswith("That is what a trade costs here on average, so smaller moves cannot pay for it.")
+    # The trades that are left can cost another amount on average, which cost_model shows.
+    assert at_cost.endswith("Trading every forecast would cost that much on average, so smaller moves cannot pay.")
     # If nobody knows the spread, the results are withheld, but the rule is still the same.
     assert "by more than a trade costs" in trade_rule(12, None, at_cost=True)
     # A broker can pay more interest than a trade costs.

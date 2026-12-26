@@ -91,8 +91,8 @@ So use at least 50 test points, and follow the `recommendation` instead of the f
 The test also trades the forecasts. `trade_rule` says how, for example:
 
 > Buy at the next bar's open if the forecast ends above the last close by more than 0.0062%,
-> sell if it ends below by more than 0.0062%, and close the trade after 12 bars. That is what a
-> trade costs here on average, so smaller moves cannot pay for it.
+> sell if it ends below by more than 0.0062%, and close the trade after 12 bars. Trading every
+> forecast would cost that much on average, so smaller moves cannot pay.
 
 Nearly half of the forecasts of the default methods expect less than that, and nine of ten of
 `ses`. `forecasts_not_traded` counts them. To choose the smallest move yourself, set
