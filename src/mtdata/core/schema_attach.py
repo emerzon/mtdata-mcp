@@ -210,7 +210,7 @@ def _patch_data_fetch_candles_schema(schema: Dict[str, Any]) -> None:
         ]
         if "indicators" not in required_params:
             indicator_options.append({"type": "null"})
-        params["indicators"] = {"anyOf": indicator_options, "description": params["indicators"]["description"]}
+        params["indicators"] = {"anyOf": indicator_options, "description": params["indicators"].get("description", "")}
     _set_denoise_param(params, required_params)
     _set_simplify_param(params, required_params, {"$ref": "#/$defs/SimplifySpec"}, _SIMPLIFY_MODES)
     _append_schema_rules(
@@ -399,7 +399,7 @@ def _patch_trade_place_schema(schema: Dict[str, Any]) -> None:
         params["order_type"] = {
             "type": "string",
             "enum": list(_SUPPORTED_ORDER_TYPE_ORDER),
-            "description": params["order_type"]["description"],
+            "description": params["order_type"].get("description", ""),
         }
     if "expiration" in params:
         params["expiration"] = {
