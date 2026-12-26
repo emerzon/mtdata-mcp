@@ -15,14 +15,18 @@ const range = (from: number, to: number) => Array.from({ length: to - from }, (_
 
 /** A market with one bar per hour since hour 0, at the hour `now`. The page gets `window` bars at a time. */
 function openChart({ now = 2000, window = 10, live = true, isUp = true, request = {} as Partial<ChartRequest> } = {}) {
-  const market = { now, isUp }
+  /** `delay` can hold back an answer that the server has given already. */
+  const market = { now, isUp, delay: (_params: SentRequest['params']): Promise<void> | void => {} }
   const sent = serve({
-    history: ({ params }: SentRequest) => {
+    history: async ({ params }: SentRequest) => {
       if (!market.isUp) return new Failure(503, { success: false, error: 'MT5 is not connected.' })
       const end = params.end ? Date.parse(`${String(params.end).replace(' ', 'T')}Z`) / 1000 / HOUR : market.now
       const finished = range(Math.max(0, Math.floor(end) - (params.limit === 2 ? 1 : window)), Math.floor(end)).map((hour) => bar(hour))
-      const pagination = params.end && finished[0]?.time > 0 ? { has_more: true } : undefined
-      return { data: params.include_incomplete ? [...finished, bar(market.now, market.now + 0.5)] : finished, pagination }
+      const answer = params.include_incomplete
+        ? { data: [...finished, bar(market.now, market.now + 0.5)], forming_candle_index: finished.length }
+        : { data: finished, pagination: params.end && finished[0]?.time > 0 ? { has_more: true } : undefined }
+      await market.delay(params)
+      return answer
     },
   })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -84,6 +88,24 @@ describe('bars after a pause of the updates', () => {
     await shows(2090, 2100)
   })
 
+  it('ignores a live answer from before the pause that comes after the newest window', async () => {
+    const { market, shows, bars } = openChart()
+    await shows(1990, 2000)
+    let release = () => {}
+    market.delay = (params) => (params.include_incomplete ? new Promise((resolve) => { release = resolve }) : undefined)
+    await waitFor(() => expect(release.length).toBe(1)) // The live answer of 2000 is on its way.
+    market.delay = () => new Promise((resolve) => setTimeout(resolve, 10))
+    market.now = 2003
+    act(() => focusManager.setFocused(false))
+    act(() => focusManager.setFocused(true))
+    await waitFor(() => expect(hours(bars()).at(-1)).toBe(2002))
+    const drawn: HistoryBar[] = []
+    act(() => release())
+    await waitFor(() => { drawn.push(...bars().slice(0, -1)); expect(hours(bars()).at(-1)).toBe(2003) })
+    expect(drawn.filter((item) => item.close !== item.time / HOUR)).toEqual([])
+    await shows(1990, 2003)
+  })
+
   it('does not bring back an unfinished bar when Live is switched on again', async () => {
     const { market, shows, rerender, bars } = openChart()
     await shows(1990, 2000)
@@ -119,6 +141,24 @@ describe('older pages', () => {
     expect(pages().map((params) => params.end)).toEqual(['1970-01-01 15:00:00', '1970-01-01 05:00:00'])
     act(() => result.current.loadOlder())
     expect(pages()).toHaveLength(2)
+  })
+
+  it('are left out if the chart has begun with later bars meanwhile', async () => {
+    const { market, shows, result } = openChart()
+    await shows(1990, 2000)
+    let release = () => {}
+    market.delay = (params) => (params.end ? new Promise((resolve) => { release = resolve }) : undefined)
+    act(() => result.current.loadOlder())
+    act(() => focusManager.setFocused(false))
+    market.now = 2100
+    act(() => focusManager.setFocused(true))
+    await shows(2090, 2100)
+    act(() => release())
+    await waitFor(() => expect(result.current.isLoadingOlder).toBe(false))
+    await shows(2090, 2100)
+    market.delay = () => {}
+    act(() => result.current.loadOlder())
+    await shows(2080, 2100)
   })
 
   it('belong to one chart', async () => {

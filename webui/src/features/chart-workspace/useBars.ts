@@ -58,21 +58,29 @@ export function useBars(request: ChartRequest, { enabled, live, pollMs }: { enab
     mutationFn: ({ end }: { chart: string; end: number }) =>
       // The server counts a bar until it closes, which the one before does when the first one opens.
       getHistory({ ...request, limit: WINDOW, end: formatDateTime(end) }),
-    onSuccess: (answer, { chart: asked }) => setLoaded((previous) => previous.chart !== asked ? previous : {
-      ...previous,
-      bars: mergeHistoryBars(answer.data, previous.bars),
-      complete: answer.pagination?.has_more !== true,
+    onSuccess: (answer, { chart: asked, end }) => setLoaded((previous) => {
+      // After a long pause, the chart begins with a later bar meanwhile, which this page does not reach.
+      if (previous.chart !== asked || previous.bars[0]?.time !== end) return previous
+      return {
+        ...previous,
+        bars: mergeHistoryBars(answer.data, previous.bars),
+        complete: answer.pagination?.has_more !== true,
+      }
     }),
   })
 
   const { data: newestAnswer, dataUpdatedAt: newestAt, errorUpdatedAt: failedAt, isError, refetch } = newest
   const { data: latestAnswer, dataUpdatedAt: latestAt } = latest
+  /** The last finished bar of the newest window, and the bar that was forming in the latest live answer. */
+  const lastFinished = newestAnswer?.data.at(-1)?.time ?? -Infinity
+  const formingAt = latestAnswer?.data[latestAnswer.forming_candle_index ?? -1]?.time
+  // The window has this bar finished, so the live answer is older, although it can have arrived later.
+  const isOutdated = formingAt !== undefined && formingAt <= lastFinished
   const takenRef = useRef<HistoryResponse>(undefined)
   useEffect(() => {
     const window = newestAnswer !== takenRef.current ? newestAnswer?.data : undefined
     takenRef.current = newestAnswer
-    // A live answer from before the newest window would bring back its unfinished bar.
-    const updates = live && latestAt >= newestAt ? latestAnswer?.data : undefined
+    const updates = live && !isOutdated ? latestAnswer?.data : undefined
 
     const add = (bars: HistoryBar[]) => {
       const joined = window ? joinBars(bars, window) : bars
@@ -87,9 +95,9 @@ export function useBars(request: ChartRequest, { enabled, live, pollMs }: { enab
         return { bars: next.bars, complete: complete && !next.isNewStart }
       })
     }
-    // Updates had stopped for a while: the bars since then come with the next window.
-    if (add(knownRef.current.bars).hasHole) void refetch(UNLESS_RUNNING)
-  }, [latestAnswer, latestAt, live, newestAnswer, newestAt, refetch, update])
+    // Updates had stopped for a while: the bars since then come with the next window, asked for once per update.
+    if (latestAt >= newestAt && add(knownRef.current.bars).hasHole) void refetch(UNLESS_RUNNING)
+  }, [isOutdated, latestAnswer, latestAt, live, newestAnswer, newestAt, refetch, update])
 
   useEffect(() => {
     if (live && isError && latestAt > failedAt) void refetch(UNLESS_RUNNING) // The server is back.
@@ -102,12 +110,9 @@ export function useBars(request: ChartRequest, { enabled, live, pollMs }: { enab
   }, [chart, isLoadingOlder, mutate])
 
   const bars = known.bars.length ? known.bars : newestAnswer?.data ?? NO_BARS
-  // The last bar can still be forming, unless the newest window has it.
-  const lastFinished = newestAnswer?.data.at(-1)?.time ?? -Infinity
-  const formingAt = latestAnswer?.data[latestAnswer.forming_candle_index ?? -1]?.time
   const finished = useMemo(
-    () => (formingAt !== undefined && formingAt > lastFinished ? bars.filter((bar) => bar.time !== formingAt) : bars),
-    [bars, formingAt, lastFinished]
+    () => (formingAt === undefined || isOutdated ? bars : bars.filter((bar) => bar.time !== formingAt)),
+    [bars, formingAt, isOutdated]
   )
 
   return {
