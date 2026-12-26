@@ -1,6 +1,7 @@
 import type { ChartWorkspace } from '../features/chart-workspace/useChartWorkspace'
 import { IDEA_FIELDS } from '../hooks/useIdea'
 import { outputWarningMessage } from '../lib/compactForecast'
+import { priceDecimals } from '../lib/decimals'
 import { ideaPlans, isRefused } from '../lib/geometryOverlays'
 import type { LayoutBreakpoint } from '../lib/layout'
 import type { TradeIdeaPayload, TradePlan } from '../types'
@@ -21,7 +22,7 @@ export function IdeaPanel({ open, onClose, workspace, layoutBreakpoint }: {
   workspace: ChartWorkspace
   layoutBreakpoint?: LayoutBreakpoint
 }) {
-  const { symbol, decimals, idea } = workspace
+  const { symbol, idea } = workspace
   const { form, change, shown } = idea
   return (
     <WorkspacePanelShell
@@ -80,7 +81,7 @@ export function IdeaPanel({ open, onClose, workspace, layoutBreakpoint }: {
       {shown && (
         <div className="space-y-3">
           <ResultHeading at={shown.at} settings={`${shown.body.horizon} bars · risk ${shown.body.risk_pct}%`} />
-          <IdeaResult idea={shown.answer} decimals={decimals} />
+          <IdeaResult idea={shown.answer} />
           <button type="button" className="text-xs text-sky-400 hover:text-sky-300" onClick={idea.clear}>
             Remove from the chart
           </button>
@@ -90,7 +91,11 @@ export function IdeaPanel({ open, onClose, workspace, layoutBreakpoint }: {
   )
 }
 
-function IdeaResult({ idea, decimals }: { idea: TradeIdeaPayload; decimals: number }) {
+function IdeaResult({ idea }: { idea: TradeIdeaPayload }) {
+  const plans = ideaPlans(idea)
+  const prices = plans.flatMap(({ entry, stop_loss, take_profit }) => [entry, stop_loss, take_profit])
+  // Not those of the chart, which can be empty.
+  const decimals = priceDecimals(undefined, prices.filter((price) => price !== undefined))
   const refused = isRefused(idea)
   const heading = refused ? 'Refused' : idea.order_ready ? 'Order ready' : 'Both sides'
   return (
@@ -99,7 +104,7 @@ function IdeaResult({ idea, decimals }: { idea: TradeIdeaPayload; decimals: numb
         <div className="text-sm font-medium text-slate-100">{heading}</div>
         {idea.decision && <p className="mt-1 leading-relaxed">{idea.decision}</p>}
       </div>
-      {ideaPlans(idea).map((plan) => <PlanTable key={plan.direction} plan={plan} decimals={decimals} />)}
+      {plans.map((plan) => <PlanTable key={plan.direction} plan={plan} decimals={decimals} />)}
       {(idea.warnings ?? []).map(outputWarningMessage).map((message) => (
         <p key={message} className="text-amber-200">{message}</p>
       ))}

@@ -4,8 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { saveJSON } from './lib/storage'
 import { WATCHLIST_STORAGE_KEY } from './lib/watchlist'
 import { answers } from './test/answers'
-import { sentTo } from './test/page'
-import { openWorkspace } from './test/workspace'
+import { sentTo, type SentRequest } from './test/page'
+import { LIVE, openWorkspace } from './test/workspace'
 
 vi.mock('./components/OHLCChart')
 
@@ -66,8 +66,9 @@ describe('an idea', () => {
     expect(priceLines()).toEqual(LINES.map((title) => title.replace('Idea', 'Idea (refused)')))
   })
 
-  it('without a side shows both, with prices in the decimals of the symbol and the odds', async () => {
-    const { compose, priceLines } = await openIdea({ 'trade-ideas': answers.idea_auto })
+  it('without a side shows both, with the odds and all decimals of the prices, whatever the chart has', async () => {
+    const history = (request: SentRequest) => ({ ...LIVE(request), price_precision: 0 }) // as without any bars
+    const { compose, priceLines } = await openIdea({ 'trade-ideas': answers.idea_auto, history })
     await compose()
     expect(await screen.findByText('Both sides', { selector: 'div' })).toBeTruthy()
     const [long] = answers.idea_auto.plans!
