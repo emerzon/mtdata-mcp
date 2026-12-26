@@ -9,10 +9,8 @@ from typing import Any, Callable, Dict, Iterator, List, Optional
 from ...shared.error_envelope import build_error_payload
 from ...shared.request_context import CallAbandoned
 from ...utils.mt5 import (
-    Account,
     account_change,
     ensure_mt5_connection_or_raise,
-    known_account,
     mt5_adapter,
     resolve_public_symbol,
 )
@@ -140,14 +138,6 @@ def trading_connection_error(
         needs_broker=True,
         needs_account=True,
     )
-
-
-def account_in_use(gateway: Any) -> Optional[Account]:
-    """The account that the terminal shows now, None if it shows none or cannot be asked."""
-    try:
-        return known_account(gateway.account_info())
-    except Exception:
-        return None
 
 
 def account_changed_error() -> Optional[Dict[str, Any]]:
