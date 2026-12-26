@@ -385,6 +385,7 @@ def _signature(request: Any, operation: str) -> str:
     """What makes a request the same as an earlier one. How much detail the answer has does not matter."""
     wanted = {"operation": operation, **request.model_dump(mode="json", exclude={"idempotency_key", "detail"})}
     if "order_type" in wanted and wanted.get("magic") is None:
+        trade_guardrails_config.renew()  # The order gets the number that is in the settings file now.
         wanted["magic"] = trade_guardrails_config.order_magic
     return json.dumps(wanted, sort_keys=True, separators=(",", ":"))
 

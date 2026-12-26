@@ -139,6 +139,14 @@ def test_a_change_is_logged_once_and_an_unchanged_file_is_not_read(server, caplo
     assert len(said) == 2 and said[1].startswith("MTDATA_TRADE_LOTS is no setting of mtdata")
 
 
+def test_the_first_order_with_a_new_magic_number_can_be_repeated_with_its_key(broker, server):
+    """It went out with the new number, but its key was stored with the old one, so the repetition was a conflict."""
+    write = server("MTDATA_ORDER_MAGIC=1\n")
+    write("MTDATA_ORDER_MAGIC=77\n")
+    assert place(**ORDER, idempotency_key="k")["magic"] == 77
+    assert place(**ORDER, idempotency_key="k")["duplicate"] is True and len(broker.sent) == 1
+
+
 def test_an_order_waits_for_limits_that_another_call_is_reading(broker, server, monkeypatch):
     """It went out with the old ones."""
     def read(file, stamp, read=settings._SettingsFile.read_limits_again):
