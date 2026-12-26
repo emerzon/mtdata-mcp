@@ -196,8 +196,8 @@ def test_every_tool_counts_the_same_costs_for_a_trade(market):
     idea = compose(direction="long", detail="full")["execution_costs"]["round_trip_bps"]
 
     assert idea == pytest.approx(0.91 + 2 * (0.5 + 0.2), abs=0.01) == past
-    for costs in (pair, search):
-        assert 100 * costs["cost_per_trade"] == pytest.approx(idea, abs=0.01)
+    for costs, name in ((pair, "cost_per_trade_pct"), (search, "cost_per_trade")):
+        assert 100 * costs[name] == pytest.approx(idea, abs=0.01)
         assert costs["assumed"] == ["commission", "slippage"]
 
 

@@ -201,7 +201,9 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
             **odds, **prices,
             "trend": trend_answer(model, exposure=float(outcome.exposure[0]), cost_pct=costs.total, long=long),
             "odds_without_trend": level_odds,
-            "trading_costs": costs.answer(1.0),
+            "trading_costs": {
+                f"{name}_pct" if isinstance(value, float) else name: value for name, value in costs.answer(1.0).items()
+            },
             "volatility_pct_per_bar": 100 * (model.inputs.sigma or history.volatility(horizon)),
             "method": method, **chosen, **calculation,
             "mean_bars_in_trade": float(metrics["mean_bars_in_trade"][0]),

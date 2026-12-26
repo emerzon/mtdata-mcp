@@ -69,8 +69,8 @@ def test_commission_and_slippage_are_learned_as_in_the_other_tools(market):
     learned = 2 * (0.3 + 0.2) / 100  # percent, for two fills
     spread = 100 * 0.0001 / 1.1001
     search, pair = _search(), forecast_barrier_hit_probabilities("EURUSD", tp_pct=0.5, sl_pct=0.4, params=FLAT)
-    for costs in (search["trading_costs"], pair["trading_costs"]):
-        assert costs["cost_per_trade"] == pytest.approx(spread + learned)
+    for costs, name in ((search["trading_costs"], "cost_per_trade"), (pair["trading_costs"], "cost_per_trade_pct")):
+        assert costs[name] == pytest.approx(spread + learned)
         assert costs["assumed"] == ["commission", "slippage"] and "missing_assumptions" not in costs
     assert search["best"]["ev"] == pytest.approx(-spread - learned) == pair["ev_pct"]
     assert _search(commission_bps=1)["trading_costs"]["assumed"] == ["slippage"]

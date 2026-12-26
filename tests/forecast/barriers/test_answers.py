@@ -201,8 +201,14 @@ def test_costs_are_charged_per_fill():
     """The odds of one pair knew only the spread, and refused every other cost."""
     given = {"commission_bps_per_side": 0.3, "slippage_bps": 0.5}
     pair, search = _pair(detail="standard", **given), _search(detail="standard", **given)
-    for costs in (pair["trading_costs"], search["trading_costs"]):
-        assert (costs["commission"], costs["slippage"]) == (0.006, 0.01) and "assumed" not in costs
+    # The numbers of a search are in its distance_unit, those of a pair always in percent.
+    for costs, unit in ((pair["trading_costs"], "_pct"), (search["trading_costs"], "")):
+        assert (costs[f"commission{unit}"], costs[f"slippage{unit}"]) == (0.006, 0.01) and "assumed" not in costs
+    in_pips = _pair({"unit": "pips", "take_profit": 30, "stop_loss": 20}, detail="standard", **given)
+    assert in_pips["barrier_unit"] == "pips" and in_pips["trading_costs"] == pair["trading_costs"]
+    assert set(pair["trading_costs"]) == {
+        "cost_per_trade_pct", "spread_pct", "commission_pct", "slippage_pct", "spread_source",
+    }
     assert pair["ev_basis"] == "after all costs"
     for name, value in given.items():
         with pytest.raises(ValueError, match=f"{name} requires a TP/SL pair"):
