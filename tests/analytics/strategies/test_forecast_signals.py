@@ -114,6 +114,14 @@ def test_configuration_errors_come_before_any_forecast(monkeypatch, method, para
     execute.assert_not_called()
 
 
+def test_a_wrong_history_length_is_explained_for_a_period_too():
+    """With a start, no bars were asked for before it, and the loader refused that with a message about its own count."""
+    result = _validate(Broker(_frame()), {"id": "bad", "method": "naive", "params": {"lookback": 0}}, start="2024-01-02")
+    assert result["error_code"] == "strategy_validation_no_evaluable_candidates"
+    assert result["rankings"][0]["error_code"] == "invalid_forecast_configuration"
+    assert result["warnings"] == ["Candidate bad failed: lookback must be a positive integer"]
+
+
 @pytest.mark.parametrize("failure", [
     RuntimeError("Backend failed"),
     {"error": "Backend failed", "error_code": "backend_failure"},
