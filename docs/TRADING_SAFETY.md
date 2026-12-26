@@ -228,7 +228,8 @@ is still open. The answer uses the names of your request:
   waits. If the broker has chosen others than you, the warning `broker_adjusted` names both.
 - `risk_currency` is what a filled order can lose up to its stop, in the currency of your
   account.
-- A waiting order has `order_status=working` and its end in `expiration`.
+- A pending order has its end in `expiration` and `order_status=working`, or `filled` if the
+  market took it at once.
 
 `--detail full` adds how the order was sent and checked, such as `quoted_price`, the price
 that you saw before the order.
