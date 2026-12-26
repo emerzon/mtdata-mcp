@@ -45,14 +45,14 @@ your test, and it is named.
 **`ranked_methods` has one row for each method**, with the smallest error first. A typical
 answer for EURUSD on H1 (one-hour) bars, with the most important columns:
 
-| `method` | `error_vs_benchmark_pct` | `verdict` | `avg_directional_accuracy` | `avg_return_per_trade_pct` |
-|----------|------|------|------|------|
-| theta | −1.06 | no_clear_difference | 0.64 (0.50 to 0.76) | +0.048 |
-| ensemble | −0.41 | no_clear_difference | 0.64 (0.50 to 0.76) | +0.048 |
-| ses | +0.01 | no_clear_difference | 0.44 (0.31 to 0.58) | −0.029 |
+| `method` | `error_vs_benchmark_pct` | `verdict` | `avg_directional_accuracy` | `forecasts_not_traded` | `avg_return_per_trade_pct` |
+|----------|------|------|------|------|------|
+| theta | −0.99 | no_clear_difference | 0.58 (0.44 to 0.71) | 0 | +0.041 |
+| ensemble | −0.38 | no_clear_difference | 0.58 (0.44 to 0.71) | 26 | |
+| ses | +0.02 | no_clear_difference | 0.46 (0.33 to 0.60) | 50 | |
 
-Theta looks good here: smaller errors, 64% right directions and a profit. But its `p_value` was
-0.29, so luck gives such a lead more than once in four tests. The verdict tells you that.
+Theta looks good here: smaller errors, 58% right directions and a profit. But its `p_value` was
+0.33, so luck gives such a lead in one of three tests. The verdict tells you that.
 
 | Column | Meaning |
 |--------|---------|
@@ -61,7 +61,8 @@ Theta looks good here: smaller errors, 64% right directions and a profit. But it
 | `p_value` | The chance of such a lead if the method were no better. It is raised for the number of methods you tried, because one of many always looks good. A `worse` method has none. |
 | `avg_directional_accuracy` | Share of forecasts that got the direction right. Guessing gets half of them right. |
 | `directional_accuracy_low_95`, `…_high_95` | The range that this many forecasts leave open. If it includes 0.5, guessing explains the result. If you test many methods, one of them lies above 0.5 by luck: with eight that only guess, in every fourth test. |
-| `avg_return_per_trade_pct` | Average result of trading each forecast, [after costs](#would-trading-on-it-have-paid) |
+| `forecasts_not_traded` | Forecasts that expect less than a trade costs, [so they are not traded](#would-trading-on-it-have-paid) |
+| `avg_return_per_trade_pct` | Average result of trading the others, after costs. It is left out if there were fewer than 30 trades. |
 | `avg_rmse`, `avg_mae` | The errors themselves, in the unit of the price |
 | `successful_tests`, `status` | Methods that missed a test point are `partial` and get no rank, because the others had a harder task |
 | `training_bars` | How many bars each forecast learned from |
@@ -87,10 +88,15 @@ So use at least 50 test points, and follow the `recommendation` instead of the f
 
 ## Would trading on it have paid?
 
-The test also trades each forecast. `trade_rule` says how, for example:
+The test also trades the forecasts. `trade_rule` says how, for example:
 
-> Buy at the next bar's open if the forecast ends above the last close, sell if it ends
-> below, and close the trade after 12 bars.
+> Buy at the next bar's open if the forecast ends above the last close by more than 0.0062%,
+> sell if it ends below by more than 0.0062%, and close the trade after 12 bars. That is what a
+> trade costs here on average, so smaller moves cannot pay for it.
+
+Nearly half of the forecasts of the default methods expect less than that, and nine of ten of
+`ses`. `forecasts_not_traded` counts them. To choose the smallest move yourself, set
+`--trade-threshold 0.001` for 0.1%, or 0 to trade every forecast.
 
 Every trade pays what it would have cost at your broker: the real spread at that moment,
 slippage, your usual commission and overnight financing.
@@ -104,9 +110,6 @@ how to change them. `cost_model` in the answer lists what was charged.
 - `inconclusive`: it could be luck, or there were fewer than 30 trades.
 
 The more methods you test at once, the clearer a result has to be.
-
-Many forecasts expect only a tiny move, and trading them costs more than they can earn. To
-trade only forecasts of more than 0.1%, add `--trade-threshold 0.001`.
 
 There is no stop loss in these trades. To test targets and stops, use
 [`strategy_validate`](../STRATEGY_TESTING.md#fixed-targets-and-stops) or the

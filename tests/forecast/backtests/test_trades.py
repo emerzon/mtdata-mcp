@@ -69,6 +69,36 @@ def test_forecasts_below_the_threshold_are_not_traded():
     assert nothing.cost_model is None and not nothing.warnings
 
 
+def test_moves_that_cannot_pay_for_a_trade_are_not_traded_by_default():
+    """Every forecast that differed from the last close was traded, even if it expected nothing."""
+    # A trade costs 100 basis points, so the forecast has to expect more than 1%.
+    results = _trade({"theta": {0: 0.0099, 2: 0.02, 4: -0.011}, "ses": {0: 0.001, 4: 0.0}}, threshold=None, spread_bps=100.0)
+    assert results.threshold == pytest.approx(0.01)
+    assert list(results.by_test["theta"]) == [2, 4]
+    theta, ses = results.by_method["theta"], results.by_method["ses"]
+    assert (theta["metrics"]["trades_observed"], theta["forecasts_not_traded"]) == (2, 1)
+    assert (ses["metrics_reason"], ses["forecasts_not_traded"]) == ("no_trades", 2)
+    assert results.cost_model["round_trip_cost_bps"] == pytest.approx(100.0)
+    # Zero trades all that name a direction, and a number is kept whatever a trade costs.
+    every = _trade({"theta": {0: 0.0099, 2: 0.02, 4: -0.011}}, threshold=0.0, spread_bps=100.0)
+    assert (len(every.by_test["theta"]), every.by_method["theta"]["forecasts_not_traded"]) == (3, 0)
+    assert list(_trade({"theta": {0: 0.0099, 2: 0.02}}, threshold=0.015, spread_bps=1.0).by_test["theta"]) == [2]
+
+
+def test_the_average_cost_decides_and_not_that_of_the_trade_itself():
+    # A seller pays the spread at the exit, which nobody knows when the trade begins.
+    broker = Broker(BARS, spread_bps=[0, 10, 0, 90, 0, 0, 0, 0, 0, 0])
+    results = _trade({"theta": {0: 0.0045, 2: 0.0055}}, broker=broker, threshold=None, spread_bps=None)
+    assert results.threshold == pytest.approx(0.005, rel=0.01)
+    assert list(results.by_test["theta"]) == [2]
+
+
+def test_nothing_is_traded_if_no_move_pays_for_it():
+    nothing = _trade({"ses": {0: 0.001}, "drift": {4: -0.002}}, threshold=None, spread_bps=100.0)
+    assert {result["metrics_reason"] for result in nothing.by_method.values()} == {"no_trades"}
+    assert nothing.cost_model is None and nothing.threshold == pytest.approx(0.01)
+
+
 @pytest.mark.parametrize("bad_open", [0.0, -1.0, np.nan, np.inf])
 def test_a_missing_price_withholds_the_result_of_that_method_only(bad_open):
     bars = BARS.copy()
@@ -129,3 +159,10 @@ def test_the_rule_is_described_in_plain_words():
     )
     assert "by more than 0.5%" in trade_rule(12, 0.005)
     assert "after one bar" in trade_rule(1, 0.0)
+    at_cost = trade_rule(12, 0.0000617, at_cost=True)
+    assert "above the last close by more than 0.00617%, sell" in at_cost
+    assert at_cost.endswith("That is what a trade costs here on average, so smaller moves cannot pay for it.")
+    # If nobody knows the spread, the results are withheld, but the rule is still the same.
+    assert "by more than a trade costs" in trade_rule(12, None, at_cost=True)
+    # A broker can pay more interest than a trade costs.
+    assert trade_rule(12, 0.0, at_cost=True) == trade_rule(12, 0.0)

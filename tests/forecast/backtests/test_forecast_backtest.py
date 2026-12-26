@@ -37,7 +37,8 @@ def test_random_prices_give_no_reason_to_use_a_method(monkeypatch):
     }
     rows = _rows(answer)
     assert set(rows) == {"ensemble", "theta", "ses"}
-    assert all(row["successful_tests"] == row["trades_observed"] == 50 for row in rows.values())
+    assert all(row["successful_tests"] == 50 == (row["trades_observed"] or 0) + row["forecasts_not_traded"] for row in rows.values())
+    assert rows["ses"]["forecasts_not_traded"] > rows["theta"]["forecasts_not_traded"]
     assert {row["verdict"] for row in rows.values()} <= {"no_clear_difference", "worse"}
     assert answer["cost_quality"] == "observed"
     # The request is not repeated.
@@ -428,10 +429,24 @@ def test_full_detail_shows_every_forecast_and_its_trade(monkeypatch):
 
 def test_costs_lower_the_result(monkeypatch):
     def average(**costs):
-        return hourly(monkeypatch).test(methods=["theta"], **costs)["ranked_methods"][0]["avg_return_per_trade_pct"]
+        answer = hourly(monkeypatch).test(methods=["theta"], trade_threshold=0.0, **costs)
+        return answer["ranked_methods"][0]["avg_return_per_trade_pct"]
 
     # 9 instead of 1 basis points of spread.
     assert average(spread_bps=1.0) - average(spread_bps=9.0) == pytest.approx(0.08, abs=0.001)
+
+
+def test_the_answer_says_which_moves_are_worth_a_trade(monkeypatch):
+    market = hourly(monkeypatch, spread_bps=20.0)
+    answer = market.test(methods=["theta", "ses"], detail="full")
+    assert "by more than 0.204%" in answer["trade_rule"]  # The spread and twice the slippage of 0.2 basis points.
+    for result in answer["results"].values():
+        traded = [row for row in result["details"] if "trade_return" in row]
+        assert len(traded) == 50 - result["forecasts_not_traded"]
+        assert all(abs(row["expected_return"]) > 0.00204 for row in traded)
+    every = market.test(methods=["theta", "ses"], trade_threshold=0)
+    assert "ends above the last close, sell" in every["trade_rule"]
+    assert not any("forecasts_not_traded" in row for row in every["ranked_methods"])
 
 
 def test_trades_can_be_left_out(monkeypatch):

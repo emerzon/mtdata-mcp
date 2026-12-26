@@ -45,6 +45,12 @@ def test_trading_figures_need_enough_trades():
     assert table[2]["metrics_reason"] == "no_trades"
 
 
+def test_forecasts_that_were_not_traded_are_counted_if_there_are_any():
+    rows = ranked_table([_result("theta", forecasts_not_traded=0), _result("ses", rmse=2.0, forecasts_not_traded=46)], "avg_rmse")
+    assert [row["forecasts_not_traded"] for row in rows] == [0, 46]
+    assert "forecasts_not_traded" not in ranked_table([_result("theta", forecasts_not_traded=0)], "avg_rmse")[0]
+
+
 def test_counts_stay_whole_numbers():
     row = ranked_table([_result("theta", successful_tests=5, training_bars=300)], "avg_rmse")[0]
     assert [type(row[key]) for key in ("rank", "successful_tests", "training_bars")] == [int, int, int]

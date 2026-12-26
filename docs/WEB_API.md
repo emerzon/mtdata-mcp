@@ -587,7 +587,7 @@ Omitted settings, or `null`, are chosen automatically, and costs are then the br
   "spread_bps": null,
   "slippage_bps": 0.2,
   "commission_bps_per_side": null,
-  "trade_threshold": 0.0,
+  "trade_threshold": null,
   "detail": "compact"
 }
 ```

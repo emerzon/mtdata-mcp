@@ -10,7 +10,7 @@ import logging
 import math
 import time
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from functools import cached_property
 from typing import Any, Dict, List, Optional, Tuple
@@ -68,6 +68,11 @@ class PricedTrades:
     @property
     def cost_bps(self) -> np.ndarray:
         return self.spread_bps + self.financing_bps + self.fixed_bps
+
+    def only(self, chosen: np.ndarray) -> "PricedTrades":
+        """Some of the trades, with what they cost."""
+        arrays = {name: getattr(self, name)[chosen] for name in ("spread_bps", "quoted", "financing_bps", "nights")}
+        return replace(self, trades=[trade for trade, wanted in zip(self.trades, chosen, strict=True) if wanted], **arrays)
 
     @cached_property
     def gross_returns(self) -> np.ndarray:

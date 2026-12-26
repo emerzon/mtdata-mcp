@@ -91,7 +91,7 @@ class TestPydanticModels:
         # Omitted settings are chosen by the backtest.
         assert (body.steps, body.spacing, body.lookback, body.methods) == (None, None, None, None)
         assert body.slippage_bps == 0.2
-        assert body.trade_threshold == 0.0
+        assert body.trade_threshold is None
 
     def test_forecast_price_body_custom(self):
         body = ForecastPriceBody(

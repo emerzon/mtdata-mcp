@@ -38,14 +38,16 @@ def ranked_table(results: Sequence[Mapping[str, Any]], metric: str) -> List[Dict
             "rank": rank if is_ranked(result, metric) else None,
             "method": result["method"],
             **{key: result.get(key) for key in _SCORES},
+            "forecasts_not_traded": result.get("forecasts_not_traded"),
             **{key: metrics.get(key) if key in shown else None for key in _TRADING},
             "trading_result": (result.get("evidence") or {}).get("classification"),
             "metrics_reason": result.get("metrics_reason"),
             "training_bars": result.get("training_bars"),
             "error": result.get("error"),
         })
-    if not any(row["failed_tests"] for row in rows):
-        rows = [{**row, "failed_tests": None} for row in rows]
+    for count in ("failed_tests", "forecasts_not_traded"):
+        if not any(row[count] for row in rows):
+            rows = [{**row, count: None} for row in rows]
     used = {"rank"} | {key for row in rows for key, value in row.items() if value is not None}
     return [{key: _shown(value) for key, value in row.items() if key in used} for row in rows]
 

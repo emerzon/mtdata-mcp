@@ -490,10 +490,13 @@ class ForecastBacktestRequest(_RollingWindowForecastRequest):
     slippage_bps: SlippageBps = DEFAULT_SLIPPAGE_BPS
     commission_bps_per_side: CommissionBps = None
     include_financing: IncludeFinancing = True
-    trade_threshold: float = Field(
-        0.0,
+    trade_threshold: Optional[float] = Field(
+        None,
         ge=0.0,
-        description="Trade only if the forecast expects a move larger than this fraction (0.001 = 0.1%).",
+        description=(
+            "Trade only if the forecast expects a move larger than this fraction (0.001 = 0.1%). Omit it for the average "
+            "cost of a trade in the test, which smaller moves cannot pay. 0 trades every forecast."
+        ),
     )
     detail: DetailLiteral = "compact"
 

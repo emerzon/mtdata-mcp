@@ -80,7 +80,7 @@ def forecast_backtest(
     spread_bps: Optional[float] = None,
     commission_bps_per_side: Optional[float] = None,
     include_financing: bool = True,
-    trade_threshold: float = 0.0,
+    trade_threshold: Optional[float] = None,
     detail: DetailLiteral = "compact",
     *,
     simulate_trades: bool = True,
@@ -94,8 +94,8 @@ def forecast_backtest(
     ``params_per_method`` replace them.
     """
     try:
-        threshold = finite_real(trade_threshold)
-        if threshold is None or threshold < 0:
+        threshold = None if trade_threshold is None else finite_real(trade_threshold)
+        if trade_threshold is not None and (threshold is None or threshold < 0):
             raise BacktestRefused({"error": "trade_threshold must be a finite number that is not negative."})
         setup = read_setup(
             symbol, timeframe, horizon, quantity, methods or DEFAULT_METHODS[quantity],
@@ -124,7 +124,7 @@ def forecast_backtest(
     if not anchors:
         settings.update(steps=steps, spacing=spacing)
     return _answer(
-        setup, history, runs, benchmark, trading, threshold,
+        setup, history, runs, benchmark, trading, at_cost=threshold is None,
         automatic=[name for name, value in settings.items() if not value],
         full=normalize_output_verbosity_detail(detail, default="compact") == "full",
     )
@@ -136,8 +136,8 @@ def _answer(
     runs: Dict[str, MethodRun],
     benchmark: MethodRun,
     trading: Optional[TradingResults],
-    threshold: float,
     *,
+    at_cost: bool,
     automatic: List[str],
     full: bool,
 ) -> Dict[str, Any]:
@@ -181,7 +181,7 @@ def _answer(
         *history.bars.attrs.get("warnings", ()), *setup.warnings, *automatic_steps_warnings(setup, history), *run_warnings(runs),
     ]
     if trading is not None:
-        answer["trade_rule"] = trade_rule(setup.horizon, threshold)
+        answer["trade_rule"] = trade_rule(setup.horizon, trading.threshold, at_cost=at_cost)
         if trading.cost_model is not None:
             answer.update(cost_quality=trading.cost_quality, cost_model=trading.cost_model)
         warnings.extend(trading.warnings)
