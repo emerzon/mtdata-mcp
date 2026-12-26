@@ -46,3 +46,14 @@ def test_the_answer_names_the_decimals_of_a_price(broker, client):
     """Without them, the chart printed 1.07 at every level of EURUSD."""
     broker.info.digits = 3
     assert _history(client, limit=5)["price_precision"] == 3
+
+
+def test_a_page_up_to_the_first_bar_of_the_chart_joins_it(broker, client):
+    """The chart asks for older bars with the time at which its first one opens, and draws them without a hole."""
+    def page(**end):
+        answer = _history(client, limit=20, include_incomplete=False, timestamp_format="epoch", **end)
+        return [row["time"] for row in answer["data"]]
+
+    newest = page()
+    older = page(end=f"{datetime.fromtimestamp(newest[0], timezone.utc):%Y-%m-%d %H:%M:%S}")
+    assert [*older, *newest] == [newest[-1] - 3600 * hours for hours in reversed(range(40))]
