@@ -373,10 +373,10 @@ def learned_commission_bps(account: Any, symbol: str, info: Any, source: Any) ->
 
 
 def commission_unknown(symbol: str) -> str:
-    """What to say if there are no such deals."""
+    """What to say if nothing could be learned, mostly because there are no such deals."""
     return (
-        f"No commission is counted, because this account has no past deals in {symbol} to learn it from. Set "
-        "commission_bps_per_side if your broker charges one."
+        f"No commission is charged, because none could be learned from past deals in {symbol} on this account. Set "
+        "commission_bps_per_side to what your broker charges, or to 0 if that is nothing."
     )
 
 

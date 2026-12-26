@@ -204,7 +204,7 @@ def test_every_tool_counts_the_same_costs_for_a_trade(market):
 def test_an_unknown_commission_is_named(market):
     answer = compose(detail="full")
 
-    assert "no past deals in EURUSD" in answer["warnings"][0]["message"]
+    assert "none could be learned from past deals in EURUSD" in answer["warnings"][0]["message"]
     assert answer["execution_costs"]["commission_source"] == "none_found"
     assert "warnings" not in compose(commission_bps_per_side=0.3)
 

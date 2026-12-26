@@ -78,7 +78,7 @@ def test_commission_and_slippage_are_learned_as_in_the_other_tools(market):
 
 def test_an_account_that_never_traded_the_symbol_does_not_know_its_commission(market):
     market(walk(last=1.1), bid=1.1, ask=1.1001, commission=None)
-    said = "No commission is counted, because this account has no past deals in EURUSD to learn it from."
+    said = "No commission is charged, because none could be learned from past deals in EURUSD on this account."
     pair = forecast_barrier_hit_probabilities("EURUSD", tp_pct=0.5, sl_pct=0.4, params=FLAT)
     assert pair["ev_basis"] == "after all costs except commission; slippage is assumed"
     for answer in (_search(), pair):
