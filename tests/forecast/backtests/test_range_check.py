@@ -174,7 +174,7 @@ def test_fast_methods_are_tested_more_often_unless_that_takes_too_many_bars(meth
 def test_as_many_past_forecasts_are_made_as_there_are_bars_for(monkeypatch, bars, tests):
     answer = _live(monkeypatch, hourly(monkeypatch, bars), method="naive")
     assert answer["range_check"]["past_forecasts"] == tests
-    note = f"Only {tests} test points fit into the available history. More of them would give a clearer result."
+    note = f"Only {tests} test points fit into the available history, 13 bars apart. More of them would give a clearer result."
     assert [note] * (tests < 200) == [text for text in answer.get("warnings", []) if "test points" in text]
 
 

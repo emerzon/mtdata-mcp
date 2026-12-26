@@ -138,7 +138,7 @@ test points are spread over the whole period.
 | Setting | Automatic choice |
 |---------|------------------|
 | `--methods` | `ensemble`, `theta` and `ses` for prices, `ensemble` and `theta` for returns, `adaptive` and `ewma` for volatility |
-| `--steps` | 50 test points, or a few more to cover the whole period after `--start`. 10 if a method needs about half a second or more per forecast, such as `sf_autoarima`, with a warning. Fewer if the history is too short, also with a warning. |
+| `--steps` | 50 test points, or more, but fewer than 100, to cover the whole period after `--start`. 10 if a method needs about half a second or more per forecast, such as `sf_autoarima`, with a warning. Fewer if the history is too short, also with a warning. |
 | `--spacing` | A few bars more than the horizon, so that no bar is forecast twice and the tests start at all hours of the day |
 | `--lookback` | The history that a live forecast with the method would use |
 | Costs | The real ones of your broker |

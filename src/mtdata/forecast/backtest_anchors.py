@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from itertools import chain, count
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -133,14 +132,18 @@ def bars_of_a_day(times: Any, timeframe: str) -> int:
 
 
 def automatic_spacing(least: int, bars_per_day: int, most: int = 0) -> int:
-    """Bars from one test point to the next, ``least`` or a few more, or as close to ``most`` as possible.
+    """Bars from one test point to the next: ``least`` or a few more, or more than half of a larger ``most``.
 
     If the number has a common divisor with the bars of a day, the tests begin at a few hours only: 12 hourly bars at two
     of them. Spreads are widest after the broker's midnight, so the hour of a request then decided what its tests were
     charged: 0 to 3 basis points on average for EURUSD on H4, and 0.49 to 0.55 with 13 bars.
     """
-    spacings = chain(range(most, least - 1, -1), count(least))
-    return next(bars for bars in spacings if math.gcd(bars, bars_per_day) == 1)
+    if most > least:
+        # Not half of it, because that would take twice as many forecasts.
+        choices = range(most, max(least - 1, most // 2), -1)
+    else:
+        choices = range(least, least + MOST_EXTRA_SPACING + 1)
+    return min(choices, key=lambda bars: math.gcd(bars, bars_per_day))  # The first one, if several do as well.
 
 
 def rolling_anchors(
@@ -158,7 +161,8 @@ def rolling_anchors(
 
     Without ``steps``, there are as many as fit, up to the default. Without
     ``spacing``, tests follow each other closely, or with ``fill`` they are spread
-    over all bars from ``first`` on, which can take a few more than the default.
+    over all bars from ``first`` on, which can take more than the default, but not
+    twice as many.
     """
     room = last - first
     wanted = steps or default_steps

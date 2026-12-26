@@ -57,10 +57,20 @@ def test_the_hours_never_cost_a_part_of_the_period():
     # 20 bars apart, 50 tests would begin at six hours. One bar less leaves room for some more of them.
     anchors, spacing = _rolling(0, 988, fill=True, bars_per_day=24)
     assert (spacing, len(anchors)) == (19, 53)
-    short, spacing = _rolling(0, 150, horizon=1, fill=True, bars_per_day=24)
-    assert (spacing, short[0], short[-1]) == (1, 0, 150)
     # Whoever sets the number of tests for a period has set their distance.
     assert _rolling(0, 1_188, steps=100, fill=True, bars_per_day=24) == (list(range(0, 1_189, 12)), 12)
+
+
+@pytest.mark.parametrize("day", [6, 7, 24, 78, 96, 1_440])
+def test_a_period_never_takes_twice_as_many_tests_as_usual(day):
+    """One bar ahead, a distance of four bars became one, so ten days of hourly bars had 241 tests instead of 50."""
+    for horizon in (1, 2, 8, 14):
+        for bars in range(49 * (horizon + 1), 1_500):
+            anchors, spacing = _rolling(0, bars, horizon=horizon, fill=True, bars_per_day=day)
+            assert 50 <= len(anchors) < 100
+            assert anchors[0] < spacing and spacing >= horizon
+            # Tests that lie close together begin at many hours, whatever the number is.
+            assert day // np.gcd(spacing, day) >= min(day, 24) / 3
 
 
 def test_automatic_test_points_end_at_the_newest_bar_and_never_overlap():

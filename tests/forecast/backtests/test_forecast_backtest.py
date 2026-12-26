@@ -128,7 +128,7 @@ def test_a_short_history_is_used_as_far_as_it_goes(monkeypatch):
     # Fifty bars come before the first test point.
     assert answer["backtest_plan"]["steps"] == (200 - 50) // 13
     assert answer["warnings"] == [
-        "Only 11 test points fit into the available history. More of them would give a clearer result.",
+        "Only 11 test points fit into the available history, 13 bars apart. More of them would give a clearer result.",
         "Some forecasts used less history than recommended: 4 of 11 for naive (recommended: 100 bars).",
     ]
 

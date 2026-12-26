@@ -535,8 +535,11 @@ def automatic_steps_warnings(setup: BacktestSetup, history: History) -> List[str
         return []
     count = len(history.anchors)
     if count < setup.default_steps:
-        where = "into the test period" if setup.start else "into the available history"
-        return [f"Only {count} test points fit {where}. More of them would give a clearer result."]
+        where = "test period" if setup.start else "available history"
+        return [
+            f"Only {count} test points fit into the {where}, {history.spacing} bars apart. More of them would give a "
+            "clearer result."
+        ]
     if setup.slow_methods:
         return [
             f"Only {count} test points were used, because {', '.join(setup.slow_methods)} takes long. "
