@@ -97,7 +97,7 @@ export function ParameterInputs({
   onText: (name: string, text: string) => void
 }) {
   return (
-    <div className="grid grid-cols-2 gap-3">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-3">
       {definitions.map((definition) => {
         const { name, type, required, description } = definition
         const choices = type === 'boolean' || type === 'bool' ? ['true', 'false'] : definition.choices

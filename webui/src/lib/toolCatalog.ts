@@ -1,24 +1,17 @@
-/**
- * Pure catalog / param / safety helpers for the schema-driven Tools runner.
- */
+/** The catalog of tools, and their JSON Schemas as forms. */
 
-import { readBoolean, readText } from './typedText'
-
-export type ToolSurface = 'dedicated_ui' | 'generic_runner' | 'intentional_omit'
-
-export type ToolField = {
-  name: string
-  required: boolean
-  default?: unknown
-  type?: string
-  description?: string | null
-}
+import type { ParamDef } from '../types'
 
 export type JsonSchema = {
   type?: string
-  description?: string | null
+  description?: string
   default?: unknown
-  enum?: unknown[]
+  const?: string
+  enum?: string[]
+  minimum?: number
+  exclusiveMinimum?: number
+  maximum?: number
+  exclusiveMaximum?: number
   properties?: Record<string, JsonSchema>
   required?: string[]
   items?: JsonSchema
@@ -28,69 +21,72 @@ export type JsonSchema = {
   $defs?: Record<string, JsonSchema>
 }
 
-export type ToolSafety = {
-  requires_confirmation?: boolean
-  requires_bearer_auth?: boolean
-  is_live_trade_mutation?: boolean
-  surface?: ToolSurface
-  dedicated_path?: string
-  omit_rationale?: string
-  warning?: string
-}
-
 export type ToolCatalogEntry = {
   name: string
   category?: string
   description?: string
-  surface?: ToolSurface
-  parameters?: Record<string, string>
+  surface?: 'dedicated_ui' | 'generic_runner' | 'intentional_omit'
   input_schema?: JsonSchema
-  safety?: ToolSafety
+  safety?: {
+    requires_confirmation?: boolean
+    requires_bearer_auth?: boolean
+    is_live_trade_mutation?: boolean
+    omit_rationale?: string
+    warning?: string
+  }
   enabled?: boolean
   enable_env?: string
-  status?: string
   why_disabled?: string
-  related_tools?: string[]
 }
 
-export function toolChangesTradingState(tool: ToolCatalogEntry | null | undefined): boolean {
-  return tool?.safety?.is_live_trade_mutation === true
-}
+/** One field for each parameter of a tool. */
+export function toolFields(schema: JsonSchema = {}): ParamDef[] {
+  const resolve = (property: JsonSchema): JsonSchema =>
+    property.$ref ? { ...schema.$defs?.[property.$ref.split('/').at(-1)!], ...property } : property
 
-function schemaType(schema: JsonSchema): string {
-  if (schema.type === 'array') return `list[${schema.items ? schemaType(schema.items) : 'any'}]`
-  if (schema.type === 'object' || schema.properties) return 'json'
-  if (schema.enum?.length) return schema.enum.map(String).join(' | ')
-  const options = schema.anyOf ?? schema.oneOf
-  if (options?.length) {
-    return options.map(schemaType).filter((value, index, all) => value !== 'null' && all.indexOf(value) === index).join(' | ')
+  /** Such as "string | list". */
+  const typeOf = (raw: JsonSchema): string => {
+    const { anyOf, oneOf, ...property } = resolve(raw)
+    const options = anyOf ?? oneOf
+    if (options) return options.map(typeOf).join(' | ')
+    return property.type ?? (property.properties ? 'object' : property.enum || property.const ? 'string' : 'any')
   }
-  return schema.type ?? 'any'
+
+  /** All values that fit, if the schema names every one of them. */
+  const choicesOf = (raw: JsonSchema): string[] | undefined => {
+    const { anyOf, oneOf, ...property } = resolve(raw)
+    const options = (anyOf ?? oneOf)?.map(choicesOf)
+    if (options) return options.every((option) => option !== undefined) ? options.flat() : undefined
+    return property.const === undefined ? property.enum : [property.const]
+  }
+
+  return Object.entries(schema.properties ?? {}).map(([name, raw]) => {
+    const { default: preset, description, minimum, exclusiveMinimum, maximum, exclusiveMaximum } = resolve(raw)
+    return {
+      name,
+      type: typeOf(raw),
+      choices: choicesOf(raw),
+      required: schema.required?.includes(name),
+      default: preset,
+      description,
+      minimum,
+      exclusiveMinimum,
+      maximum,
+      exclusiveMaximum,
+    }
+  })
 }
 
-/** Convert the canonical JSON Schema into the flat controls used by the runner. */
-export function schemaToToolFields(schema: JsonSchema | undefined | null): ToolField[] {
-  const required = new Set(schema?.required ?? [])
-  return Object.entries(schema?.properties ?? {}).map(([name, property]) => ({
-    name,
-    required: required.has(name),
-    ...(Object.prototype.hasOwnProperty.call(property, 'default') ? { default: property.default } : {}),
-    type: schemaType(property),
-    description: property.description,
-  }))
-}
-
-export type ToolParamValues = Record<string, string>
-
-/** Human label from snake_case tool/param names. */
-export function humanizeIdentifier(raw: string): string {
-  const text = String(raw || '').trim()
-  if (!text) return ''
-  return text
-    .replace(/[_.-]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/\b\w/g, (ch) => ch.toUpperCase())
+/** What a form starts with. Whatever else has a default shows it, and leaves it to the server. */
+export function toolPresets(fields: ParamDef[], chart: { symbol: string; timeframe: string }): Record<string, string> {
+  const presets: Record<string, string> = {}
+  for (const { name, default: preset } of fields) {
+    if (name === 'symbol' && preset == null && chart.symbol) presets.symbol = chart.symbol
+    // H1 is what tools take if nothing else is known. Another default, such as D1 for pivots, has a reason.
+    if (name === 'timeframe' && (preset == null || preset === 'H1')) presets.timeframe = chart.timeframe
+    if (name === 'dry_run') presets.dry_run = 'true'
+  }
+  return presets
 }
 
 export function filterToolCatalog(
@@ -110,102 +106,13 @@ export function filterToolCatalog(
 }
 
 export function uniqueCategories(tools: ToolCatalogEntry[]): string[] {
-  const set = new Set<string>()
-  for (const tool of tools) {
-    const c = String(tool.category || '').trim()
-    if (c) set.add(c)
-  }
-  return Array.from(set).sort((a, b) => a.localeCompare(b))
-}
-
-/** Build initial form values from field metadata (defaults as strings for inputs). */
-export function defaultParamValues(fields: ToolField[] | undefined | null): ToolParamValues {
-  const out: ToolParamValues = {}
-  for (const field of fields ?? []) {
-    if (!field?.name) continue
-    if (field.default === undefined || field.default === null) {
-      out[field.name] = ''
-      continue
-    }
-    if (typeof field.default === 'string') {
-      out[field.name] = field.default
-    } else {
-      try {
-        out[field.name] = JSON.stringify(field.default)
-      } catch {
-        out[field.name] = String(field.default)
-      }
-    }
-  }
-  return out
-}
-
-/**
- * Coerce form strings into JSON-friendly argument values for POST /tools/{name}/invoke.
- * Empty optional strings are omitted; required empties stay as "" so the server can reject.
- */
-export function shapeInvokeArguments(
-  fields: ToolField[] | undefined | null,
-  values: ToolParamValues
-): Record<string, unknown> {
-  const args: Record<string, unknown> = {}
-  const fieldMap = new Map((fields ?? []).map((f) => [f.name, f]))
-
-  for (const [name, raw] of Object.entries(values)) {
-    const text = raw ?? ''
-    const field = fieldMap.get(name)
-    const trimmed = text.trim()
-    if (!trimmed) {
-      if (field?.required) {
-        args[name] = ''
-      }
-      continue
-    }
-    // What does not fit is sent as it is, and the server says what is wrong.
-    args[name] = readText(trimmed, { type: field?.type ?? 'any' }).value ?? trimmed
-  }
-  return args
-}
-
-export function effectiveDryRun(
-  fields: ToolField[] | undefined | null,
-  values: ToolParamValues
-): boolean | undefined {
-  const args = shapeInvokeArguments(fields, values)
-  if ('dry_run' in args) {
-    const parsed = readBoolean(args.dry_run)
-    if (parsed !== undefined) return parsed
-  }
-  const field = (fields ?? []).find((item) => item.name === 'dry_run')
-  if (field && field.default !== undefined && field.default !== null) {
-    return readBoolean(field.default)
-  }
-  return undefined
-}
-
-/** Confirm only when the current arguments can mutate (live dry_run=false or no preview). */
-export function invocationNeedsConfirmation(
-  tool: ToolCatalogEntry | null | undefined,
-  fields: ToolField[] | undefined | null,
-  values: ToolParamValues
-): boolean {
-  if (!tool?.safety?.requires_confirmation) return false
-  return effectiveDryRun(fields, values) !== true
+  return [...new Set(tools.map((tool) => tool.category ?? '').filter(Boolean))].sort()
 }
 
 export function formatToolResult(result: unknown): string {
-  if (result === undefined) return ''
-  if (typeof result === 'string') return result
-  try {
-    return JSON.stringify(result, null, 2)
-  } catch {
-    return String(result)
-  }
+  return typeof result === 'string' ? result : JSON.stringify(result, null, 2) ?? ''
 }
 
-export function toolIsRunnable(tool: ToolCatalogEntry | null | undefined): boolean {
-  if (!tool?.name) return false
-  if (tool.surface === 'intentional_omit') return false
-  if (tool.enabled === false) return false
-  return true
+export function toolIsRunnable(tool: ToolCatalogEntry): boolean {
+  return tool.surface !== 'intentional_omit' && tool.enabled !== false
 }

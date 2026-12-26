@@ -57,7 +57,7 @@ export const answers = {
   idea_long: as<TradeIdeaPayload>(recorded.idea_long),
   idea_refused: as<TradeIdeaPayload>(recorded.idea_refused),
   methods: as<MethodsMeta>(recorded.methods),
-  trade_place: recorded.trade_place as unknown as ToolDetailResponse,
+  tool_details: recorded.tool_details as unknown as Record<keyof typeof recorded.tool_details, ToolDetailResponse>,
   order_preview: recorded.order_preview as ToolInvokeResponse,
   order_filled: recorded.order_filled as ToolInvokeResponse,
   order_repeated: recorded.order_repeated as ToolInvokeResponse,

@@ -33,7 +33,10 @@ describe('reading what was typed', () => {
     expect(readText('', horizon).error).toBe('Required.')
     expect(readText('0', horizon).error).toBe('At least 1.')
     expect(readText('501', horizon).error).toBe('At most 500.')
-    expect(readText('0', { type: 'number', exclusiveMinimum: 0 }).error).toBe('More than 0.')
+    const confidence = { type: 'number', exclusiveMinimum: 0.5, exclusiveMaximum: 1 }
+    expect(readText('0.5', confidence).error).toBe('More than 0.5.')
+    expect(readText('1', confidence).error).toBe('Less than 1.')
+    expect(readText('0.95', confidence)).toEqual({ value: 0.95 })
     expect(readText('mid', { type: 'string', choices: ['low', 'high'] }).error).toBe('Choose one of the values.')
     expect(readText('', { type: 'integer' })).toEqual({})
   })

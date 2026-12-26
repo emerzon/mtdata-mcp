@@ -206,6 +206,7 @@ export type ParamDef = {
   minimum?: number
   exclusiveMinimum?: number
   maximum?: number
+  exclusiveMaximum?: number
 }
 
 export type MethodInfo = {

@@ -5,7 +5,7 @@ import { readValues } from '../lib/typedText'
 import type { ParamDef } from '../types'
 import { useRun } from './useRun'
 
-const DISTANCE = { type: 'number', exclusiveMinimum: 0, maximum: 99 }
+const DISTANCE = { type: 'number', exclusiveMinimum: 0, exclusiveMaximum: 100 }
 
 export const IDEA_FIELDS = {
   horizon: HORIZON,

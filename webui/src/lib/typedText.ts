@@ -6,7 +6,7 @@ import type { ParamDef } from '../types'
  */
 export type ValueRule = Pick<
   ParamDef,
-  'type' | 'choices' | 'required' | 'minimum' | 'exclusiveMinimum' | 'maximum'
+  'type' | 'choices' | 'required' | 'minimum' | 'exclusiveMinimum' | 'maximum' | 'exclusiveMaximum'
 >
 
 export type Reading<T = unknown> = {
@@ -99,10 +99,11 @@ function kindsOf(type: string): string[] {
 }
 
 function rangeError(value: number, rule: ValueRule): string | undefined {
-  const { minimum = -Infinity, exclusiveMinimum = -Infinity, maximum = Infinity } = rule
+  const { minimum = -Infinity, exclusiveMinimum = -Infinity, maximum = Infinity, exclusiveMaximum = Infinity } = rule
   if (value < minimum) return `At least ${minimum}.`
   if (value <= exclusiveMinimum) return `More than ${exclusiveMinimum}.`
   if (value > maximum) return `At most ${maximum}.`
+  if (value >= exclusiveMaximum) return `Less than ${exclusiveMaximum}.`
   return undefined
 }
 

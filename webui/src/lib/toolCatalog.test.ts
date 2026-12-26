@@ -1,176 +1,62 @@
 import { describe, expect, it } from 'vitest'
-import {
-  defaultParamValues,
-  filterToolCatalog,
-  formatToolResult,
-  humanizeIdentifier,
-  invocationNeedsConfirmation,
-  shapeInvokeArguments,
-  toolChangesTradingState,
-  toolIsRunnable,
-  uniqueCategories,
-  type ToolCatalogEntry,
-  type ToolField,
-} from './toolCatalog'
+import { answers } from '../test/answers'
+import { filterToolCatalog, toolFields, toolPresets, uniqueCategories, type ToolCatalogEntry } from './toolCatalog'
+import { readText } from './typedText'
 
-const SAMPLE: ToolCatalogEntry[] = [
-  {
-    name: 'forecast_generate',
-    category: 'forecast',
-    description: 'Generate forecasts',
-    surface: 'dedicated_ui',
-  },
-  {
-    name: 'trade_place',
-    category: 'trading',
-    description: 'Place live order',
-    surface: 'generic_runner',
-    safety: { requires_confirmation: true, is_live_trade_mutation: true },
-  },
-  {
-    name: 'market_depth_fetch',
-    category: 'market',
-    description: 'DOM depth',
-    surface: 'generic_runner',
-    enabled: false,
-  },
+const TOOLS: ToolCatalogEntry[] = [
+  { name: 'trade_place', category: 'trading', description: 'Place an order' },
+  { name: 'forecast_generate', category: 'forecast', description: 'Forecast prices' },
+  { name: 'forecast_train', category: 'forecast', description: 'Train a model' },
 ]
 
-describe('humanizeIdentifier', () => {
-  it('turns snake_case into title words', () => {
-    expect(humanizeIdentifier('trade_place')).toBe('Trade Place')
-    expect(humanizeIdentifier('ci_alpha')).toBe('Ci Alpha')
+const names = (tools: ToolCatalogEntry[]) => tools.map((tool) => tool.name)
+
+describe('the list of tools', () => {
+  it('is searched by name, description and category', () => {
+    expect(names(filterToolCatalog(TOOLS, { search: 'ORDER' }))).toEqual(['trade_place'])
+    expect(names(filterToolCatalog(TOOLS, { category: 'forecast', search: 'train' }))).toEqual(['forecast_train'])
+    expect(uniqueCategories(TOOLS)).toEqual(['forecast', 'trading'])
   })
 })
 
-describe('toolChangesTradingState', () => {
-  it('identifies successful tool runs that must refresh trading queries', () => {
-    expect(toolChangesTradingState(SAMPLE[1])).toBe(true)
-    expect(toolChangesTradingState(SAMPLE[0])).toBe(false)
-    expect(toolChangesTradingState(null)).toBe(false)
+const fieldsOf = (tool: keyof typeof answers.tool_details) => toolFields(answers.tool_details[tool].tool.input_schema)
+const field = (tool: keyof typeof answers.tool_details, name: string) => fieldsOf(tool).find((item) => item.name === name)!
+
+describe('the fields of a tool', () => {
+  it('have choices, also if the schema refers to them or splits them up', () => {
+    expect(field('trade_place', 'order_type')).toMatchObject({ required: true, choices: expect.arrayContaining(['BUY', 'SELL_STOP']) })
+    expect(field('forecast_generate', 'quantity')).toMatchObject({ default: 'price', choices: ['price', 'return', 'volatility'] })
+    expect(field('support_resistance_levels', 'timeframe').choices).toEqual(expect.arrayContaining(['M1', 'MN1', 'auto']))
+  })
+
+  it('have the limits of the schema', () => {
+    expect(readText('0', field('trade_place', 'volume')).error).toBe('More than 0.')
+    expect(readText('0', field('forecast_generate', 'horizon')).error).toBe('At least 1.')
+    expect(readText('1.5', field('forecast_generate', 'horizon')).error).toBe('Enter a whole number.')
+  })
+
+  it('take what the schema allows in more than one form', () => {
+    const denoise = field('forecast_generate', 'denoise') // a name or an object
+    expect(readText('ema', denoise).value).toBe('ema')
+    expect(readText('{"method": "ema"}', denoise).value).toEqual({ method: 'ema' })
+    const output = field('trade_place', 'output_fields') // a text or a list
+    expect(readText('ticket, price', output).value).toBe('ticket, price')
+    expect(readText('["ticket"]', output).value).toEqual(['ticket'])
+    expect(readText('2 hours', field('trade_place', 'expiration')).value).toBe('2 hours')
+    expect(readText('alpha=1', field('forecast_generate', 'params')).error).toMatch(/^Enter a JSON object/)
   })
 })
 
-describe('filterToolCatalog', () => {
-  it('filters by search and category using shipped entries', () => {
-    expect(filterToolCatalog(SAMPLE, { search: 'trade' }).map((t) => t.name)).toEqual([
-      'trade_place',
-    ])
-    expect(filterToolCatalog(SAMPLE, { category: 'forecast' }).map((t) => t.name)).toEqual([
-      'forecast_generate',
-    ])
-  })
-})
+describe('what a form starts with', () => {
+  const chart = { symbol: 'USDJPY', timeframe: 'M15' }
 
-describe('uniqueCategories', () => {
-  it('returns sorted unique categories', () => {
-    expect(uniqueCategories(SAMPLE)).toEqual(['forecast', 'market', 'trading'])
-  })
-})
-
-describe('defaultParamValues + shapeInvokeArguments', () => {
-  const fields: ToolField[] = [
-    { name: 'symbol', required: true, type: 'str' },
-    { name: 'horizon', required: false, default: 12, type: 'int' },
-    { name: 'params', required: false, type: 'Dict[str, Any]' },
-    { name: 'async_mode', required: false, default: false, type: 'bool' },
-  ]
-
-  it('seeds defaults as form strings', () => {
-    expect(defaultParamValues(fields)).toEqual({
-      symbol: '',
-      horizon: '12',
-      params: '',
-      async_mode: 'false',
-    })
+  it('is the chart, except for a timeframe that a tool prefers', () => {
+    expect(toolPresets(fieldsOf('support_resistance_levels'), chart)).toEqual(chart)
+    expect(toolPresets(fieldsOf('forecast_generate'), chart)).toEqual(chart)
+    expect(toolPresets(fieldsOf('pivot_compute_points'), chart)).toEqual({ symbol: 'USDJPY' })
   })
 
-  it('shapes invoke payload: omit empty optionals, coerce types', () => {
-    const shaped = shapeInvokeArguments(fields, {
-      symbol: 'EURUSD',
-      horizon: '24',
-      params: '{"alpha": 0.1}',
-      async_mode: 'true',
-    })
-    expect(shaped).toEqual({
-      symbol: 'EURUSD',
-      horizon: 24,
-      params: { alpha: 0.1 },
-      async_mode: true,
-    })
-  })
-
-  it('leaves what does not fit to the server, and keeps large tickets exact', () => {
-    const ticket: ToolField[] = [{ name: 'ticket', required: true, type: 'integer' }]
-    expect(shapeInvokeArguments(fields, { symbol: 'EURUSD', async_mode: 'maybe' }).async_mode).toBe('maybe')
-    expect(shapeInvokeArguments(ticket, { ticket: '9007199254740993' })).toEqual({ ticket: '9007199254740993' })
-  })
-
-  it('keeps required empty string so validation can fail server-side', () => {
-    const shaped = shapeInvokeArguments(fields, {
-      symbol: '',
-      horizon: '',
-      params: '',
-      async_mode: '',
-    })
-    expect(shaped).toEqual({ symbol: '' })
-  })
-})
-
-describe('invocationNeedsConfirmation', () => {
-  const tradePlace: ToolCatalogEntry = {
-    name: 'trade_place',
-    safety: { requires_confirmation: true, is_live_trade_mutation: true },
-  }
-  const fields: ToolField[] = [
-    { name: 'symbol', required: true, type: 'str' },
-    { name: 'dry_run', required: false, default: true, type: 'bool' },
-  ]
-
-  it('does not require confirm for dry-run previews', () => {
-    expect(
-      invocationNeedsConfirmation(tradePlace, fields, { symbol: 'EURUSD', dry_run: 'true' })
-    ).toBe(false)
-    expect(
-      invocationNeedsConfirmation(tradePlace, fields, { symbol: 'EURUSD', dry_run: '' })
-    ).toBe(false)
-  })
-
-  it('requires confirm for live mutations and tools without dry_run', () => {
-    expect(
-      invocationNeedsConfirmation(tradePlace, fields, { symbol: 'EURUSD', dry_run: 'false' })
-    ).toBe(true)
-    expect(
-      invocationNeedsConfirmation(
-        { name: 'forecast_task_cancel', safety: { requires_confirmation: true } },
-        [{ name: 'task_id', required: true, type: 'str' }],
-        { task_id: 'task-1' }
-      )
-    ).toBe(true)
-  })
-
-  it('does not require confirm for non-mutating tools', () => {
-    expect(
-      invocationNeedsConfirmation(
-        { name: 'tools_list', safety: { requires_confirmation: false } },
-        [],
-        {}
-      )
-    ).toBe(false)
-  })
-})
-
-describe('formatToolResult', () => {
-  it('pretty-prints objects', () => {
-    expect(formatToolResult({ ok: true })).toContain('"ok"')
-    expect(formatToolResult('plain')).toBe('plain')
-  })
-})
-
-describe('toolIsRunnable', () => {
-  it('blocks omit and disabled tools', () => {
-    expect(toolIsRunnable(SAMPLE[0])).toBe(true)
-    expect(toolIsRunnable(SAMPLE[2])).toBe(false)
-    expect(toolIsRunnable({ name: 'x', surface: 'intentional_omit' })).toBe(false)
+  it('is always a preview for whatever trades', () => {
+    expect(toolPresets(fieldsOf('trade_place'), chart)).toEqual({ symbol: 'USDJPY', dry_run: 'true' })
   })
 })

@@ -98,7 +98,9 @@ def _open_market(broker: Broker, ask: Any) -> dict[str, Any]:
             "symbol": "EURUSD", "direction": "long", "stop_loss_pct": 0.01, "take_profit_pct": 0.01,  # The spread is as wide.
         }),
         "methods": {**methods, "methods": [row for row in methods["methods"] if row["method"] in ("ensemble", "holt", "theta")]},
-        "trade_place": ask("tools/trade_place"),
+        "tool_details": {name: ask(f"tools/{name}") for name in (
+            "trade_place", "forecast_generate", "pivot_compute_points", "support_resistance_levels",
+        )},
         "invalid": ask("forecast/price", body={"symbol": "EURUSD", "horizon": 501}, status=422),
         "ready": ask("ready"),
     }

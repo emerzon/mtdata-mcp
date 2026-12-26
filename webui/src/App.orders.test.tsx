@@ -15,12 +15,12 @@ async function openOrderForm(...replies: Reply[]) {
   const isLive = (request: SentRequest) => (request.params.arguments as { dry_run: boolean }).dry_run === false
   const page = await openWorkspace({
     tools: { tools: [{ name: 'trade_place', category: 'trading' }, { name: 'trade_get_open', category: 'trading' }] },
-    'tools/trade_place': answers.trade_place,
+    'tools/trade_place': answers.tool_details.trade_place,
     'tools/trade_get_open': { tool: { name: 'trade_get_open', input_schema: { properties: {} } } },
     [INVOKE]: (request: SentRequest) => (isLive(request) ? replies.shift()!() : answers.order_preview),
   })
   const { user } = page
-  const set = async (label: RegExp, value: string) => {
+  const set = async (label: string, value: string) => {
     const field = screen.getByLabelText<HTMLInputElement>(label)
     if (field.tagName === 'SELECT') return void await user.selectOptions(field, value)
     await user.clear(field)
@@ -28,24 +28,24 @@ async function openOrderForm(...replies: Reply[]) {
   }
   const press = (name: string) => user.click(screen.getByRole('button', { name }))
   const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
-  const confirm = () => user.click(screen.getByRole('checkbox', { name: /I understand/ }))
+  const confirm = () => user.click(screen.getByRole('checkbox', { name: /I want that/ }))
   const preview = async () => {
-    await set(/^Dry Run/, 'true')
+    await set('dry_run', 'true')
     await press('Preview')
     await screen.findByText(/"would_send_order": false/)
   }
   const sendLive = async () => {
     await preview()
-    await set(/^Dry Run/, 'false')
+    await set('dry_run', 'false')
     await confirm()
     await press('Send live')
   }
   await press('Tools')
   await user.click(await screen.findByRole('button', { name: /^trade_place/ }))
-  await screen.findByLabelText(/^Volume/)
-  await set(/^Volume/, '0.1')
-  await set(/^Order Type/, 'BUY')
-  await set(/^Stop Loss/, '1.09')
+  await screen.findByLabelText('volume *')
+  await set('volume *', '0.1')
+  await set('order_type *', 'BUY')
+  await set('stop_loss', '1.09')
   const live = () => page.sent.filter((request) => request.path === INVOKE && isLive(request))
   return { ...page, set, press, button, confirm, preview, sendLive, live, keys: () => live().map((r) => r.headers['Idempotency-Key']) }
 }
@@ -69,7 +69,7 @@ describe('a live order', () => {
 
     await form.press('Tools')
     expect(within(screen.getByRole('alert')).getByText('Done')).toBeTruthy()
-    expect(screen.getByLabelText<HTMLInputElement>(/^Dry Run/).value).toBe('true')
+    expect(screen.getByLabelText<HTMLInputElement>('dry_run').value).toBe('true')
     await form.press('I have seen this')
     expect(screen.queryByRole('alert')).toBeNull()
   })
@@ -94,7 +94,7 @@ describe('a live order', () => {
     await form.sendLive()
     await screen.findByRole('alert')
     await form.preview()
-    await form.set(/^Dry Run/, 'false')
+    await form.set('dry_run', 'false')
     await form.confirm()
     expect(form.button('Send live').disabled).toBe(true)
     await form.press('I have seen this')
@@ -130,7 +130,7 @@ describe('a live order', () => {
     await form.sendLive() // the same order once more
     await screen.findByRole('alert')
     await form.press('I have seen this')
-    await form.set(/^Volume/, '0.2')
+    await form.set('volume *', '0.2')
     await form.sendLive()
     await waitFor(() => expect(form.keys()).toHaveLength(3))
     const [first, same, changed] = form.keys()
@@ -150,12 +150,12 @@ describe('a live order', () => {
   it('needs a preview of exactly these settings, and says to which account it goes', async () => {
     const form = await openOrderForm()
     await form.preview()
-    await form.set(/^Volume/, '10')
+    await form.set('volume *', '10')
     expect(screen.queryByText(/"would_send_order"/)).toBeNull() // it was for 0.1 lots
-    await form.set(/^Dry Run/, 'false')
+    await form.set('dry_run', 'false')
     await form.confirm()
     expect(form.button('Send live').disabled).toBe(true)
-    expect(screen.getByText(/Run a preview of exactly these settings first/)).toBeTruthy()
+    expect(screen.getByText(/First run a preview of exactly these settings/)).toBeTruthy()
     expect(await screen.findByText('Demo account')).toBeTruthy()
     expect(form.live()).toEqual([])
   })
