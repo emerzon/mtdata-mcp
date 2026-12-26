@@ -1,64 +1,50 @@
 import { useQuery } from '@tanstack/react-query'
-import { getErrorMessage, readyCheck } from '../api/client'
-import { resolveConnectionStatus, type ConnectionReadyState } from '../lib/connectionStatus'
+import { getErrorMessage, getHealth, getReady } from '../api/client'
+import { connectionStatus, type ConnectionStatus as Status } from '../lib/connectionStatus'
 
-const POLL_MS = 30_000
+const COLORS: Record<Status['kind'], { chip: string; dot: string }> = {
+  checking: { chip: 'border-slate-700 text-slate-300', dot: 'animate-pulse bg-slate-500' },
+  ok: { chip: 'border-emerald-800 bg-emerald-950/80 text-emerald-300', dot: 'bg-emerald-400' },
+  'api-down': { chip: 'border-rose-800 bg-rose-950/80 text-rose-300', dot: 'bg-rose-400' },
+  'mt5-not-ready': { chip: 'border-amber-800 bg-amber-950/80 text-amber-300', dot: 'bg-amber-400' },
+}
 
 export function ConnectionStatus() {
-  const ready = useQuery({
-    queryKey: ['api-ready'],
-    queryFn: ({ signal }) => readyCheck(signal),
-    refetchInterval: POLL_MS,
+  const { data, error } = useQuery({
+    queryKey: ['ready'],
+    queryFn: ({ signal }) => getReady(signal),
+    refetchInterval: 30_000,
     retry: 1,
   })
-
-  const readyState: ConnectionReadyState =
-    ready.isPending && !ready.data && !ready.error
-      ? 'pending'
-      : ready.isError
-        ? 'error'
-        : ready.isSuccess && ready.data.ok
-          ? 'ok'
-          : ready.isSuccess
-            ? 'mt5-not-ready'
-            : 'error'
-
-  const status = resolveConnectionStatus({
-    readyState,
-    readyMessage:
-      ready.data?.payload?.message ||
-      ready.data?.payload?.detail ||
-      (typeof ready.data?.payload?.status === 'string' ? ready.data.payload.status : null) ||
-      (ready.error ? getErrorMessage(ready.error) : null),
-  })
-
-  const colors: Record<string, string> = {
-    checking: 'text-slate-400 border-slate-700 bg-slate-900/90',
-    ok: 'text-emerald-300 border-emerald-800 bg-emerald-950/80',
-    'api-down': 'text-rose-300 border-rose-800 bg-rose-950/80',
-    'mt5-not-ready': 'text-amber-300 border-amber-800 bg-amber-950/80',
-  }
-
-  const dot: Record<string, string> = {
-    checking: 'bg-slate-500 animate-pulse',
-    ok: 'bg-emerald-400',
-    'api-down': 'bg-rose-400',
-    'mt5-not-ready': 'bg-amber-400',
-  }
-
+  const { kind, label, hint } = connectionStatus(data, error && getErrorMessage(error))
   return (
     <div
-      className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-medium backdrop-blur-sm ${colors[status.kind]}`}
-      title={status.hint}
+      className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-medium ${COLORS[kind].chip}`}
+      title={hint}
       role="status"
-      aria-live="polite"
-      data-connection-kind={status.kind}
+      data-connection-kind={kind}
     >
-      <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${dot[status.kind]}`} aria-hidden />
-      <span className="hidden sm:inline whitespace-nowrap">{status.label}</span>
-      <span className="sm:hidden whitespace-nowrap">
-        {status.kind === 'ok' ? 'OK' : status.kind === 'checking' ? '…' : '!'}
-      </span>
+      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${COLORS[kind].dot}`} aria-hidden />
+      <span className="hidden whitespace-nowrap sm:inline">{label}</span>
+      <span className="whitespace-nowrap sm:hidden">{{ ok: 'OK', checking: '…' }[kind as string] ?? '!'}</span>
     </div>
+  )
+}
+
+/** The page is built apart from the server. After an update of only one of them, they misread each other. */
+export function VersionNotice() {
+  const { data } = useQuery({
+    queryKey: ['health'],
+    queryFn: ({ signal }) => getHealth(signal),
+    refetchInterval: 5 * 60_000,
+    retry: false,
+  })
+  const built = import.meta.env.VITE_COMMIT
+  if (!built || !data?.webui_commit || data.webui_commit === built) return null
+  return (
+    <p role="status" className="bg-amber-900 px-3 py-1 text-xs text-amber-50">
+      This page and the server come from different versions. Run npm run build in webui/, restart mtdata-webapi, and reload
+      this page.
+    </p>
   )
 }

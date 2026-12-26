@@ -16,7 +16,7 @@ vi.mock('axios', () => {
   }
 })
 
-describe('getModels / readyCheck client surface', () => {
+describe('getModels and the method catalogs', () => {
   beforeEach(() => {
     getMock.mockReset()
     vi.resetModules()
@@ -67,37 +67,5 @@ describe('getModels / readyCheck client surface', () => {
     await expect(getMethods()).rejects.toThrow('required methods collection')
     await expect(getVolatilityMethods()).rejects.toThrow('required methods collection')
     await expect(getDenoiseMethods()).rejects.toThrow('required methods collection')
-  })
-
-  it('readyCheck treats 503 as not ok without throwing', async () => {
-    getMock.mockResolvedValueOnce({
-      status: 503,
-      data: { status: 'not_ready', message: 'MT5 down' },
-    })
-    const { readyCheck } = await import('./client')
-    const result = await readyCheck()
-    expect(result.ok).toBe(false)
-    expect(result.payload.message).toBe('MT5 down')
-    const validateStatus = getMock.mock.calls[0][1].validateStatus as (status: number) => boolean
-    expect(validateStatus(200)).toBe(true)
-    expect(validateStatus(503)).toBe(true)
-    expect(validateStatus(401)).toBe(false)
-    expect(validateStatus(500)).toBe(false)
-  })
-
-  it('readyCheck marks 200 as ok', async () => {
-    getMock.mockResolvedValueOnce({
-      status: 200,
-      data: { status: 'ready' },
-    })
-    const { readyCheck } = await import('./client')
-    const result = await readyCheck()
-    expect(result.ok).toBe(true)
-  })
-
-  it('readyCheck lets transport failures reject', async () => {
-    getMock.mockRejectedValueOnce(new Error('network down'))
-    const { readyCheck } = await import('./client')
-    await expect(readyCheck()).rejects.toThrow('network down')
   })
 })

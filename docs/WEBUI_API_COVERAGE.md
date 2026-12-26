@@ -13,8 +13,8 @@ Root probes (`/`, `/health`, `/ready`) are listed when the UI surfaces them.
 | `/ready` (app root) | GET | intentional-omit | — | Same readiness as `/api/v1/ready`; UI uses versioned path only. |
 | `/` | GET | intentional-omit | — | JSON health for ops; SPA is at `/app`. |
 | `/app`, `/app/` | GET | used (host) | FastAPI static mount | Production SPA shell; not a client fetch. |
-| `/api/v1/health` | GET | intentional-omit | — | Ops liveness; UI connection chip uses `/ready` only. |
-| `/api/v1/ready` | GET | used | `ConnectionStatus` → `readyCheck()` | Connection chip: 200 connected, 503 MT5 not ready. |
+| `/api/v1/health` | GET | used | `VersionNotice` | One line above the toolbar if page and server come from different versions. |
+| `/api/v1/ready` | GET | used | `ConnectionStatus` | Connection chip: 200 connected, 503 MT5 not ready, with the reason in the tooltip. |
 | `/api/v1/timeframes` | GET | used | `TimeframeSelector` | |
 | `/api/v1/instruments` | GET | used | `SymbolSelector` | |
 | `/api/v1/history` | GET | used | `useChartWorkspace` / history paging | Denoise, optional `indicators`, volume via `ohlcv=ohlcv`, live incomplete candles. |

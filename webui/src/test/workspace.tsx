@@ -13,6 +13,7 @@ export const CLOSED = { history: answers.history_closed, tick: answers.tick_clos
 export const API: Parameters<typeof serve>[0] = {
   timeframes: { timeframes: ['M5', 'H1', 'D1'] },
   ready: answers.ready,
+  health: { version: '1.0' },
   history: LIVE,
   tick: answers.tick,
   pivots: answers.pivots,

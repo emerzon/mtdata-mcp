@@ -1,59 +1,22 @@
-/**
- * Pure connection / readiness status for the chart workspace chrome.
- * Driven by a single /api/v1/ready query (or fetch failure).
- */
-
-export type ConnectionStatusKind = 'checking' | 'ok' | 'api-down' | 'mt5-not-ready'
+import type { ReadyResponse } from '../types'
 
 export type ConnectionStatus = {
-  kind: ConnectionStatusKind
-  /** Short toolbar label */
+  kind: 'checking' | 'ok' | 'api-down' | 'mt5-not-ready'
   label: string
-  /** Longer hint for title / tooltip */
-  hint?: string
+  /** The reason, for the tooltip. */
+  hint: string
 }
 
-export type ConnectionReadyState = 'pending' | 'ok' | 'mt5-not-ready' | 'error'
-
-export type ConnectionStatusInput = {
-  readyState: ConnectionReadyState
-  readyMessage?: string | null
+const REASONS: Record<string, string> = {
+  mt5_connection_error: 'The MT5 terminal does not answer. Start it and log in, on the computer of the server.',
+  mt5_broker_connection_error: 'The MT5 terminal runs, but has no connection to the broker.',
 }
 
-/**
- * Resolve one readiness query into a non-blocking chrome status.
- * pending=checking, 200=ok, 503=mt5-not-ready, transport/auth/unexpected=api-down.
- */
-export function resolveConnectionStatus(input: ConnectionStatusInput): ConnectionStatus {
-  if (input.readyState === 'pending') {
-    return {
-      kind: 'checking',
-      label: 'Connecting…',
-      hint: 'Checking API and MT5 readiness.',
-    }
-  }
-
-  if (input.readyState === 'error') {
-    return {
-      kind: 'api-down',
-      label: 'API down',
-      hint: input.readyMessage?.trim() || 'Cannot reach /api/v1/ready. Is mtdata-webapi running?',
-    }
-  }
-
-  if (input.readyState === 'mt5-not-ready') {
-    return {
-      kind: 'mt5-not-ready',
-      label: 'MT5 not ready',
-      hint:
-        input.readyMessage?.trim() ||
-        'API is up, but MT5 is not ready. The terminal may be closed, logged out or without a connection to the broker.',
-    }
-  }
-
-  return {
-    kind: 'ok',
-    label: 'Connected',
-    hint: 'API reachable and MT5 readiness reported OK.',
-  }
+/** What the last answer of /ready means, or the failure to get one. */
+export function connectionStatus(ready: ReadyResponse | undefined, failure: string | null): ConnectionStatus {
+  if (failure) return { kind: 'api-down', label: 'API down', hint: `${failure}. Does mtdata-webapi run?` }
+  if (!ready) return { kind: 'checking', label: 'Connecting…', hint: 'Asking whether MT5 can be used.' }
+  if (ready.ready) return { kind: 'ok', label: 'Connected', hint: 'The server and MT5 answer.' }
+  const code = ready.components.mt5_connection.error_code ?? ''
+  return { kind: 'mt5-not-ready', label: 'MT5 not ready', hint: REASONS[code] ?? 'The server answers, but MT5 cannot be used.' }
 }

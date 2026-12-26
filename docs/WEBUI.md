@@ -146,6 +146,7 @@ request and never carries it out twice. A request that never arrived is sent the
 | What you see | What to try |
 |--------------|-------------|
 | Enablement page instead of a chart | Build the UI (`npm run build` in `webui/`) and restart `mtdata-webapi`. |
+| “This page and the server come from different versions” | After an update, build the UI again, restart `mtdata-webapi` and reload the page. |
 | Connection chip is not ready | MetaTrader 5 must be running and logged in. See [Troubleshooting](TROUBLESHOOTING.md#web-ui). |
 | No candles after picking a symbol | Add the symbol to Market Watch in MetaTrader 5, then reload. |
 | A message on the chart | The rest of the chart can still work. The message says what is wrong, or since when there are no updates. The page tries again by itself. **×** puts messages away. |

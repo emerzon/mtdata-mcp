@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ChartMessages } from './components/ChartMessages'
 import { ChartToolbar, type PanelName } from './components/ChartToolbar'
 import { ChartWorkspaceStatusView } from './components/ChartWorkspaceStatus'
+import { VersionNotice } from './components/ConnectionStatus'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ForecastPanel } from './components/ForecastPanel'
 import { IdeaPanel } from './components/IdeaPanel'
@@ -44,6 +45,7 @@ function Workspace({ liveRun }: { liveRun: LiveRun }) {
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-slate-950 text-slate-100">
+      <VersionNotice />
       <ChartToolbar
         workspace={workspace}
         layoutBreakpoint={layoutBreakpoint}

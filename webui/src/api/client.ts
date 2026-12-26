@@ -17,6 +17,7 @@ import type {
   DenoiseSpecUI,
   ForecastPriceBody,
   ForecastVolBody,
+  HealthResponse,
   BacktestBody,
   BacktestResult,
   ConfluenceResponse,
@@ -309,19 +310,20 @@ export async function composeTradeIdea(body: TradeIdeaBody, signal?: AbortSignal
   return data
 }
 
-/**
- * MT5 readiness probe. Resolves with the JSON body on HTTP 200 and the
- * intentional 503 (MT5 not ready). Transport errors, 401/403, and unexpected
- * 5xx reject so the UI can treat those as API down.
- */
-export async function readyCheck(signal?: AbortSignal): Promise<{ ok: boolean; payload: ReadyResponse }> {
-  const { data, status } = await api.get<ReadyResponse>('ready', {
+/** Whether MT5 can be used. The 503 of a server without MT5 is an answer, too. */
+export async function getReady(signal?: AbortSignal): Promise<ReadyResponse> {
+  const { data } = await api.get<ReadyResponse>('ready', {
     signal,
-    validateStatus: (next) => (next >= 200 && next < 300) || next === 503,
+    validateStatus: (status) => (status >= 200 && status < 300) || status === 503,
   })
-  const payload = data && typeof data === 'object' ? data : {}
-  const ok = status >= 200 && status < 300
-  return { ok, payload }
+  // A proxy says 503 as well while the server is down.
+  if (typeof data?.ready !== 'boolean') throw new Error('No answer from the API')
+  return data
+}
+
+export async function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
+  const { data } = await api.get<HealthResponse>('health', { signal })
+  return data
 }
 
 export type ToolsListPagination = {

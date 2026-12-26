@@ -284,13 +284,14 @@ export type ModelsResponse = {
 }
 
 export type ReadyResponse = {
-  status?: string
-  ready?: boolean
-  service?: string
-  detail?: string
-  message?: string
-  mt5?: { connected?: boolean; error?: string }
-  [key: string]: unknown
+  ready: boolean
+  components: { mt5_connection: { status: string; error_code?: string } }
+}
+
+export type HealthResponse = {
+  version: string
+  /** The last commit that changed webui/, in the checkout that the server runs from. */
+  webui_commit?: string
 }
 
 export type DenoiseSpecUI = {
