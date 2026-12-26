@@ -398,6 +398,8 @@ def _error_payload_text(value: Any) -> list[str]:
 
 def _code_of_text(text: str, code: str) -> str:
     """The exact code if the words of an error name one, or else the one that the tool gave."""
+    if code == "order_send_ambiguous":  # The order may be out, whatever failed after it.
+        return code
     return next((exact for words, exact in _CODE_OF_TEXT if words in text), code)
 
 
@@ -423,7 +425,7 @@ def _canonical_error_code(
         and normalized_code == f"{normalized_operation}_error"
     )
     text = str(payload.get("error"))
-    if exact := _code_of_text(text, ""):
+    if not payload.get("order_sent") and (exact := _code_of_text(text, normalized_code)) != normalized_code:
         return exact
     if normalized_code == "invalid_date":
         return "invalid_datetime"

@@ -437,6 +437,21 @@ def test_the_text_names_the_cause_that_the_code_leaves_open(error, code, expecte
     assert normalize_error_payload({"error": error, "error_code": code})["error_code"] == expected
 
 
+CLOCK = "it cannot be right that MT5 keeps UTC"
+LOOK = "Look at trade_get_open before you send it again."
+
+
+@pytest.mark.parametrize("failed", [
+    build_error_payload(f"The order may be out ({CLOCK}).", code="order_send_ambiguous", remediation=LOOK),
+    {"error": f"The stop is not checked: {CLOCK}.", "error_code": "stop_unclear", "order_sent": True, "remediation": LOOK},
+])
+def test_an_order_that_may_be_out_keeps_its_code_and_its_advice(failed):
+    """The advice to correct a clock took the place of the one to look before the order is sent again."""
+    assert failed["error_code"] in ("order_send_ambiguous", "stop_unclear")
+    answer = normalize_error_payload(failed, operation="trade_place")
+    assert (answer["error_code"], answer["remediation"]) == (failed["error_code"], LOOK)
+
+
 @pytest.mark.parametrize("build", [
     lambda error, **advice: normalize_error_payload(build_error_payload("?", **advice) | {"error": error}),
     build_error_payload,
