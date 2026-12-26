@@ -76,7 +76,7 @@ class EnsembleMethod(ForecastMethod):
     PARAMS: List[Dict[str, Any]] = [
         {"name": "methods", "type": "list", "description": "Methods to combine (default: naive, theta, fourier_ols)."},
         {
-            "name": "mode", "type": "str",
+            "name": "mode", "type": "str", "choices": ["average", "rmse_weighted"],
             "description": "average, or rmse_weighted to give methods with smaller recent errors more weight (default: average).",
         },
         {"name": "weights", "type": "list", "description": "Your own weights, one per method, with mode=average."},

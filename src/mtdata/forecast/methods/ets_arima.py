@@ -202,12 +202,12 @@ class ETSMethod(ETSArimaMethod):
     PARAMS: List[Dict[str, Any]] = [
         _SEASONALITY,
         {
-            "name": "trend", "type": "str|null",
-            "description": "Trend: auto, add, mul or none (default: auto, only if the history shows one).",
+            "name": "trend", "type": "str|null", "choices": ["auto", "add", "mul", "none"],
+            "description": "Trend, added or multiplied (default: auto, only if the history shows one).",
         },
         {
-            "name": "seasonal", "type": "str|null",
-            "description": "Season: auto, add, mul or none (default: auto, only if the history shows one).",
+            "name": "seasonal", "type": "str|null", "choices": ["auto", "add", "mul", "none"],
+            "description": "Season, added or multiplied (default: auto, only if the history shows one).",
         },
         _DAMPED, _ALPHA, _BETA, _GAMMA,
     ]
@@ -253,8 +253,8 @@ class ETSMethod(ETSArimaMethod):
 
 
 _ARIMA_TREND = {
-    "name": "trend", "type": "str",
-    "description": "Constant and trend: n, c, t or ct (default: n, or c without differencing).",
+    "name": "trend", "type": "str", "choices": ["n", "c", "t", "ct"],
+    "description": "Constant (c), trend (t), both or none (default: n, or c without differencing).",
 }
 
 

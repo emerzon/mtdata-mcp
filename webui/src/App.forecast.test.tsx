@@ -38,6 +38,15 @@ describe('typing into the forecast form', () => {
     }]))
   })
 
+  it('offers the values that a parameter can have, and explains them', async () => {
+    const { choose, run, requests } = await openAdvanced()
+    await choose('Method', 'ensemble')
+    await choose('mode', 'rmse_weighted')
+    expect(screen.getByText(/^average, or rmse_weighted to give methods with smaller recent errors more weight/)).toBeTruthy()
+    await run()
+    await waitFor(() => expect(requests()).toMatchObject([{ method: 'ensemble', params: { mode: 'rmse_weighted' } }]))
+  })
+
   it('does not run with a parameter that is no number, and says so beside the field', async () => {
     const { fill, run, requests, press } = await openAdvanced()
     await fill('alpha', 'high')
