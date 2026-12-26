@@ -9,7 +9,7 @@ import pytest
 from mtdata.bootstrap.runtime import WebApiRuntimeSettings
 from mtdata.core import web_api
 from mtdata.shared import request_context
-from tests.core._terminal import Terminal, connect
+from tests.core._terminal import Terminal, connect, raw_answer
 from tests.core.cli._program import run
 from tests.core.web_api._broker import local_client
 
@@ -67,6 +67,13 @@ def test_what_raises_the_risk_is_not_sent_late(terminal, ask, failed, tool, argu
 def test_a_close_or_a_closer_stop_goes_out_however_late(terminal, ask, tool, arguments):
     """While the terminal stays busy, no repeated close would get through."""
     ask(tool, **arguments)
+    assert len(terminal.sent) == 1
+
+
+def test_the_time_of_a_command_ends_with_it(terminal):
+    """It went on in the whole program, so that whatever else came later seemed to have waited since then."""
+    assert run("trade_get_open").status == 0
+    raw_answer("trade_modify", ticket=70_001, stop_loss=1.05, dry_run=False)
     assert len(terminal.sent) == 1
 
 

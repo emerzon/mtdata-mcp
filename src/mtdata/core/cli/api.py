@@ -2,6 +2,7 @@
 
 import argparse
 import codecs
+import contextvars
 import json
 import logging
 import re
@@ -99,8 +100,9 @@ def _invoke_cli_tool_function(
             _caught_exceptions() as caught,
             _keep_answer_apart(("report_generate progress ",) if progress else ()),
         ):
-            begin_client_call(over_mcp=False)
-            result = func(**kwargs)
+            own = contextvars.copy_context()  # so that the time of this command does not count for what comes after it
+            own.run(begin_client_call, over_mcp=False)
+            result = own.run(func, **kwargs)
         failed = _result_has_tool_error(result)
         # The log has the trace of an exception that left the tool.
         if failed and isinstance(result, dict) and result.get("error_code") != "tool_execution_error":
