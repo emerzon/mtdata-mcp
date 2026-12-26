@@ -147,6 +147,20 @@ def test_both_tools_value_a_closed_market_at_its_last_quote(broker):
     assert said[0] == said[1] and "The market is closed; the latest completed data is shown." in said[1]
 
 
+def test_a_weekend_can_be_judged_while_the_broker_is_away(broker):
+    """Many brokers service their servers then. The last quote before the close is still the last one."""
+    broker.now = utc("2026-12-19 12:00")
+    _hold(broker, "EURUSD", 10_000.0, 1.1, forex_hours)
+    broker.symbols["EURUSD"].last_quote = utc("2026-12-18 21:59")
+    broker.connected = False
+    alone, split = (json_answer(name, timeframe="H1", lookback=700) for name in (
+        "trade_var_cvar_calculate", "portfolio_risk_decompose",
+    ))
+    assert split["risk"][0]["var"] == pytest.approx(alone["summary"]["var"], rel=0.01)
+    for answer in (alone, split):
+        assert {"mt5_broker_connection_error", "market_closed"} <= {warning.get("code") for warning in answer["warnings"]}
+
+
 @pytest.mark.parametrize(("market", "ask"), [
     pytest.param({}, 1.09, id="crossed"),
     pytest.param({"now": "2026-12-18 15:20", "last_quote": "2026-12-18 08:00"}, 1.1001, id="old"),

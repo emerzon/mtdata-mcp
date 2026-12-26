@@ -249,7 +249,8 @@ mtdata-cli portfolio_risk_decompose --horizon-bars 1,5 --confidence 0.95,0.99 --
 
 On weekends and outside the trading hours of a symbol, its positions are valued at the
 last quote before the close, as in `trade_var_cvar_calculate`, and the warning
-`market_closed` says so. The price gap at the next opening is part of the estimate.
+`market_closed` says so. The price gap at the next opening is part of the estimate. This
+also works while the terminal has no connection to the broker, as on many weekends.
 
 The default fails closed if a material position cannot be priced safely, for example
 with an old quote although the market is open. Use

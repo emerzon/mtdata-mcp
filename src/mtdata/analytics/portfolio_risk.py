@@ -50,10 +50,13 @@ _MIN_RETURNS = 100
 
 
 def _from_a_closed_market(mark: Dict[str, Any]) -> bool:
-    """Whether a quote is the last one before the market closed. Nobody can get a newer one until it opens."""
+    """Whether a quote is the last one before the market closed. Nobody can get a newer one until it opens.
+
+    That holds without a broker, too, as on many weekends. The answer warns about the lost connection anyway.
+    """
     conflict = mark.get("quote_source_conflict")
     return (
-        mark.get("freshness_reason") == "market_closed" and mark.get("spread_valid") is True
+        mark.get("market_status") == "closed" and not mark.get("timestamp_in_future") and mark.get("spread_valid") is True
         and not (isinstance(conflict, dict) and conflict.get("material") is not False)
     )
 
