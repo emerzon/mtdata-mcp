@@ -1,6 +1,8 @@
 """The settings file changes while a server runs. Whoever writes the switch or a lower limit into it wants that at once."""
 
 import os
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 import pytest
 
@@ -98,8 +100,15 @@ def _delete(write):
     write.path.unlink()
 
 
+def _append_as_windows_powershell(write):
+    """With >> or Out-File. Its version 5, which Windows brings along, writes UTF-16 into every file."""
+    with write.path.open("ab") as file:
+        file.write(f"{SWITCH}=0\r\n".encode("utf-16-le"))
+
+
 @pytest.mark.parametrize("spoil, said", [
     (lambda write: write("MTDATA_TRADE_MAX_VOLUME=0.5", encoding="utf-16"), "save the file as UTF-8"),
+    (_append_as_windows_powershell, "save the file as UTF-8. A part of it is UTF-16."),
     (lambda write: write("MTDATA_TRADE_MAX_VOLUME=0,5"), "Invalid MTDATA_TRADE_MAX_VOLUME='0,5'"),
     (lambda write: write(f"\n{SWITCH} 0"), f"cannot be read. Write {SWITCH}=VALUE."), (lambda write: write(""), "are gone"),
     (lambda write: write(f'MT5_PASSWORD="{SECRET}"\nMT5_SERVER=Demo{SWITCH}=0'), f"holds MT5_SERVER and {SWITCH}."),
@@ -128,6 +137,35 @@ def test_a_change_is_logged_once_and_an_unchanged_file_is_not_read(server, caplo
     said = [row.getMessage() for row in caplog.records if row.name == "mtdata.bootstrap.settings"]
     assert said[0].endswith("server.env have changed. These limits count now: max_volume.")
     assert len(said) == 2 and said[1].startswith("MTDATA_TRADE_LOTS is no setting of mtdata")
+
+
+def test_an_order_waits_for_limits_that_another_call_is_reading(broker, server, monkeypatch):
+    """It went out with the old ones."""
+    def read(file, stamp, read=settings._SettingsFile.read_limits_again):
+        reading.set()
+        assert go_on.wait(10)
+        return read(file, stamp)
+
+    write = server("MTDATA_TRADE_MAX_VOLUME=1\n")
+    reading, go_on = Event(), Event()
+    monkeypatch.setattr(settings._SettingsFile, "read_limits_again", read)
+    write(f"{SWITCH}=0\n")
+    with ThreadPoolExecutor() as pool:
+        look = pool.submit(rules)
+        assert reading.wait(10)
+        order = pool.submit(place, **ORDER)
+        with pytest.raises(TimeoutError):
+            order.result(timeout=0.2)
+        go_on.set()
+    assert order.result()["guardrail_rule"] == "trading_disabled" and look.result()[1] is False
+
+
+def test_an_error_that_nobody_expects_blocks_orders_too(server, monkeypatch):
+    write = server("MTDATA_TRADE_MAX_VOLUME=1\n")
+    monkeypatch.setattr(settings, "read_trade_limits", lambda: 1 / 0)
+    write("MTDATA_TRADE_MAX_VOLUME=0.05\n")
+    for _ in range(2):
+        assert place(**ORDER)["guardrail_rule"] == "trading_disabled"
 
 
 def test_a_program_without_a_file_notices_the_first_one(broker, monkeypatch, tmp_path):

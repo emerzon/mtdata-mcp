@@ -258,6 +258,9 @@ def _lost_lines(path: Path) -> list[_LostLine]:
 
     found = []
     with path.open(encoding="utf-8") as stream:
+        if "\0" in stream.read():  # That is valid UTF-8, but none of the names in this part would be known.
+            raise OSError("A part of it is UTF-16. Windows PowerShell writes that with >> and Out-File.")
+        stream.seek(0)
         for part in parse_stream(stream):
             lines = list(enumerate(part.original.string.splitlines(), part.original.line))
             if part.key and not part.error and part.value is not None and "\n" not in part.value:
@@ -337,9 +340,9 @@ class _SettingsFile:
             raise ValueError(" ".join(problems))
         limits.wrong_names.extend(describe_wrong_name(line.names[0]) for line in lost)
 
-    def read_limits_again(self) -> TradeLimits:
+    def read_limits_again(self, stamp: Any) -> TradeLimits:
         """The limits for orders after a change of the file. Raises ValueError with what cannot be read."""
-        if self.stamp == "gone" or self.stamp[1] == 0 and self.filled:  # An editor may be writing it at this moment.
+        if stamp == "gone" or stamp[1] == 0 and self.filled:  # An editor may be writing it at this moment.
             raise ValueError(f"The settings in {self.path} are gone. If you want none any more, restart mtdata.")
         values, lost = self.read()
         known = {name for name in {*values, *os.environ} if ORDER_SETTING.fullmatch(name)}
@@ -391,12 +394,14 @@ class TradeGuardrailsRuntimeConfig:
         with self._lock:
             if (stamp := file.look()) == file.stamp:
                 return
-            file.stamp, before = stamp, self._limits
+            before = self._limits
             try:
-                self._limits = file.read_limits_again()
-            except ValueError as exc:
+                self._limits = file.read_limits_again(stamp)
+            except Exception as exc:
                 self.activate_fail_closed(str(exc))
                 return
+            finally:
+                file.stamp = stamp  # Until now, others wait here for the new limits, too.
             if self._limits != before:
                 counting = "Orders are switched off." if not self._limits.trading_enabled else (
                     f"These limits count now: {', '.join(self._limits.rules) or 'none'}."
