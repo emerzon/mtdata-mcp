@@ -58,7 +58,7 @@ def test_older_candles_can_be_fetched_without_a_start(monkeypatch):
 
 SAMPLES = {
     "symbol": "EURUSD", "symbols": "EURUSD,GBPUSD", "start": "2026-01-01", "end": "2026-02-01", "as_of": "2026-03-01",
-    "expiration": "GTC", "side": "buy", "method": "theta", "methods": ["theta"], "denoise": "kalman",
+    "expiration": "GTC", "side": "buy", "method": "theta", "methods": ["theta"], "denoise": "kalman", "engine": "native",
     "barrier": {"kind": "tp_sl", "unit": "pct", "take_profit": 0.5, "stop_loss": 0.5}, "shocks": {"*": -2.0},
     "candidates": [{"id": "a", "type": "builtin_strategy", "strategy": "ema_cross"}],
     "watch_for": [{"type": "order_filled"}], "sizing": {"method": "fixed_fraction", "risk_pct": 1.0},
