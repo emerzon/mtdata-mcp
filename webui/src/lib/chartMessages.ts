@@ -3,8 +3,10 @@ import { outputWarningMessage } from './compactForecast'
 
 type Answer = { warnings?: OutputWarningLike[] } | undefined
 
-/** What any chart has now and then, and nobody can change. */
-const ROUTINE = ['forming_candle_included', 'indicators_include_forming_bar', 'missing_bars', 'data_delayed']
+/** What any chart has now and then, and nobody can change. Indicators, for example, start later than the history. */
+const ROUTINE = [
+  'forming_candle_included', 'indicators_include_forming_bar', 'indicator_values_missing', 'missing_bars', 'data_delayed',
+]
 const CLOSED = 'market_closed'
 const STALE = 'data_stale'
 

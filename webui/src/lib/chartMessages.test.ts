@@ -16,6 +16,11 @@ describe('warnings of a chart', () => {
     expect(pauseNote({ window: history, live: history_live, quote: tick }, iso)).toBeUndefined()
   })
 
+  it('are none if the history is so short that an average starts within the window, as on any monthly chart', () => {
+    const start = { code: 'indicator_values_missing', message: 'Of 240 candles, some have no value: ema_20 on 19.' }
+    expect(chartWarnings({ window: { warnings: [start] }, live: history_indicators, quote: tick })).toEqual([])
+  })
+
   it('are none in a closed market, which is one note', () => {
     const closed = { window: history_closed, live: history_closed, quote: tick_closed }
     expect(chartWarnings(closed)).toEqual([])
