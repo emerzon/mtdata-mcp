@@ -74,7 +74,9 @@ At boot, reconnect, broker-day change, or ownership ambiguity:
    included, are no reason to enter.
 9. Run `strategy_backtest` with `strategy="ema_cross"`, `timeframe="M1"`, at
    least 1500 bars, and its default costs, which are the broker's real spreads.
-   Require the shared research standard before live mode.
+   Require the shared research standard before live mode. It checks for
+   excessive costs and proves no edge. After a failed check, a new day alone is
+   no reason to repeat it.
 10. Build a current M5 support/resistance map and M1/M5 volatility estimate.
 
 Cache daily research. Re-run it only after a broker-day change, material cost

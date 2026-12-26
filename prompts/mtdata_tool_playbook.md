@@ -184,19 +184,26 @@ Before enabling a profile for a symbol and broker day:
 1. If the profile names a `strategy_backtest` proxy, run it with the default
    costs. They are the broker's real spreads, so do not add the spread to
    `slippage_bps`. Check `cost_quality`; set `spread_bps` yourself if it is
-   `estimated`.
-2. Require of it at least 30 trades, positive net return, profit factor greater than
-   1.10, usable drawdown/risk metrics, and an `evidence.classification` other
-   than `negative`. Otherwise the profile remains in observe-only mode for that
-   symbol.
-3. Do not tune the proxy on the same window used for approval. A favorable
-   proxy does not prove the richer live rule.
+   `estimated`. If `cost_model.complete` is false, the warnings name the cost
+   that is missing, such as the commission.
+2. The proxy is a check for excessive costs, not for an edge. Require of it at
+   least 30 trades, positive net return, profit factor greater than 1.10, and
+   usable drawdown/risk metrics. Otherwise the profile remains in observe-only
+   mode for that symbol.
+3. Passing proves nothing by itself. `evidence.classification` is usually
+   `inconclusive`, which means that luck alone can explain the result, however nice
+   the profit is. On past prices, these rules passed on 7 to 38% of days, and the
+   next day was no better than after a failed check. A favorable proxy does not
+   prove the richer live rule either.
 4. If a forecast affects the decision, select its method with
    `forecast_backtest_run`, and use it for direction only if
    `recommendation.beats_benchmark` is true. Do not choose a method because its
    current forecast agrees with the desired trade.
 5. Revalidate after a material regime shift, cost change, contract change, or
-   broker-day boundary.
+   broker-day boundary. A failed check stays failed until the regime, the costs,
+   or the contract have changed: do not repeat it every day until it passes,
+   because with enough tries any rule does. Do not change its settings or its
+   period for that either.
 
 The design is informed by empirical work on
 [market intraday momentum](https://www.sciencedirect.com/science/article/pii/S0304405X18301351),
