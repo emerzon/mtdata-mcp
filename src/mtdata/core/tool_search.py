@@ -29,13 +29,14 @@ _ALSO_SAID = {
     "denoise_list_methods": "smooth smoothing noise filter",
     "equity_profile": "fundamentals company stock share pe ratio valuation analyst insider",
     "forecast_backtest_run": "best forecasting method accuracy accurate track record",
-    "forecast_barrier_optimize": "best stop and target distance",
+    "forecast_barrier_optimize": "best optimal stop and target distance",
     "forecast_barrier_prob": "odds chance probability of target before stop",
     "forecast_conformal_intervals": "sure confidence reliable range",
     "forecast_generate": "predict prediction outlook price go up or down tomorrow",
+    "forecast_list_methods": "which methods exist available",
     "forecast_train": "machine learning",
     "forecast_tune_optuna": "optimize settings hyperparameters",
-    "forecast_volatility_estimate": "far price move expected move usual range vola",
+    "forecast_volatility_estimate": "far price move expected move usual average daily range adr vola",
     "indicators_describe": "explain formula meaning",
     "indicators_list": "rsi macd ema sma bollinger atr stochastic",
     "labels_triple_barrier": "outcome of past entries",
@@ -43,16 +44,16 @@ _ALSO_SAID = {
     "market_microstructure_analyze": "liquidity order flow thin",
     "market_radar": "watchlist",
     "market_relative_strength": "strongest weakest currency strength",
-    "market_scan": "find overbought oversold stocks symbols screen filter gap breakout",
+    "market_scan": "find overbought oversold stocks symbols screen filter gap breakout tightest spread",
     "market_snapshot": "overview at a glance",
-    "market_status": "opening hours holiday closed weekend",
+    "market_status": "opening hours open right now holiday closed weekend",
     "market_ticker": "read current price now live quote bid ask spread cost",
     "news": "headlines stories",
     "options_barrier_price": "knock in knock out",
     "options_chain": "calls puts strikes implied volatility greeks premium",
     "options_expirations": "expiry dates",
     "options_heston_calibrate": "smile skew surface",
-    "outliers_detect": "unusual strange anomalies spikes stand out",
+    "outliers_detect": "unusual abnormal strange anomalies spikes flash crash stand out",
     "patterns_detect": "double top head and shoulders triangle flag wedge engulfing doji elliott wave harmonic",
     "portfolio_risk_decompose": "diversification add another trade portfolio contribution",
     "regime_detect": "trend trending ranging sideways calm volatile choppy",
@@ -65,7 +66,7 @@ _ALSO_SAID = {
     "support_resistance_levels": "key levels price turned",
     "symbols_describe": "contract size pip value tick swap specification",
     "symbols_list": "find market instrument pair ticker",
-    "symbols_top_markets": "movers gainers losers biggest most active today",
+    "symbols_top_markets": "movers gainers losers biggest move most active today",
     "temporal_analyze": "when market moves best hour of day weekday month session busy busiest",
     "trade_account_info": "balance equity free margin leverage",
     "trade_close": "exit flatten cancel liquidate get out",
@@ -75,13 +76,13 @@ _ALSO_SAID = {
     "trade_history": "past closed trades fills deals statement",
     "trade_idea_compose": "setup plan entry",
     "trade_journal_analyze": "results performance of trades win rate expectancy statistics week month",
-    "trade_modify": "move trail tighten stop break even breakeven",
+    "trade_modify": "move trail trailing tighten stop stoploss sl tp break even breakeven",
     "trade_place": "buy sell open enter go long short",
     "trade_risk_analyze": "lot lots position size sizing much risk risking big",
     "trade_session_context": "pre trade check before trade ready",
-    "trade_stress_test": "crash crashes shock scenario market falls",
+    "trade_stress_test": "crash crashes shock scenario market falls drops jumps",
     "trade_var_cvar_calculate": "value at risk much lose worst day",
-    "volatility_term_structure": "livelier calmer quieter than usual",
+    "volatility_term_structure": "livelier calmer quieter quiet than usual",
     "volume_profile_levels": "point of control value area poc",
     "wait_event": "alert notify tell price reaches hits level order fills",
 }
@@ -118,7 +119,8 @@ def _ranked(question: str, tools: Mapping[str, Callable[..., Any]]) -> list[str]
 def _words(text: str) -> list[str]:
     """Split a text into words without plural endings: candles and candle, or strategies and strategy, are the same."""
     words = (word for word in re.findall(r"[a-z0-9]+", text.lower()) if word not in _SKIPPED)
-    return [re.sub(r"ies$", "y", word) if word.endswith("ies") else re.sub(r"(?<=[a-z]{3})s$", "", word) for word in words]
+    # The s of loss and cross stays, because the words of a question are split twice.
+    return [re.sub(r"ies$", "y", word) if word.endswith("ies") else re.sub(r"(?<=[a-z]{2}[a-rt-z])s$", "", word) for word in words]
 
 
 def _text_about(name: str, tool: Callable[..., Any]) -> str:

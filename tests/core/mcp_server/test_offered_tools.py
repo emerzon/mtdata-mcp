@@ -130,6 +130,9 @@ def test_plain_words_find_the_right_tool(question, tools):
     ("move the stop to break even", "trade_modify"), ("how did my trades do this week", "trade_journal_analyze"),
     ("biggest movers today", "symbols_top_markets"), ("how many lots should I buy", "trade_risk_analyze"),
     ("head and shoulders", "patterns_detect"), ("is the market trending or ranging", "regime_detect"),
+    ("which forecast methods exist", "forecast_list_methods"), ("is gold open right now", "market_status"),
+    ("what if the market drops 10 percent", "trade_stress_test"), ("trailing stoploss", "trade_modify"),
+    ("stress", "trade_stress_test"), ("cross", "cross_correlation"),  # They lost their last letter, and found nothing.
 ])
 def test_the_questions_of_the_guides_find_their_tool(question, tool):
     """The words of the question decide, and not small ones such as "how" and "my"."""
