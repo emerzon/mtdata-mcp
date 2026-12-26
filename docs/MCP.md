@@ -103,7 +103,7 @@ Clients on other computers need a token and
 ## Fewer tools, more room
 
 An assistant reads the descriptions of all tools before your first question,
-about 60,000 tokens. If your model has less room, or you only need some of them,
+about 65,000 tokens. If your model has less room, or you only need some of them,
 name the categories or tools to offer:
 
 ```json
