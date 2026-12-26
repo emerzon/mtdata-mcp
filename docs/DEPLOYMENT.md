@@ -237,6 +237,9 @@ name or IP address of this computer (`192.168.1.10:*`), and a token of at least
 2. Pull changes and reinstall if dependencies changed (`pip install -e .` or `pip install -r requirements.txt`).
 3. Start it again. mtdata loads tools and settings fresh on each start.
 
+Is your version from 15 December 2026 or older? Then read [Move from an older version](UPGRADING.md)
+first: some settings, parameters, and fields of answers are different now.
+
 ---
 
 ## Common pitfalls
