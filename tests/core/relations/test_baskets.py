@@ -73,6 +73,8 @@ def test_the_others_are_compared_without_it_only_if_the_caller_wants_that(basket
 def test_one_symbol_stands_for_the_visible_ones_of_its_group(basket, tool):
     answer = tool("eurusd", detail="full")
     assert answer["context"]["group"] == "Forex\\Majors"
+    # With a page of the pairs, nobody could tell which symbols the group had.
+    assert {"EURUSD", "GBPUSD"} <= set(answer["context"]["group_symbols"]) and "HIDDEN" not in answer["context"]["group_symbols"]
     assert len({frozenset(row[side] for side in list(row)[:2]) for row in answer["items"]}) == 6
     assert "HIDDEN" not in str(answer["items"])
 

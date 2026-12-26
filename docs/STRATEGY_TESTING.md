@@ -77,7 +77,7 @@ Costs decide most tests of short-term rules, so both tools look them up for you:
 
 | Cost | Default | Change it with |
 |------|---------|----------------|
-| Spread, the gap between the buying and the selling price | The real spread at the moment of each trade, from the broker's stored quotes | `--spread-bps 1.2` charges a fixed one per round trip |
+| Spread, the gap between the buying and the selling price | The real spread at the moment of each trade, from the broker's stored quotes. They are read for 8 seconds, newest first, and older trades get the average spread. So two runs can differ a little; `trades_at_average_spread` counts these trades | `--spread-bps 1.2` charges a fixed one per round trip |
 | Slippage, the price moving while your order travels | 0.2 bps per fill | `--slippage-bps` |
 | Commission | The average of your own past deals in the symbol. If you have none, nothing is charged and a warning says so. | `--commission-bps-per-side` |
 | Overnight financing (swap) | The broker's current rates for each night a trade is held | `--include-financing false` |

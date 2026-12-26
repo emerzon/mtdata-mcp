@@ -116,6 +116,8 @@ def calibrate_heston(
         "forward_price": round_significant(smile.forward),
         "risk_free_rate": risk_free_rate,
         **({} if dividend is None else {"dividend_yield": round(dividend, 4)}),
+        # It is no forecast of dividends: with a rate that is too low, it is negative, and both together still fit the forward.
+        **({"dividend_yield_source": "implied_by_forward_price_at_this_rate"} if dividend_yield is None and dividend is not None else {}),
         "atm_volatility": round(at_the_money, 4),
         "contracts_used": len(points),
         "strike_range": [points[0].contract["strike"], points[-1].contract["strike"]],

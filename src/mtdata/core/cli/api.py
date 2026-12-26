@@ -298,9 +298,13 @@ class _CLIArgumentParser(argparse.ArgumentParser):
         _start, needs, names = message.partition("the following arguments are required: ")
         missing = [name.split("/")[0].lstrip("-").replace("-", "_") for name in names.split(", ") if name]
         unknown = []
+        options = [word.partition("=")[0] for word in words if word.startswith("--")]
+        strangers = [option for option in dict.fromkeys(options) if option not in self._option_string_actions]
         if needs or message.startswith("unrecognized arguments:"):
-            options = [word.partition("=")[0] for word in words if word.startswith("--")]
-            unknown = [option for option in dict.fromkeys(options) if option not in self._option_string_actions]
+            unknown = strangers
+        elif strangers and message.startswith("argument ") and ": invalid " in message:
+            # The value of a wrong option lands in the first argument of the command, which nobody has given.
+            unknown, message = strangers, f"unrecognized arguments: {', '.join(strangers)}"
         example = None
         if needs:
             message = f"Missing required argument(s): {', '.join(missing)}."

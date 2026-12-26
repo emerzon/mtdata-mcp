@@ -281,7 +281,7 @@ def test_delayed_quotes_of_yahoo_are_accepted_and_labelled(market):
     # The volatilities come from bid and ask, not from Yahoo.
     assert result["atm_volatility"] == pytest.approx(0.27, abs=0.01)
     # The price of the stock is newer than the options, so the forward says nothing about dividends.
-    assert "dividend_yield" not in result
+    assert "dividend_yield" not in result and "dividend_yield_source" not in result
 
 
 @pytest.mark.parametrize("quote_age, status", [(2.0, "current"), (59.0, "current"), (61.0, "delayed")])

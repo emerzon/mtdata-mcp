@@ -356,7 +356,9 @@ def surroundings(
     quality = {"status": "partial", "symbols_left_out": len(basket.left_out), "pairs_left_out": len(pairs)}
     return {
         "context": {
-            "timeframe": request.timeframe, **({"group": basket.group} if basket.group else {}),
+            "timeframe": request.timeframe,
+            # The members of a group depend on what the terminal shows, and a page of pairs need not name them all.
+            **({"group": basket.group, "group_symbols": list(basket.closes)} if basket.group else {}),
             **period(times, request.timeframe),
             **({"forming_candle_status": "included"} if basket.forming else {}), **context,
         },

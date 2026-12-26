@@ -307,7 +307,7 @@ mtdata-cli options_barrier_price 230 --strike 230 --barrier 255 --maturity-days 
 | `usable_for_pricing` | Whether the model comes close enough to the quotes. If not, the answer is the error `heston_calibration_rejected`, with the numbers for a look |
 | `calibration_error_rmse`, `calibration_error_limit` | How far the model misses the volatilities on average, and how far it may: half of the usual spread, but between 0.01 and 0.03. `0.01` is one point of volatility |
 | `calibration_data_status` | `current`; `delayed` if the newest sign of life in the chain is more than a minute old; `last_session` if the market is closed |
-| `days_to_expiry`, `risk_free_rate`, `dividend_yield` | What to pass on to `options_barrier_price`. The dividend yield is there only if the price of the stock and the quotes are from the same minute |
+| `days_to_expiry`, `risk_free_rate`, `dividend_yield` | What to pass on to `options_barrier_price`. The dividend yield is there only if the price of the stock and the quotes are from the same minute. If you give none, it is what the forward price implies at this rate, so it can be negative, and it only fits together with the rate |
 
 **What the numbers mean**
 

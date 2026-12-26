@@ -310,6 +310,7 @@ def _build_profile(
         poc=shown(profile["poc"]),
         vah=shown(profile["vah"]),
         val=shown(profile["val"]),
+        value_area_pct=round(100 * buckets["value_area_fraction"], 4),
         window={"start": _format_time_minimal(opened), "end": _format_time_minimal(closed)},
         price_basis=basis,
         profile_source="m1_bars" if ticks is None else "ticks",

@@ -194,7 +194,7 @@ class TestAnswer:
         answer = volume_profile_levels("BTCUSD", source="m1_bars", json=True)
         assert set(answer) - {"source", "timezone"} == {
             "success", "symbol", "current_price", "current_price_source", "current_price_as_of", "position", "poc",
-            "vah", "val", "window", "price_basis", "profile_source", "volume_kind", "bucket_size", "note",
+            "vah", "val", "value_area_pct", "window", "price_basis", "profile_source", "volume_kind", "bucket_size", "note",
         }
 
     def test_standard_shows_the_buckets_around_the_poc(self, market):

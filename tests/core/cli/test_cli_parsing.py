@@ -2601,3 +2601,18 @@ def test_multi_value_symbol_commands_parse_and_join_to_comma_string():
         parsed = parser.parse_args(["EURUSD", "GBPUSD"])
         assert parsed.symbols == ["EURUSD", "GBPUSD"]
         assert join_cli_symbol_values(cmd_name, parsed.symbols) == "EURUSD,GBPUSD"
+
+
+@pytest.mark.parametrize("option", ["--symbol", "--foo"])
+def test_a_wrong_option_is_named_and_not_its_value(monkeypatch, capsys, option):
+    """'argument spot: invalid float value: EURUSD' named an argument that nobody had typed."""
+    monkeypatch.setattr(sys, "argv", ["mtdata-cli", "options_barrier_price", option, "EURUSD", "--json"])
+    from mtdata.core.cli import main
+
+    try:
+        status = main()
+    except SystemExit as end:
+        status = end.code
+    answer = json.loads(capsys.readouterr().out)
+    assert status == 2 and answer["error_code"] == "invalid_input"
+    assert option in answer["error"] and "invalid float" not in answer["error"]
