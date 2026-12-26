@@ -192,9 +192,9 @@ Before enabling a profile for a symbol and broker day:
    mode for that symbol.
 3. Passing proves nothing by itself. `evidence.classification` is usually
    `inconclusive`, which means that luck alone can explain the result, however nice
-   the profit is. On past prices, these rules passed on 7 to 38% of days, and the
-   next day was no better than after a failed check. A favorable proxy does not
-   prove the richer live rule either.
+   the profit is. On past prices, these rules passed on 7 to 38% of days, and
+   their average trade on the day after that still lost money. A favorable proxy
+   does not prove the richer live rule either.
 4. If a forecast affects the decision, select its method with
    `forecast_backtest_run`, and use it for direction only if
    `recommendation.beats_benchmark` is true. Do not choose a method because its
