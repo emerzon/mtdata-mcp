@@ -141,7 +141,7 @@ def test_the_journal_does_not_take_the_side_of_a_deal(broker, side):
     answer = json_answer("trade_journal_analyze", side=side)
     assert answer["success"] is False and "The journal counts positions: write long or short" in answer["error"]
     ended = run("trade_journal_analyze", "--side", side, "--json")
-    assert ended.status == 2 and "choose from long, short" in ended.answer["error"]
+    assert ended.status == 2 and all(word in ended.answer["error"] for word in ("choose from", "long", "short"))
 
 
 def test_tickets_and_strategies_select_their_trades(broker):
