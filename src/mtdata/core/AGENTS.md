@@ -9,7 +9,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | File | Lines | Domain |
 |------|-------|--------|
 | `data/` | — | Data fetch tools (candles, ticks, wait events) |
-| `forecast.py` | 2007 | Forecast generation, backtest and tuning tools |
+| `forecast.py` | 1997 | Forecast generation, backtest and tuning tools |
 | `forecast_tasks.py` | — | Forecast training/task/model-store tools |
 | `analytics.py` | — | Advanced analytics, strategy validation, portfolio risk |
 | `diagnostics.py` | — | Health checks for price history. The statistics are in `analytics/cycles.py`, `bar_outliers.py` and `volatility_cones.py`, and in `utils/stationarity.py` |
@@ -17,20 +17,20 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `trading/` | — | Trading tool entry points |
 | `patterns.py` | 135 | Pattern detection tools |
 | `regime/` | — | `regime_detect`: `api.py` (the tool, and which bars it reads), `settings.py` (what each method may be told, default histories), `answers.py` (what each method says). The measures are in `analytics/market_state.py`, `volatility_phases.py` and `volatility_changes.py` |
-| `temporal.py` | 480 | Compares hours, sessions, weekdays and months. The statistics are in `analytics/time_groups.py` |
+| `temporal.py` | 477 | Compares hours, sessions, weekdays and months. The statistics are in `analytics/time_groups.py` |
 | `causal/` | — | Relations between symbols: one file for each tool, `requests.py`, and in `common.py` what all four do: choose the symbols, load their bars since a common start, and say what is missing. The statistics are in `analytics/comovement.py` and `analytics/cointegration.py`, the bars come through `analytics/shared_history.py` |
 | `calendar.py` | — | Provider-agnostic economic/earnings calendar |
 | `equity_profile.py` | — | US-issuer dossier |
 | `screener.py` | — | Equity screener |
 | `asset_performance.py` | — | Delayed cross-asset performance context |
 | `finviz/` | — | Internal Finviz adapters (not MCP-catalogued): news, calendar, screen, fundamentals, insider, markets |
-| `indicators.py` | 839 | Indicator computation tools |
+| `indicators.py` | 826 | Indicator computation tools |
 | `market_depth.py` | 1116 | Market depth tools |
 | `market_snapshot.py` | — | Unified market snapshot tools |
 | `market_status.py` | — | Market/session status tools |
 | `options.py`, `options_use_cases.py` | — | Options tools and checks of their input; which contracts to show and how good the quotes are |
 | `symbols/` | — | Symbol listing/search/scan tools; `analytics/market_scan.py` reads and ranks the symbols |
-| `labels.py` | 343 | What came first after each past bar. The trades are in `analytics/barrier_labels.py` |
+| `labels.py` | 340 | What came first after each past bar. The trades are in `analytics/barrier_labels.py` |
 | `pivot.py` | 655 | Pivot, support/resistance and confluence tools |
 | `volume_profile.py` | — | Volume profile tools |
 | `level_inputs.py` | — | What the level tools share: live price, bars, checks and errors |
@@ -62,7 +62,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `trading/common.py` | 381 | Shared trading types |
 | `trading/comments.py` | 33 | Comments of orders and closes: cut to what MetaTrader takes, and what to say if one changes |
 | `trading/time.py` | 302 | Trading time helpers |
-| `trading/requests.py` | 954 | Request models |
+| `trading/requests.py` | 863 | Request models |
 | `trading/ideas.py` | — | Preview-only trade-idea composer |
 | `trading/ideas_requests.py` | — | Trade-idea request model |
 

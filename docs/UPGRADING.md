@@ -234,6 +234,7 @@ The same call gives another result here. The last column brings the old one back
 | `trade_var_cvar_calculate` | loss of an hour, by past moves as they were | loss of a day, by past moves at the present volatility: several times as much | `timeframe=H1`, `method=historical`, `lookback=500` |
 | `portfolio_risk_decompose` | 1 and 5 hours | 1 and 5 days | `timeframe=H1` |
 | `trade_risk_analyze` | no commission | the average of your past deals. The volume also respects your limits and leaves enough margin. | `commission_bps_per_side=0` |
+| `strategy_validate` | `rsi_reversion` left at a target, a stop, or after 12 bars | it holds its signal, as in `strategy_backtest` | `strategy=rsi_reversion_event` |
 | `trade_idea_compose` | target 2 and stop 3 usual moves away | both 1 usual move away, so the volume is about three times as large | `take_profit_pct`, `stop_loss_pct` |
 | `trade_journal_analyze` | the last 7 days | the last 30 days | `minutes_back=10080` |
 | `support_resistance_levels`, `confluence_levels` | 200 bars, levels within 5% | 500 bars, at any distance | `lookback=200`, `max_distance_pct=5` |
@@ -292,6 +293,8 @@ before. Those of the order tools are [above](#fields-of-the-order-tools).
 | `strategy_backtest` | `last_signal`, `summary.metrics_reliability` | `last_historical_signal`; `evidence` says whether the trades gained more than luck explains |
 | `strategy_validate` | fractions: `net_expectancy`, `expectancy_ci_95`, `win_rate`, `max_drawdown`; `holm_adjusted_p_value`, `evidence.criteria` | percent: `avg_return_per_trade_pct`, `confidence_interval_95_pct`, `win_rate_pct`, `max_drawdown_pct`; `p_value`; `verdict` and `evidence.explanation` say it in words |
 | `forecast_tune_optuna`, `forecast_tune_genetic` | `best_method`, `best_params`, `best_score` | `recommendation`, `params_per_method`, `ranked_settings` |
+| `strategy_backtest` | `is_signal`, `signal_status`; `summary.net_return`, `summary.gross_return`, `metrics.cumulative_return` as fractions | `evidence` with the verdict; `summary.net_return_pct`, `summary.gross_return_pct` |
+| `strategy_validate` | `rankings.net_expectancy`, `rankings.win_rate`, `rankings.max_drawdown` as fractions; `rankings.expectancy_ci_95`; `rankings.holm_adjusted_p_value`, `rankings.sharpe`, and other figures on chance | `rankings.avg_return_per_trade_pct`, `rankings.win_rate_pct`, `rankings.max_drawdown_pct`; `rankings.confidence_interval_95_pct`; one `rankings.p_value` |
 | `forecast_barrier_prob` | `probability_edge`; `barrier_unit=percent` | `ev_pct`, what a trade brings on average, and `recommendation`; `barrier_unit=pct` |
 | `forecast_barrier_optimize` | no pair at all if none pays | `best` is then the pair that loses least, so look at `best.viable` |
 | `support_resistance_levels`, `confluence_levels` | `score`, and rows in its order; distances from the middle of the quote | no score, and the nearest row comes first; distances from the bid, like the prices of candles |

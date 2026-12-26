@@ -45,7 +45,7 @@ def test_the_coming_night_counts_in_the_week_after_a_clock_change(broker, before
         broker, "TSLA", "H1", "2025-06-02 00:00", "2026-11-05 00:00", stock_hours, moves=by_pause(usual=0.001, night=0.02),
     )
     week_before = _hourly_loss()
+    broker.now = utc(after) - 3 * HOUR  # In the middle of the session, no gap is ahead.
+    assert _hourly_loss() < week_before / 5
     broker.now = utc(after)
     assert _hourly_loss() == pytest.approx(week_before, rel=0.1)
-    broker.now -= 3 * HOUR  # In the middle of the session, no gap is ahead.
-    assert _hourly_loss() < week_before / 5

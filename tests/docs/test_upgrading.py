@@ -53,6 +53,7 @@ CALLS: dict[str, list[dict[str, Any]]] = {
     "forecast_tune_optuna": [{**SEARCH, "n_trials": 2}],
     "strategy_validate": [{"symbol": "EURUSD", "strategy": "ema_cross"}],
     "forecast_tune_genetic": [{**SEARCH, "population": 2, "generations": 1}],
+    "strategy_validate": [{"symbol": "EURUSD", "strategy": "sma_cross"}],
 }
 # What a request needs before a value of this parameter can be right.
 NEEDED_FOR = {"dimred": {"method": "arima", "features": {"include": "ohlcv"}}, "metric": {**SEARCH, "n_trials": 2}}

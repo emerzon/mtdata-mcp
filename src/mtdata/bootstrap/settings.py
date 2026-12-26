@@ -296,7 +296,7 @@ class _SettingsFile:
         self.own = {name for name, value in os.environ.items() if value.strip() or name == TRADING_SWITCH}
         self.stamp = self.look()
         self.filled = False
-        self.left_out: list[str] = []  # Names in a file of the working folder that do not count.
+        self.left_out: dict[str, Optional[str]] = {}  # Lines in a file of the working folder that do not count.
         self.was_off = False  # Whether the file said at the last look that trading is off.
         self.switched_off = False  # Whether that came after the start.
 
@@ -321,7 +321,7 @@ class _SettingsFile:
             raise ValueError(f"The settings in {self.path} could not be read; save the file as UTF-8. {exc}") from None
         if os.name == "nt":  # Names of variables have no small letters there.
             values = {name.upper(): value for name, value in values.items()}
-        self.left_out = names_that_do_not_count(self.path, values)
+        self.left_out = {name: values[name] for name in names_that_do_not_count(self.path, values)}
         values = {name: value for name, value in values.items() if name not in self.left_out}
         # A switch that somebody has written in a way that cannot be read is off, too.
         off = any(TRADING_SWITCH in line.names for line in lost) or (
@@ -441,7 +441,7 @@ def load_environment(*, force: bool = False) -> bool:
                 raise ValueError(f"MTDATA_ENV_FILE names no file: {file.path}")
             values, lost = file.read()
             file.switched_off = False  # At the start, the process may say that trading is on, although the file does not.
-            holders = {line.holder for line in lost if line.holder} - set(file.left_out)
+            holders = {line.holder for line in lost if line.holder} - file.left_out.keys()
             if file.left_out and any(name.startswith(OUR_SETTINGS) for name in (*values, *file.left_out)):
                 _LOGGER.warning(
                     "%s was found only because mtdata was started in its folder or below, so these lines do not count: %s. "
@@ -454,10 +454,10 @@ def load_environment(*, force: bool = False) -> bool:
                     raise ValueError(line.describe(file.path))
             # Clients pass a blank text for what the user has left out of a form. It must not hide a limit or the account
             # in the file.
-            for name, value in values.items():
+            kept = {name: os.environ.get(name) for name in file.left_out}
+            for name, value in (values | file.left_out).items():
                 if value and name in os.environ and name not in file.own:
                     del os.environ[name]
-            kept = {name: os.environ.get(name) for name in file.left_out}
             loaded = load_dotenv(file.path, override=force)
             for name, value in kept.items():  # only now, because a limit can refer to one of them, such as ${SIZE}
                 if value is None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import inspect
 import json
+import re
 
 import pytest
 
@@ -233,7 +234,7 @@ def test_several_values_are_a_list_or_separated_by_commas_in_every_tool():
             options = schema.get("anyOf", [schema])
             listed = any(option["items"].get("type") in ("string", "integer", "number") for option in options if "items" in option)
             text = f"{schema.get('description')} {schema.get('default')}".lower()
-            if not listed and not ("comma" in text and any(option.get("type") == "string" for option in options)):
+            if not listed and not (re.search(r"\bcommas?\b", text) and any(option.get("type") == "string" for option in options)):
                 continue
             if tool.name == "report_generate" or name == "output_fields":
                 continue  # They read both forms later.

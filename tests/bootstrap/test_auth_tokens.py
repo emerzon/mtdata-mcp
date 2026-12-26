@@ -8,7 +8,7 @@ from mtdata.bootstrap.runtime import (
     load_web_api_runtime_settings,
 )
 from mtdata.core._mcp_http import http_app
-from mtdata.core._mcp_instance import mcp
+from mtdata.core.server import mcp  # with the routes /live and /ready
 
 
 @pytest.mark.parametrize(("load", "name"), [
