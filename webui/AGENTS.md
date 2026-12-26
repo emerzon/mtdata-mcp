@@ -42,7 +42,7 @@ React + Vite + Tailwind single-page app for chart visualization and forecast int
 | `src/hooks/useLevels.ts` | All price levels. A switch stays on, and levels are read again when a bar closes |
 | `src/hooks/useChartSettings.ts` / `useForecastSettings.ts` / `useStoredFilter.ts` | What the browser remembers, checked when it is read |
 | `src/hooks/useIdea.ts` | The form of the Idea panel, which the watchlist uses as well |
-| `src/hooks/useLiveRun.ts` | Sends requests that trade, one at a time and each with its own key. Lives in `App`, so that no closed panel loses an outcome |
+| `src/hooks/useLiveRun.ts` | Sends requests that trade, one at a time and each with its own key. The key stays the same until the outcome is clear, and a refusal to answer is none. Lives in `App`, so that no closed panel loses an outcome |
 | `src/hooks/useViewportBreakpoint.ts` | mobile / tablet / desktop from window width |
 | **Lib (pure + tests)** | |
 | `src/lib/geometryOverlays.ts` / `chartPriceLines.ts` | Levels, ideas, positions, orders and quotes as price lines |
@@ -50,7 +50,7 @@ React + Vite + Tailwind single-page app for chart visualization and forecast int
 | `src/lib/denoiseSpec.ts` / `historyFeedback.ts` | The filter in a request, and what the answer says about it |
 | `src/lib/watchlist.ts` | Persist, seed, and reorder the local watchlist |
 | `src/lib/workspaceStatus.ts` | Chart surface status resolution |
-| `src/lib/chartMessages.ts` | Which warnings of the server a chart shows: only those that a user can act on |
+| `src/lib/chartMessages.ts` | Which warnings of the server a chart shows: only those that a user can act on. One note, which does not change at each update, says since when no new prices come |
 | `src/lib/connectionStatus.ts` | What the answer of `/ready` means |
 | `src/lib/authSession.ts` | Changes the token, and asks for everything again |
 | `src/lib/compactForecast.ts` | Curves, summary and check of a forecast, and the verdict of a backtest |
@@ -67,7 +67,7 @@ React + Vite + Tailwind single-page app for chart visualization and forecast int
 | `src/lib/time.ts` / `timeframes.ts` | Times in requests and zones, timeframe polling policy |
 | `src/lib/storage.ts` | localStorage. Anything can stand there, so it returns `unknown` or checks the shape, and settings keep only what differs from the preset |
 | `src/api/queries.ts` | Queries that several components share |
-| `src/api/queryClient.ts` | When failed requests are sent again. Polls use `every(ms)`, which waits longer after a refusal |
+| `src/api/queryClient.ts` | When failed requests are sent again. Polls use `every(ms)`, which waits longer after a refusal, and what is read only now and then `untilAnswered` |
 | **Tests** | |
 | `src/**/*.test.ts` | Pure helpers, without a page |
 | `src/**/*.test.tsx` | Panels and the whole page in jsdom, with Testing Library. The first line `// @vitest-environment jsdom` is needed |

@@ -73,7 +73,7 @@ This is not an order.
 | Filter | Smooths the prices so that structure is easier to see. This changes the *display*, not your broker history. |
 | Forecast | Side panel for price forecast, volatility (“how far might it move?”), and a rolling backtest. |
 | Idea | Puts a trade into numbers: stop, target, size, costs, odds, and what speaks against it. Draws the levels on the chart, in grey if the idea was refused. Cannot place an order. [More](TRADE_IDEAS.md) |
-| Watch | Your own list of symbols, each with its price, its change since yesterday's close (“today”), and its spread. While a market is closed, you see the last close and the change of the last trading day. If a symbol has no data, its row says why. Above it stand your equity, your open positions, and two headlines and the next economic release for the symbol on the chart. Click a row to load the chart; Compose opens a trade idea. |
+| Watch | Your own list of symbols, each with its price, its change since yesterday's close (“today”), and its spread. “old quote” means that no new price has come for more than a minute. While a market is closed, you see the last close and the change of the last trading day. If a symbol has no data, its row says why. Above it stand your equity, your open positions, and two headlines and the next economic release for the symbol on the chart. Click a row to load the chart; Compose opens a trade idea. |
 | Tools | Search-and-run form for the full tool list (news, reports, orders, …). |
 | Auth | Paste the server's `WEBAPI_AUTH_TOKEN`. It is required for mutation-capable Tools calls, including dry-run previews. It stays in this tab’s memory and clears on reload. |
 
@@ -143,8 +143,9 @@ What became of the request stands at the top of the page until you press **I hav
 this**, even if you close the panel meanwhile. The form is back at preview then.
 
 If the answer gets lost, your order may have been carried out all the same. Look at your
-positions and orders first, then press **Ask again**. The server says what became of the
-request and never carries it out twice. A request that never arrived is sent then.
+positions and orders first, then press **Ask again** on the same day. The server says what
+became of the request, and does not carry it out twice. A request that never arrived is
+sent then. If the server cannot tell yet, the message stays, and you can ask once more.
 
 ### Do not run these from the browser
 
@@ -165,6 +166,8 @@ request and never carries it out twice. A request that never arrived is sent the
 | No candles after picking a symbol | Add the symbol to Market Watch in MetaTrader 5, then reload. |
 | A message on the chart | The rest of the chart can still work. The message says what is wrong, or since when there are no updates. The page tries again by itself. **×** puts messages away. |
 | “Market closed since …” | The chart shows the last prices until the market opens again. |
+| “No new quote since …” | The market should be open, but nobody trades, or it has a break. The line goes with the next price. If it stays, look whether MetaTrader 5 shows newer prices. |
+| “Live is off …” | You have switched the updates off, and this browser remembers that. Open **Lines** and switch **Live** on. |
 | “… cannot be shown” | Press **Try again**. If that does not help, a stored setting can be the cause: the message has a button that deletes all settings of this page, also your watchlist. |
 | API asks for a token | Set `WEBAPI_AUTH_TOKEN` in `.env`, restart `mtdata-webapi`, then enter the same value in **Auth**. |
 

@@ -81,7 +81,7 @@ The log names the settings file, the address for clients, and the host names und
 Then, from another terminal:
 
 ```powershell
-# The Web API runs (returns {"service":"mtdata-webui","status":"ok"})
+# The Web API runs ("status":"ok"), and in which version
 curl http://127.0.0.1:8001/health
 
 # The Web API reaches MetaTrader (HTTP 200, or 503 if not)
