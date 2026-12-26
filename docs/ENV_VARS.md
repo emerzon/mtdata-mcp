@@ -34,9 +34,9 @@ project that is open, which can be somebody else's. So only these lines of it co
   [limits for orders](#trade-guardrails)
 - the servers: host, port, token, and `*_ALLOW_REMOTE` of both, and `MCP_ALLOWED_HOSTS`
 
-The log names all others, such as `MTDATA_MODEL_STORE`, `MTDATA_OPTIONS_API_KEY`, or `HF_TOKEN`. If
-the file is yours, name it in `MTDATA_ENV_FILE`, and all of its lines count. A source checkout with
-its own `.env` is not affected.
+All others do not count, such as `MTDATA_MODEL_STORE`, `MTDATA_OPTIONS_API_KEY`, or `HF_TOKEN`. The log
+names them if the file has settings for mtdata. If the file is yours, name it in `MTDATA_ENV_FILE`,
+and all of its lines count. A source checkout with its own `.env` is not affected.
 
 A variable without a value counts as not set. `MTDATA_TRADING_ENABLED` is the
 exception: without a value it blocks new orders. A value that cannot be read is

@@ -7,7 +7,7 @@ import threading
 import warnings
 from datetime import datetime, timezone
 from functools import lru_cache
-from io import BytesIO, StringIO
+from io import BytesIO
 from pathlib import Path
 from typing import Any, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -20,11 +20,12 @@ from ..shared.trade_limits import (
     read_trade_limits,
 )
 from .env import (
+    OUR_SETTINGS,
     find_env_file,
     get_bool_env,
     get_float_env,
     get_int_env,
-    read_env_file,
+    names_that_do_not_count,
 )
 
 try:
@@ -302,19 +303,26 @@ def load_environment(*, force: bool = False) -> bool:
             if not env_path.is_file():
                 raise ValueError(f"MTDATA_ENV_FILE names no file: {env_path}")
             try:
-                text, left_out = read_env_file(env_path)
-                if left_out:
+                values = dotenv_values(env_path)
+                left_out = names_that_do_not_count(env_path, values)
+                if left_out and any(name.upper().startswith(OUR_SETTINGS) for name in values):
                     _LOGGER.warning(
-                        "%s was found only because mtdata was started in this folder, so these lines do not count: %s. If "
-                        "the file is yours, name it in MTDATA_ENV_FILE.", env_path, ", ".join(left_out),
+                        "%s was found only because mtdata was started in its folder or below, so these lines do not count: "
+                        "%s. If the file is yours, name it in MTDATA_ENV_FILE.", env_path, ", ".join(left_out),
                     )
+                own = {name: os.environ.get(name) for name in left_out}
                 # Clients pass a blank text for what the user has left out of a form. It must not hide a limit or the
                 # account in the file. Only the switch for trading counts if it is blank: it blocks orders then.
-                for name, value in dotenv_values(stream=StringIO(text)).items():
+                for name, value in values.items():
                     is_blank = name in os.environ and not os.environ[name].strip()
                     if value and is_blank and name != "MTDATA_TRADING_ENABLED":
                         del os.environ[name]
-                loaded = load_dotenv(stream=StringIO(text), override=force)
+                loaded = load_dotenv(env_path, override=force)
+                for name, value in own.items():  # only now, because a limit can refer to one of them, such as ${SIZE}
+                    if value is None:
+                        os.environ.pop(name, None)
+                    else:
+                        os.environ[name] = value
                 broken = {
                     name: line for name, line in _broken_order_lines(env_path).items() if not os.environ.get(name, "").strip()
                 }

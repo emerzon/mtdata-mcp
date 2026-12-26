@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import logging
 import os
-from io import StringIO
 from pathlib import Path
-from typing import Optional
+from typing import Iterable, Optional
 
 from ..utils.coercion import UNPARSED_BOOL, parse_bool_like
 
@@ -21,6 +20,8 @@ _COUNTS_IN_ANY_FOLDER = frozenset(
     MTDATA_BROKER_TIME_CHECK MTDATA_BROKER_TIME_CHECK_TTL_SECONDS FASTMCP_HOST FASTMCP_PORT FASTMCP_ALLOW_REMOTE
     MCP_AUTH_TOKEN MCP_ALLOWED_HOSTS WEBAPI_HOST WEBAPI_PORT WEBAPI_ALLOW_REMOTE WEBAPI_AUTH_TOKEN""".split()
 )
+# How the names of mtdata's settings begin. A file without any of them belongs to another program.
+OUR_SETTINGS = ("MT5_", "MTDATA_", "FASTMCP_", "MCP_", "WEBAPI_", "WEBUI_", "FINVIZ_", "CLIENT_TZ", "CORS_ORIGINS", "HF_TOKEN")
 
 
 def find_env_file() -> Optional[Path]:
@@ -36,22 +37,18 @@ def find_env_file() -> Optional[Path]:
     return next((folder / ".env" for folder in folders if (folder / ".env").is_file()), None)
 
 
-def read_env_file(path: Path) -> tuple[str, list[str]]:
-    """The lines of a settings file that count, and the names in all others.
+def names_that_do_not_count(path: Path, names: Iterable[str]) -> list[str]:
+    """Those of the names in a settings file that mtdata must not take from it.
 
     Every line counts if the user has chosen the file, by MTDATA_ENV_FILE or by its place above the program.
     """
-    text = path.read_text(encoding="utf-8")
     if os.getenv("MTDATA_ENV_FILE", "").strip() or path.parent in Path(__file__).resolve().parents:
-        return text, []
-    from dotenv.parser import parse_stream
-
-    lines = [line for line in parse_stream(StringIO(text)) if line.key]
-    counts = {line.key: _counts_in_any_folder(line.key) for line in lines}
-    return "".join(line.original.string for line in lines if counts[line.key]), [name for name in counts if not counts[name]]
+        return []
+    return [name for name in names if not _counts_in_any_folder(name)]
 
 
 def _counts_in_any_folder(name: str) -> bool:
+    name = name.upper()  # Small and capital letters are the same on Windows.
     # The keys of orders say what was sent already. A stranger must not choose where they are, or how long they last.
     is_limit = name.startswith(("MTDATA_TRAD", "MTDATA_ORDER")) and "IDEMPOTENCY" not in name
     return is_limit or name in _COUNTS_IN_ANY_FOLDER

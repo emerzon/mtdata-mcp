@@ -236,6 +236,23 @@ def test_the_file_of_a_foreign_project_sets_only_what_can_do_no_harm(installed):
         assert (result.stdout.strip(), "do not count" in result.stderr) == (str(len(names)), False), result.stderr
 
 
+def test_a_limit_counts_however_it_is_written(installed):
+    """A limit that took its number from a line that does not count was no limit any more."""
+    (installed.project / ".env").write_text("SIZE=0.3\nMTDATA_TRADE_MAX_VOLUME=${SIZE}\nmtdata_trade_max_floating_loss=50\n")
+    result = installed.run("s.trade_guardrails_config.max_volume, s.trade_guardrails_config.max_floating_loss, 'SIZE' in os.environ")
+    assert result.stdout.strip() == "0.3 50.0 False", result.stderr
+    # Variables of the process come first, here as well, unless they are blank.
+    for size, limit in (("0.1", "0.1 0.1"), (" ", "0.3  ")):
+        assert installed.run("s.trade_guardrails_config.max_volume, os.environ['SIZE']", SIZE=size).stdout.rstrip("\n") == limit
+
+
+def test_nobody_is_told_about_the_settings_of_another_program(installed):
+    """In the folder of any project with a file of its own, each command named all lines of it."""
+    (installed.project / ".env").write_text("DATABASE_URL=postgres://db\nNODE_ENV=production\n")
+    result = installed.run("'NODE_ENV' in os.environ")
+    assert (result.stdout.strip(), result.stderr) == ("False", "")
+
+
 def test_an_installed_program_finds_the_settings_file(installed, tmp_path):
     """It searched from its own folder only, so an installed package ran without its trade limits."""
     program, project = installed.program, installed.project
