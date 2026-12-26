@@ -21,6 +21,7 @@ def test_defaults_suit_a_first_run():
     assert request.commission_bps_per_side is None
     assert request.include_financing is True
     assert (request.barrier.horizon, request.barrier.tp_pct, request.barrier.sl_pct) == (12, None, None)
+    assert request.significance_alpha == 0.025
 
 
 def test_the_single_strategy_shortcut_builds_a_candidate():
@@ -56,7 +57,7 @@ def test_forecasts_look_as_far_ahead_as_the_barrier_unless_told_otherwise():
     ({"commission_bps": 0.25}, "commission_bps_per_side"),
     ({"purge_bars": 5}, "purge_bars was removed: .*nothing is trained"),
     ({"embargo_bars": 5}, "embargo_bars was removed"),
-    ({"bootstrap_samples": 500}, "bootstrap_samples was removed: .*t distribution"),
+    ({"bootstrap_samples": 500}, "bootstrap_samples was removed: .*instead of drawn at random"),
     ({"seed": 7}, "seed was removed"),
     ({"barrier": {"horizn": 48}}, "horizn"),
     ({"barrier": {"take_profit": 0.5, "stop_loss": 0.3}}, "take_profit as tp_pct and stop_loss as sl_pct"),
@@ -76,5 +77,16 @@ def test_costs_must_be_real_amounts(name, value):
 def test_a_range_may_be_open_but_not_reversed():
     assert StrategyValidateRequest(symbol="TEST", strategy="sma_cross", start="2026-01-01").end is None
     assert StrategyValidateRequest(symbol="TEST", strategy="sma_cross", end="2026-01-01").start is None
-    with pytest.raises(ValidationError, match="start must be earlier than end"):
+    with pytest.raises(ValidationError, match="start must be before or equal to end"):
         StrategyValidateRequest(symbol="TEST", strategy="sma_cross", start="2026-02-01", end="2026-01-01")
+
+
+@pytest.mark.parametrize("period, match", [
+    ({"start": "soon"}, "Could not parse historical datetime bound.*start='soon'"),
+    ({"end": "soon"}, "Could not parse historical datetime bound.*end='soon'"),
+    ({"start": "2099-01-01"}, "in the future"),
+])
+def test_one_wrong_bound_is_refused_before_prices_are_loaded(period, match):
+    """Without the other one, these requests ended as an internal error."""
+    with pytest.raises(ValidationError, match=match):
+        StrategyValidateRequest(symbol="TEST", strategy="sma_cross", **period)

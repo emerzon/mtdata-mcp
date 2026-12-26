@@ -212,8 +212,9 @@ function BacktestTable({ result }: { result: BacktestResult }) {
       </table>
       <p className="px-2 py-2 text-[11px] text-slate-400">
         {result.benchmark && `Error is compared with this forecast: ${result.benchmark.meaning} `}
-        Direction is right 50% of the time by chance; it is coloured only if chance does not explain it. Per
-        trade is the average result after trading costs.
+        Direction is right 50% of the time by chance; it is coloured only if chance rarely explains it. Of many
+        methods, one often looks good by luck. Per trade is the average result after trading costs, if at least 30
+        forecasts expected more than a trade costs.
       </p>
     </div>
   )

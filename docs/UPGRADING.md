@@ -212,9 +212,10 @@ The same call gives another result here. The last column brings the old one back
 | `forecast_generate` | `theta` on 300 bars without a range; stored each model that it trained | the average of three methods on 1,000 bars, with a 90% range, or `adaptive` for volatility; stores none | `method=theta`, `lookback=300`, `ci_alpha=0`, `model_cache=reuse` |
 | `forecast_volatility_estimate` | `ewma` | `adaptive` | `method=ewma` |
 | `forecast_conformal_intervals` | 95% range of `theta`, tested on 50 past forecasts | 90% range of the average, tested on up to 200 | `method=theta`, `ci_alpha=0.05`, `steps=50`, `spacing=20` |
-| `forecast_backtest_run` | 5 past forecasts, trades without costs | 50, with the real costs of your broker | `steps=5`, `spacing=20`, `spread_bps=0`, `slippage_bps=0`, `commission_bps_per_side=0`, `include_financing=false` |
+| `forecast_backtest_run` | 5 past forecasts, each of them traded, without costs | 50, at all hours of the day; only those that can pay for a trade are traded, with the real costs of your broker | `steps=5`, `spacing=20`, `trade_threshold=0`, `spread_bps=0`, `slippage_bps=0`, `commission_bps_per_side=0`, `include_financing=false` |
 | `strategy_backtest` | averages of 10 and 30 bars, on 500 bars | 20 and 50, on 2,000 bars | `fast_period=10`, `slow_period=30`, `lookback=500` |
 | `strategy_backtest`, `strategy_validate` | spread, and 1 bp of slippage | spread, 0.2 bp, your own commission, and overnight interest | `slippage_bps=1`, `commission_bps_per_side=0`, `include_financing=false` |
+| `strategy_validate` | the RSI rule left at a target, a stop, or after some bars; a gain counted up to a p-value of 0.05 | `rsi_reversion` holds a trade as long as the RSI stays in its zone, as in `strategy_backtest`; up to 0.025 | `strategy=rsi_reversion_event`, `significance_alpha=0.05` |
 | `forecast_barrier_backtest` | learned from 250 bars, no costs | learns from as many as the live tools, with real costs | `lookback=250`, `spread_bps=0`, `slippage_bps=0`, `commission_bps_per_side=0` |
 | `forecast_barrier_optimize` | tried fixed distances | tries distances that fit the market | `grid_style=fixed` |
 | `forecast_barrier_prob`, `forecast_barrier_optimize` | the spread as the only cost; your `sigma` unchanged | also the commission of your past deals, and 0.2 bp of slippage; your `sigma` scaled to the coming hours | `commission_bps_per_side=0`, `slippage_bps=0` |
@@ -274,6 +275,8 @@ before. Those of the order tools are [above](#fields-of-the-order-tools).
 | `forecast_volatility_estimate` | `data_window`, `bars_per_year`, `last_bar_open` | only with `detail=standard`. New is `expected_move`, in units of the price. |
 | `forecast_conformal_intervals` | `empirical_coverage`, such as 0.95 | `range_check.inside_pct`, such as 95 |
 | `forecast_backtest_run` | `results`, by the name of the method | `ranked_methods`; `recommendation` says whether one beat the simplest forecast |
+| `strategy_backtest` | `last_signal`, `summary.metrics_reliability` | `last_historical_signal`; `evidence` says whether the trades gained more than luck explains |
+| `strategy_validate` | fractions: `net_expectancy`, `expectancy_ci_95`, `win_rate`, `max_drawdown`; `holm_adjusted_p_value`, `evidence.criteria` | percent: `avg_return_per_trade_pct`, `confidence_interval_95_pct`, `win_rate_pct`, `max_drawdown_pct`; `p_value`; `verdict` and `evidence.explanation` say it in words |
 | `forecast_tune_optuna`, `forecast_tune_genetic` | `best_method`, `best_params`, `best_score` | `recommendation`, `params_per_method`, `ranked_settings` |
 | `forecast_barrier_prob` | `probability_edge`; `barrier_unit=percent` | `ev_pct`, what a trade brings on average, and `recommendation`; `barrier_unit=pct` |
 | `forecast_barrier_optimize` | no pair at all if none pays | `best` is then the pair that loses least, so look at `best.viable` |

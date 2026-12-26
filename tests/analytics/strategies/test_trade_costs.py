@@ -128,6 +128,7 @@ def _epoch(text):
     ("2024-01-01T00:00", "2024-01-15T00:00", 3, 14),
     ("2024-01-01T00:00", "2024-01-15T00:00", 5, 14),
     ("2024-01-05T10:00", "2024-01-08T10:00", 7, 3),  # crypto pays every night
+    ("2024-01-05T10:00", "2024-01-09T10:00", 0, 5),  # a triple night on the weekend, which is free otherwise
     ("2024-01-02T10:00", "2024-01-02T10:00", 3, 0),
 ])
 def test_nights_are_counted_the_way_the_broker_charges_them(entry, leave, triple_day, nights):
@@ -145,6 +146,25 @@ def test_nights_are_counted_the_way_the_broker_charges_them(entry, leave, triple
 def test_overnight_rates_are_understood_in_every_unit(contract, expected):
     info = Broker(BARS, **{"swap_long": -1.0, "swap_short": 0.4, **contract}).info
     assert tuple(nightly_financing_bps(info, 200.0).values()) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("quoted", [
+    {"symbol_info": {"bid": 1_000.0}},
+    {"tick": SimpleNamespace(bid=1_000.0, ask=1_000.5)},
+    {},  # A symbol that was hidden has no quote for a moment, but its newest bar has the price.
+])
+@pytest.mark.parametrize("contract", [{"swap_mode": 1}, {"swap_mode": 4, "trade_tick_value": 1.0}])
+def test_rates_of_today_are_shares_of_the_price_of_today(quoted, contract):
+    """Divided by the price at the end of an old test period, every night cost ten times as much as it does."""
+    history = bars_from(np.linspace(80.0, 1_000.0, 400))
+    broker = Broker(history, spread_bps=0.0, swap_long=-10.0, swap_short=-10.0, **contract, **quoted.get("symbol_info", {}))
+    broker.tick = quoted.get("tick")
+    now, long_ago = (
+        TradeCostModel("TEST", "H1", history.iloc[:count], gateway=broker).financing_bps_per_night for count in (400, 10)
+    )
+    assert long_ago == now
+    # Ten points of 0.01 at a price of 1,000, or ten units of money for a lot worth 100,000 of them.
+    assert now["long"] == pytest.approx(1.0)
 
 
 def test_unknown_overnight_rates_only_matter_to_trades_held_overnight():
@@ -200,11 +220,24 @@ def test_commission_is_learned_where_the_broker_gives_no_general_tick_value():
     assert account_commission_bps("TEST", broker.info, broker) == pytest.approx(0.5)
 
 
-def test_an_account_without_deals_is_told_that_no_commission_is_charged():
-    model = _model(Broker(BARS, spread_bps=0.0), commission_bps_per_side=None)
+@pytest.mark.parametrize("deals, contract", [
+    ([], {}),
+    ([_deal(1.0, 100.0, -0.5, symbol="OTHER")], {}),
+    ([_deal(1.0, 100.0, -0.5)], {"trade_tick_value": 0.0}),  # The broker does not say what a lot is worth.
+])
+def test_costs_are_not_complete_if_the_commission_is_unknown(deals, contract):
+    broker = Broker(BARS, spread_bps=0.0, **contract)
+    broker.deals = deals
+    model = _model(broker, commission_bps_per_side=None)
     priced, = model.price([_trade(1, 2, 5)])
-    assert model.describe(priced)["commission_source"] == "none_found"
-    assert "commission_bps_per_side" in model.warnings(priced)[0]
+    described = model.describe(priced)
+    assert (described["commission_source"], described["commission_bps_per_side"], described["complete"]) == ("none_found", 0.0, False)
+    warning, = model.warnings(priced)
+    assert warning.startswith("No commission is charged, because none could be learned from past deals in TEST")
+    assert "commission_bps_per_side to what your broker charges, or to 0" in warning
+    # Whoever says that there is none knows it.
+    known = _model(broker, commission_bps_per_side=0.0)
+    assert known.complete(priced) and not known.warnings(priced)
 
 
 def test_public_symbol_names_reach_the_brokers_own_symbol():

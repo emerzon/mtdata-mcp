@@ -30,7 +30,7 @@ def test_a_trade_runs_from_the_next_open_to_the_end_of_the_forecast():
     assert (second["position"], second["entry_price"], second["exit_price"]) == ("short", 104.0, 102.0)
     metrics = results.by_method["theta"]["metrics"]
     assert metrics["trades_observed"] == 2
-    assert metrics["cumulative_return"] == pytest.approx(1.02 * (1 + 2 / 104) - 1)
+    assert metrics["cumulative_return_pct"] == pytest.approx(100 * (1.02 * (1 + 2 / 104) - 1))
     assert results.by_method["theta"]["evidence"]["classification"] == "inconclusive"
 
 
@@ -69,6 +69,36 @@ def test_forecasts_below_the_threshold_are_not_traded():
     assert nothing.cost_model is None and not nothing.warnings
 
 
+def test_moves_that_cannot_pay_for_a_trade_are_not_traded_by_default():
+    """Every forecast that differed from the last close was traded, even if it expected nothing."""
+    # A trade costs 100 basis points, so the forecast has to expect more than 1%.
+    results = _trade({"theta": {0: 0.0099, 2: 0.02, 4: -0.011}, "ses": {0: 0.001, 4: 0.0}}, threshold=None, spread_bps=100.0)
+    assert results.threshold == pytest.approx(0.01)
+    assert list(results.by_test["theta"]) == [2, 4]
+    theta, ses = results.by_method["theta"], results.by_method["ses"]
+    assert (theta["metrics"]["trades_observed"], theta["forecasts_not_traded"]) == (2, 1)
+    assert (ses["metrics_reason"], ses["forecasts_not_traded"]) == ("no_trades", 2)
+    assert results.cost_model["round_trip_cost_bps"] == pytest.approx(100.0)
+    # Zero trades all that name a direction, and a number is kept whatever a trade costs.
+    every = _trade({"theta": {0: 0.0099, 2: 0.02, 4: -0.011}}, threshold=0.0, spread_bps=100.0)
+    assert (len(every.by_test["theta"]), every.by_method["theta"]["forecasts_not_traded"]) == (3, 0)
+    assert list(_trade({"theta": {0: 0.0099, 2: 0.02}}, threshold=0.015, spread_bps=1.0).by_test["theta"]) == [2]
+
+
+def test_the_average_cost_decides_and_not_that_of_the_trade_itself():
+    # A seller pays the spread at the exit, which nobody knows when the trade begins.
+    broker = Broker(BARS, spread_bps=[0, 10, 0, 90, 0, 0, 0, 0, 0, 0])
+    results = _trade({"theta": {0: 0.0045, 2: 0.0055}}, broker=broker, threshold=None, spread_bps=None)
+    assert results.threshold == pytest.approx(0.005, rel=0.01)
+    assert list(results.by_test["theta"]) == [2]
+
+
+def test_nothing_is_traded_if_no_move_pays_for_it():
+    nothing = _trade({"ses": {0: 0.001}, "drift": {4: -0.002}}, threshold=None, spread_bps=100.0)
+    assert {result["metrics_reason"] for result in nothing.by_method.values()} == {"no_trades"}
+    assert nothing.cost_model is None and nothing.threshold == pytest.approx(0.01)
+
+
 @pytest.mark.parametrize("bad_open", [0.0, -1.0, np.nan, np.inf])
 def test_a_missing_price_withholds_the_result_of_that_method_only(bad_open):
     bars = BARS.copy()
@@ -95,8 +125,8 @@ def test_an_unknown_spread_withholds_all_results():
 def test_the_drawdown_counts_losses_of_open_trades():
     bars = bars_from([100, 100, 90, 120])
     metrics = _trade({"theta": {0: 0.01}}, bars, horizon=3, last_bar=3).by_method["theta"]["metrics"]
-    assert metrics["cumulative_return"] == pytest.approx(0.2)
-    assert metrics["max_drawdown"] == pytest.approx(0.1)
+    assert metrics["cumulative_return_pct"] == pytest.approx(20.0)
+    assert metrics["max_drawdown_pct"] == pytest.approx(10.0)
 
 
 def test_yearly_figures_use_the_whole_tested_period():
@@ -104,8 +134,22 @@ def test_yearly_figures_use_the_whole_tested_period():
     bars = bars_from(100 * np.exp(np.cumsum(rng.normal(0, 0.001, 3_000))))
     signals = {anchor: 0.01 for anchor in range(100, 2_900, 50)}
     metrics = _trade({"theta": signals}, bars, first_bar=101, last_bar=2_999).by_method["theta"]["metrics"]
-    assert metrics["annualization_method"] == "evaluation_duration"
     assert metrics["evaluation_bars"] == 2_899
+    assert metrics["trades_per_year"] == pytest.approx(56 / metrics["evaluation_years"])
+
+
+def test_many_methods_that_guess_rarely_look_good_or_bad(monkeypatch):
+    """Judged alone, one of eight methods was called positive in 19% of such tests, and one negative in 17%."""
+    monkeypatch.setattr("gc.collect", lambda *_args: 0)  # The correction starts it every time.
+    found = {"positive": 0, "negative": 0}
+    for seed in range(150):
+        rng = np.random.default_rng(seed)
+        bars = bars_from(100 * np.exp(np.cumsum(rng.normal(0, 0.002, 602))))
+        guesses = {f"m{number}": {anchor: rng.choice((-1.0, 1.0)) for anchor in range(0, 600, 12)} for number in range(8)}
+        results = _trade(guesses, bars, horizon=12, last_bar=600).by_method.values()
+        for verdict in found:
+            found[verdict] += any(result["evidence"]["classification"] == verdict for result in results)
+    assert max(found.values()) / 150 <= 0.04
 
 
 def test_the_rule_is_described_in_plain_words():
@@ -115,3 +159,11 @@ def test_the_rule_is_described_in_plain_words():
     )
     assert "by more than 0.5%" in trade_rule(12, 0.005)
     assert "after one bar" in trade_rule(1, 0.0)
+    at_cost = trade_rule(12, 0.0000617, at_cost=True)
+    assert "above the last close by more than 0.00617%, sell" in at_cost
+    # The trades that are left can cost another amount on average, which cost_model shows.
+    assert at_cost.endswith("Trading every forecast would cost that much on average, so smaller moves cannot pay.")
+    # If nobody knows the spread, the results are withheld, but the rule is still the same.
+    assert "by more than a trade costs" in trade_rule(12, None, at_cost=True)
+    # A broker can pay more interest than a trade costs.
+    assert trade_rule(12, 0.0, at_cost=True) == trade_rule(12, 0.0)

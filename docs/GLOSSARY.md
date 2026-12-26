@@ -550,7 +550,9 @@ Whatever you choose, the verdict of the search rests on `ev`.
 
 **Formula:** `MAE = average(|actual - predicted|)`
 
-**Example:** MAE = 0.0015 means forecasts are off by 0.15% on average.
+**Example:** The MAE has the unit of what is forecast. For returns, 0.0015 means that forecasts are off
+by 0.15% on average. For prices, as `avg_mae` in a [backtest](forecast/BACKTESTING.md), it means 15
+[pips](#pip) on EURUSD, and next to nothing on USDJPY.
 
 **Interpretation:**
 - Lower is better
@@ -593,8 +595,9 @@ the forecast named: above or below.
 **Example:** a method made 3% smaller errors, with a p-value of 0.30. If it were no better
 than the other one, luck would still give such a lead in 30% of tests. That proves nothing.
 
-**In mtdata:** a method or a setting is called better only up to a p-value of 0.05. The more of
-them you compare, the more likely one of them is lucky, so the p-value is raised for their number.
+**In mtdata:** a forecast method or a setting is called better only up to a p-value of 0.05, and a
+[trading rule](STRATEGY_TESTING.md#was-it-skill-or-luck) positive only up to 0.025. The more of them you
+compare, the more likely one of them is lucky, so the p-value is raised for their number.
 
 ---
 

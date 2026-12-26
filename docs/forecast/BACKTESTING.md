@@ -45,23 +45,24 @@ your test, and it is named.
 **`ranked_methods` has one row for each method**, with the smallest error first. A typical
 answer for EURUSD on H1 (one-hour) bars, with the most important columns:
 
-| `method` | `error_vs_benchmark_pct` | `verdict` | `avg_directional_accuracy` | `avg_return_per_trade_pct` |
-|----------|------|------|------|------|
-| theta | −1.06 | no_clear_difference | 0.64 (0.50 to 0.76) | +0.048 |
-| ensemble | −0.41 | no_clear_difference | 0.64 (0.50 to 0.76) | +0.048 |
-| ses | +0.01 | no_clear_difference | 0.44 (0.31 to 0.58) | −0.029 |
+| `method` | `error_vs_benchmark_pct` | `verdict` | `avg_directional_accuracy` | `forecasts_not_traded` | `avg_return_per_trade_pct` |
+|----------|------|------|------|------|------|
+| theta | −0.99 | no_clear_difference | 0.58 (0.44 to 0.71) | 0 | +0.041 |
+| ensemble | −0.38 | no_clear_difference | 0.58 (0.44 to 0.71) | 26 | |
+| ses | +0.02 | no_clear_difference | 0.46 (0.33 to 0.60) | 50 | |
 
-Theta looks good here: smaller errors, 64% right directions and a profit. But its `p_value` was
-0.29, so luck gives such a lead more than once in four tests. The verdict tells you that.
+Theta looks good here: smaller errors, 58% right directions and a profit. But its `p_value` was
+0.33, so luck gives such a lead in one of three tests. The verdict tells you that.
 
 | Column | Meaning |
 |--------|---------|
 | `error_vs_benchmark_pct` | How much larger the errors were than those of the simplest possible forecast: the price stays at the last close. Negative is better. |
 | `verdict` | `better` or `worse` than the simplest forecast, or `no_clear_difference` if the test cannot tell |
-| `p_value` | The chance of such a lead if the method were no better. It is raised for the number of methods you tried, because one of many always looks good. |
+| `p_value` | The chance of such a lead if the method were no better. It is raised for the number of methods you tried, because one of many always looks good. A `worse` method has none. |
 | `avg_directional_accuracy` | Share of forecasts that got the direction right. Guessing gets half of them right. |
-| `directional_accuracy_low_95`, `…_high_95` | The range that this many forecasts leave open. If it includes 0.5, guessing explains the result. |
-| `avg_return_per_trade_pct` | Average result of trading each forecast, [after costs](#would-trading-on-it-have-paid) |
+| `directional_accuracy_low_95`, `…_high_95` | The range that this many forecasts leave open. If it includes 0.5, guessing explains the result. If you test many methods, one of them lies above 0.5 by luck: with eight that only guess, in every fourth test. |
+| `forecasts_not_traded` | Forecasts that expect less than a trade costs, [so they are not traded](#would-trading-on-it-have-paid) |
+| `avg_return_per_trade_pct` | Average result of trading the others, after costs. It is left out if there were fewer than 30 trades. |
 | `avg_rmse`, `avg_mae` | The errors themselves, in the unit of the price |
 | `successful_tests`, `status` | Methods that missed a test point are `partial` and get no rank, because the others had a harder task |
 | `training_bars` | How many bars each forecast learned from |
@@ -87,10 +88,15 @@ So use at least 50 test points, and follow the `recommendation` instead of the f
 
 ## Would trading on it have paid?
 
-The test also trades each forecast. `trade_rule` says how, for example:
+The test also trades the forecasts. `trade_rule` says how, for example:
 
-> Buy at the next bar's open if the forecast ends above the last close, sell if it ends
-> below, and close the trade after 12 bars.
+> Buy at the next bar's open if the forecast ends above the last close by more than 0.0062%,
+> sell if it ends below by more than 0.0062%, and close the trade after 12 bars. Trading every
+> forecast would cost that much on average, so smaller moves cannot pay.
+
+Nearly half of the forecasts of the default methods expect less than that, and nine of ten of
+`ses`. `forecasts_not_traded` counts them. To choose the smallest move yourself, set
+`--trade-threshold 0.001` for 0.1%, or 0 to trade every forecast.
 
 Every trade pays what it would have cost at your broker: the real spread at that moment,
 slippage, your usual commission and overnight financing.
@@ -103,8 +109,7 @@ how to change them. `cost_model` in the answer lists what was charged.
 - `negative`: it lost more than chance explains.
 - `inconclusive`: it could be luck, or there were fewer than 30 trades.
 
-Many forecasts expect only a tiny move, and trading them costs more than they can earn. To
-trade only forecasts of more than 0.1%, add `--trade-threshold 0.001`.
+The more methods you test at once, the clearer a result has to be.
 
 There is no stop loss in these trades. To test targets and stops, use
 [`strategy_validate`](../STRATEGY_TESTING.md#fixed-targets-and-stops) or the
@@ -126,15 +131,16 @@ There is no stop loss in these trades. To test targets and stops, use
 | forecast how far the price moves, not where | [`--quantity volatility`](#volatility) |
 
 `--start` is the first bar to forecast. The methods learn from the bars before it, and the
-test points are spread over the whole period.
+test points are spread over the whole period. If your broker has too few bars before it, the
+test begins later, and a warning says so.
 
 ### What is chosen for you
 
 | Setting | Automatic choice |
 |---------|------------------|
 | `--methods` | `ensemble`, `theta` and `ses` for prices, `ensemble` and `theta` for returns, `adaptive` and `ewma` for volatility |
-| `--steps` | 50 test points. 10 if a method needs about half a second or more per forecast, such as `sf_autoarima`, with a warning. Fewer if the history is too short, also with a warning. |
-| `--spacing` | As many bars as the horizon, so that no bar is forecast twice |
+| `--steps` | 50 test points, or more, but fewer than 100, to cover the whole period after `--start`. 10 if a method needs about half a second or more per forecast, such as `sf_autoarima`, with a warning. Fewer if the history is too short, also with a warning. |
+| `--spacing` | A few bars more than the horizon, so that no bar is forecast twice and the tests start at all hours of the day |
 | `--lookback` | The history that a live forecast with the method would use |
 | Costs | The real ones of your broker |
 
@@ -178,6 +184,12 @@ forecast ends with the newest completed bar, or at `--end`. The others lie `--sp
 apart before it. `analysis_time_window` shows the first and last anchor and the first and
 last forecast bar. All times are the UTC opening times of bars.
 
+With 12 hourly bars from one test point to the next, all tests would start at the same two
+hours of the day. That matters, because spreads are widest right after the broker's midnight:
+on EURUSD, the same test was charged between 0 and 1.5 basis points per trade, depending on
+the hour at which it was run. So the automatic distance is 13 bars there, and the tests
+move through the whole day. `backtest_plan.starts_at_hours_utc` lists the hours.
+
 ### Exact test points
 
 Researchers who have to repeat a fixed list of moments can pass 1 to 200 of them, oldest
@@ -191,11 +203,12 @@ Each value is the opening time of the last bar that the forecast may see. A bar 
 at 00:00 on H1 is complete at 01:00, so the forecast is made then, and the trade starts at
 the next bar's open.
 
+To repeat a test, take the values of `anchor` from its answer with `--detail full`.
+
 `--steps`, `--spacing` and `--start` have no effect with `--anchors`. The test never
 replaces a missing bar by a neighbour. If a bar is missing, a forecast window is incomplete,
-two windows overlap, or the following bars are not those that a live forecast would name, the
-whole test is refused before any forecast. The answer then lists each problem in
-`anchor_resolution_issues`.
+or two windows overlap, the whole test is refused before any forecast. The answer then lists
+each problem in `anchor_resolution_issues`.
 
 ### Returns instead of prices
 

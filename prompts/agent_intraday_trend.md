@@ -71,7 +71,9 @@ At boot, reconnect, broker-day change, or contract/ownership uncertainty:
    cases, so it gives no permission by itself.
 7. Run `strategy_backtest` with `strategy="ema_cross"`, `timeframe="M15"`, at
    least 2000 bars, and its default costs. Apply the shared
-   minimum sample, net return, profit factor, and metric gates.
+   minimum sample, net return, profit factor, and metric gates. It checks for
+   excessive costs and proves no edge. After a failed check, a new day alone is
+   no reason to repeat it.
 8. Use `forecast_backtest_run` only if a forecast will be part of daily
    decision support. Select methods from `forecast_list_methods`, and use one
    for direction only if `recommendation.beats_benchmark` is true. Never choose

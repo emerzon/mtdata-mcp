@@ -18,9 +18,15 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from ..services.data_service import NoHistory, history_with_warmup, too_many_bars
+from ..services.data_service import (
+    NoHistory,
+    history_with_warmup,
+    note_late_start,
+    too_many_bars,
+)
 from ..services.data_service.query import _parse_fetch_datetime_arg
 from ..shared.constants import (
+    LONGEST_CLOSURE_SECONDS,
     MAX_BARS_PER_READ,
     MAX_HISTORY_BARS,
     TIMEFRAME_MAP,
@@ -31,6 +37,8 @@ from ..utils.coercion import finite_real
 from ..utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
 from ..utils.time import bar_close_epoch, format_epoch_utc
 from .backtest_anchors import (
+    MOST_EXTRA_SPACING,
+    bars_of_a_day,
     find_explicit_anchors,
     read_explicit_anchors,
     rolling_anchors,
@@ -73,8 +81,7 @@ Wanted = Tuple[str, Params]
 DEFAULT_STEPS = 50
 # For methods that need about half a second or more per forecast.
 DEFAULT_SLOW_STEPS = 10
-# Longer than any market stays closed.
-_LONGEST_CLOSURE = 10 * 86_400
+_FOUR_WEEKS = 28 * 86_400
 _VOLATILITY_BENCHMARK: Wanted = (str(BENCHMARKS["volatility"]["method"]), {})
 # What a price forecast says about its model and its history.
 _FORECAST_NOTES = ("params_used", "history_sample_ok", "recommended_history_bars")
@@ -269,9 +276,16 @@ def _load_history(setup: BacktestSetup, training: int) -> History:
                 raise too_many_bars("The period from the first to the last test point has")
             _note_the_start(bars, len(bars) < wanted)
         else:
-            count = ((setup.steps or setup.default_steps) - 1) * (setup.spacing or horizon) + horizon
+            most = horizon + (MOST_EXTRA_SPACING if TIMEFRAME_SECONDS[setup.timeframe] < 86_400 else 0)
+            count = ((setup.steps or setup.default_steps) - 1) * (setup.spacing or most) + horizon
             bars, first = history_with_warmup(fetch, count, training, start=setup.start, end=setup.end)
             _note_the_start(bars, first < training)
+            note_late_start(bars, setup.start, setup.timeframe)
+            if setup.start and first < fewest:
+                note = (
+                    f"The first {fewest - first} bars of the period are only learned from, because the broker has no earlier bars."
+                )
+                bars.attrs["warnings"] = [*bars.attrs.get("warnings", ()), note]
     except (NoHistory, RuntimeError) as exc:
         raise BacktestRefused({"error": str(exc), "error_code": "history_unavailable"}) from exc
 
@@ -279,29 +293,34 @@ def _load_history(setup: BacktestSetup, training: int) -> History:
     if setup.anchors is not None:
         times = bars["time"].to_numpy(dtype=float) if len(bars) else np.empty(0)
         anchors = find_explicit_anchors(
-            *setup.anchors, times, horizon=horizon, timeframe=setup.timeframe, symbol=setup.symbol, fewest_bars=fewest,
+            *setup.anchors, times, horizon=horizon, fewest_bars=fewest,
         )
     else:
         anchors, spacing = rolling_anchors(
             max(first, fewest) - 1, len(bars) - 1 - horizon, horizon=horizon, steps=setup.steps,
             spacing=setup.spacing, default_steps=setup.default_steps, fill=setup.start is not None,
+            bars_per_day=bars_of_a_day(bars["time"], setup.timeframe),
         )
+        if setup.start is None and (unused := anchors[0] + 1 - training) > 0:
+            attrs = bars.attrs
+            bars, anchors = bars.iloc[unused:].reset_index(drop=True), [anchor - unused for anchor in anchors]
+            bars.attrs = attrs
     return History(bars, anchors, spacing, horizon, setup.timeframe)
 
 
-def _note_the_start(bars: pd.DataFrame, fewer: bool) -> None:
-    """Remember if MT5 returned fewer bars than wanted, so that no forecast asks for them again.
+def _note_the_start(bars: pd.DataFrame, complete: bool) -> None:
+    """Remember if these are all bars that MT5 has or that anybody needs, so that no forecast asks for older ones.
 
     If the newest bars are missing, it is still loading, and there may be more.
     """
-    bars.attrs["no_older_bars"] = fewer and bars.attrs.get("newest_bars_missing") != "many"
+    bars.attrs["no_older_bars"] = complete and bars.attrs.get("newest_bars_missing") != "many"
 
 
 def _span_of_anchors(setup: BacktestSetup, epochs: List[float]) -> Tuple[int, Optional[str]]:
     """Most bars from the first wanted test point to the end of the last horizon, and that end."""
     seconds = TIMEFRAME_SECONDS[setup.timeframe]
     # A market can close for days, and stocks trade for only a few hours of the day.
-    until = min(max(epochs) + 6 * (setup.horizon + 1) * seconds + _LONGEST_CLOSURE, time.time())
+    until = min(max(epochs) + 6 * (setup.horizon + 1) * seconds + LONGEST_CLOSURE_SECONDS, time.time())
     end = format_epoch_utc(until)
     if setup.end:
         bound, problem = _parse_fetch_datetime_arg(setup.end, timeframe=setup.timeframe, end_bound=True)
@@ -476,23 +495,43 @@ def _volatility_frames(setup: BacktestSetup, history: History, needed: Mapping[s
     for timeframe, count in needed.items():
         if timeframe == setup.timeframe:
             continue
-        count += int((last - first) // TIMEFRAME_SECONDS[timeframe]) + 2
-        if count > MAX_BARS_PER_READ:
+        # The count is that of a market that never closes, so it tells how far back the first forecast reaches.
+        start = first - count * TIMEFRAME_SECONDS[timeframe]
+        try:
+            bars = _short_bars(setup.symbol, timeframe, start, last)
+        except NoHistory:
+            bars = history.bars.iloc[:0]  # The forecasts then say so, and nobody asks again.
+        except RuntimeError:
+            continue  # Every forecast then loads its own bars and reports what is wrong.
+        if bars is None:
             raise BacktestRefused({
                 "error": (
-                    f"The test needs {count:,} {timeframe} bars for har_rv, but mtdata loads at most {MAX_BARS_PER_READ:,} at "
-                    "once, because the terminal answers no program while it downloads old ones."
+                    f"The test needs more than {MAX_BARS_PER_READ:,} {timeframe} bars for har_rv, from "
+                    f"{format_epoch_utc(start)[:10]} to {format_epoch_utc(last)[:10]}. mtdata loads at most that many, because "
+                    "the terminal answers no program while it downloads old ones."
                 ),
                 "error_code": "history_request_too_large",
                 # Tuning always tries the default settings, too.
                 "remediation": "Use fewer steps or a smaller spacing. In a backtest, a longer rv_timeframe for har_rv helps, too.",
             })
-        try:
-            frames[timeframe] = _fetch_history(setup.symbol, timeframe, count, end=format_epoch_utc(last))
-        except (NoHistory, RuntimeError):
-            continue  # every forecast then loads its own bars and reports what is wrong
-        _note_the_start(frames[timeframe], len(frames[timeframe]) < count)
+        _note_the_start(bars, True)
+        frames[timeframe] = bars
     return frames
+
+
+def _short_bars(symbol: str, timeframe: str, start: float, end: float) -> Optional[pd.DataFrame]:
+    """Read the bars that HAR-RV measures with, or None if there are too many of them."""
+    def read(since: float) -> pd.DataFrame:
+        return _fetch_history(
+            symbol, timeframe, MAX_BARS_PER_READ, start=format_epoch_utc(since), end=format_epoch_utc(end), range_selection="first_n",
+        )
+
+    count = (end - start) / TIMEFRAME_SECONDS[timeframe]
+    if count > MAX_BARS_PER_READ:
+        # Markets close at night and on weekends. The last weeks tell how many bars the whole period really has.
+        count = len(read(end - _FOUR_WEEKS)) * (end - start) / _FOUR_WEEKS
+    bars = read(start) if count <= MAX_BARS_PER_READ else None
+    return None if bars is None or len(bars) == MAX_BARS_PER_READ else bars
 
 
 def automatic_steps_warnings(setup: BacktestSetup, history: History) -> List[str]:
@@ -501,8 +540,9 @@ def automatic_steps_warnings(setup: BacktestSetup, history: History) -> List[str
         return []
     count = len(history.anchors)
     if count < setup.default_steps:
-        where = "into the test period" if setup.start else "into the available history"
-        return [f"Only {count} test points fit {where}. More of them would give a clearer result."]
+        where = "test period" if setup.start else "available history"
+        fit = "one test point fits" if count == 1 else f"{count} test points, {history.spacing} bars apart, fit"
+        return [f"Only {fit} into the {where}. More of them would give a clearer result."]
     if setup.slow_methods:
         return [
             f"Only {count} test points were used, because {', '.join(setup.slow_methods)} takes long. "

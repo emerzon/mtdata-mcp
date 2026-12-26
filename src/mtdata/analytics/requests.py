@@ -46,7 +46,11 @@ from mtdata.utils.coercion import (
     parse_mt5_uint64,
 )
 from mtdata.utils.time import MAX_TRADING_MINUTES_BACK, lies_in_the_future
-from mtdata.utils.utils import _parse_end_datetime, _parse_start_datetime
+from mtdata.utils.utils import (
+    _parse_end_datetime,
+    _parse_start_datetime,
+    validate_historical_range,
+)
 
 
 def _require_finite_real(value: Any) -> float:
@@ -206,6 +210,18 @@ class _ReversalParams(_MovingAverageParams):
     max_hold_bars: Optional[StrictInt] = Field(None, ge=1)
 
 
+# Rules without _event hold a position as long as their signal, like those of strategy_backtest. The others enter once,
+# when the signal begins, and leave at the barrier.
+StrategyName = Literal[
+    "sma_cross",
+    "ema_cross",
+    "rsi_reversion",
+    "sma_cross_event",
+    "ema_cross_event",
+    "rsi_reversion_event",
+]
+
+
 class _RsiParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
     rsi_length: StrictInt = Field(14, ge=1)
@@ -219,19 +235,25 @@ class _RsiParams(BaseModel):
         return self
 
 
+class _RsiReversalParams(_RsiParams):
+    max_hold_bars: Optional[StrictInt] = Field(None, ge=1)
+
+
+_STRATEGY_PARAMS = {
+    "sma_cross": _ReversalParams,
+    "ema_cross": _ReversalParams,
+    "rsi_reversion": _RsiReversalParams,
+    "sma_cross_event": _MovingAverageParams,
+    "ema_cross_event": _MovingAverageParams,
+    "rsi_reversion_event": _RsiParams,
+}
+
+
 class StrategyCandidate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str
     type: Literal["builtin_strategy", "forecast_threshold"]
-    strategy: Optional[
-        Literal[
-            "sma_cross",
-            "ema_cross",
-            "rsi_reversion",
-            "sma_cross_event",
-            "ema_cross_event",
-        ]
-    ] = None
+    strategy: Optional[StrategyName] = None
     method: Optional[str] = None
     params: Dict[str, Any] = Field(default_factory=dict)
     horizon: Optional[Annotated[int, Field(ge=1, le=200), BeforeValidator(exact_integer)]] = Field(
@@ -272,13 +294,16 @@ class StrategyCandidate(BaseModel):
             raise ValueError("builtin_strategy candidates require strategy")
         if self.type == "forecast_threshold" and not str(self.method or "").strip():
             raise ValueError("forecast_threshold candidates require method")
-        if self.type == "builtin_strategy":
-            contract = (
-                _RsiParams if self.strategy == "rsi_reversion"
-                else _ReversalParams if self.strategy in {"sma_cross", "ema_cross"}
-                else _MovingAverageParams
+        # Some clients send all defaults, so only other values were meant to change something.
+        of_others = ("strategy",) if self.type == "forecast_threshold" else ("method", "horizon", "long_above", "short_below")
+        if ignored := [name for name in of_others if getattr(self, name) != type(self).model_fields[name].default]:
+            advice = (
+                ". How long a trade lasts is set by barrier.horizon for _event strategies, and by params.max_hold_bars "
+                "for the others" if "horizon" in ignored else ""
             )
-            self.params = contract.model_validate(self.params).model_dump(exclude_unset=True)
+            raise ValueError(f"{', '.join(ignored)} would have no effect on a {self.type} candidate{advice}")
+        if self.strategy is not None:
+            self.params = _STRATEGY_PARAMS[self.strategy].model_validate(self.params).model_dump(exclude_unset=True)
         if self.short_below > self.long_above:
             raise ValueError("short_below must be <= long_above")
         return self
@@ -291,16 +316,16 @@ class BarrierSpec(BaseModel):
         None,
         description=(
             "Take-profit distance in percent of the entry price. Omit it to use one typical "
-            "move over the horizon, measured on the bars before each trade. Not allowed for "
-            "sma_cross and ema_cross, which exit when the signal reverses."
+            "move over the horizon, measured on the bars before each trade. For forecasts and "
+            "_event strategies. The others leave when their signal ends."
         ),
     )
     sl_pct: Optional[_PositiveReal] = Field(
         None,
         description=(
             "Stop-loss distance in percent of the entry price. Omit it to use one typical "
-            "move over the horizon, measured on the bars before each trade. Not allowed for "
-            "sma_cross and ema_cross, which exit when the signal reverses."
+            "move over the horizon, measured on the bars before each trade. For forecasts and "
+            "_event strategies. The others leave when their signal ends."
         ),
     )
     same_bar_policy: Literal["sl_first", "tp_first", "neutral"] = "sl_first"
@@ -320,7 +345,7 @@ _REMOVED_VALIDATION_FIELDS = {
     ),
     **dict.fromkeys(
         ("bootstrap_samples", "seed"),
-        "the confidence interval comes from a t distribution instead of random resampling",
+        "the confidence interval is calculated instead of drawn at random",
     ),
 }
 
@@ -342,19 +367,12 @@ class StrategyValidateRequest(BaseModel):
     )
     end: Optional[str] = Field(None, description="End of the test period (UTC).")
     candidates: List[StrategyCandidate] = Field(default_factory=list, max_length=10)
-    strategy: Optional[
-        Literal[
-            "sma_cross",
-            "ema_cross",
-            "rsi_reversion",
-            "sma_cross_event",
-            "ema_cross_event",
-        ]
-    ] = Field(
+    strategy: Optional[StrategyName] = Field(
         None,
         description=(
-            "Single built-in strategy shortcut. Use candidates instead for "
-            "parameterized or mixed validation sets."
+            "One built-in strategy with its default settings. sma_cross, ema_cross and rsi_reversion are those of "
+            "strategy_backtest. With _event, they enter when the signal begins and leave at the barrier. Use candidates "
+            "for other settings, or to compare several."
         ),
     )
     n_splits: _Count = Field(
@@ -371,7 +389,15 @@ class StrategyValidateRequest(BaseModel):
     slippage_bps: SlippageBps = DEFAULT_SLIPPAGE_BPS
     commission_bps_per_side: CommissionBps = None
     include_financing: IncludeFinancing = True
-    significance_alpha: _Real = Field(0.05, gt=0.0, lt=0.5)
+    significance_alpha: _Real = Field(
+        0.025,
+        gt=0.0,
+        lt=0.5,
+        description=(
+            "Largest chance of calling a worthless rule positive, for all candidates together. The more of them are "
+            "tried, the clearer each result has to be."
+        ),
+    )
     min_positive_fold_share: _Real = Field(
         0.8,
         ge=0.0,
@@ -397,7 +423,8 @@ class StrategyValidateRequest(BaseModel):
 
     @model_validator(mode="after")
     def _window(self) -> "StrategyValidateRequest":
-        _validate_ordered_utc_window(self.start, self.end, allow_open=True)
+        if problem := validate_historical_range(self.start, self.end):
+            raise ValueError(problem["error"])
         if self.strategy is not None and self.candidates:
             raise ValueError("strategy and candidates cannot be combined")
         if self.strategy is not None:

@@ -10,11 +10,15 @@ from __future__ import annotations
 from typing import Any, Dict, List, Literal, Optional
 
 from ..analytics.trade_performance import reported_units
-from ..shared.constants import DEFAULT_FORECAST_METHOD, DEFAULT_SLIPPAGE_BPS
+from ..shared.constants import (
+    DEFAULT_FORECAST_METHOD,
+    DEFAULT_SLIPPAGE_BPS,
+    TIMEFRAME_SECONDS,
+)
 from ..shared.output_contract import normalize_output_verbosity_detail
 from ..shared.schema import DenoiseSpec, DetailLiteral, TimeframeLiteral
 from ..utils.coercion import finite_real, round_significant
-from .backtest_anchors import ANCHOR_RESOLUTION, TARGET_RESOLUTION
+from .backtest_anchors import ANCHOR_RESOLUTION
 from .backtest_engine import (
     BacktestSetup,
     History,
@@ -76,7 +80,7 @@ def forecast_backtest(
     spread_bps: Optional[float] = None,
     commission_bps_per_side: Optional[float] = None,
     include_financing: bool = True,
-    trade_threshold: float = 0.0,
+    trade_threshold: Optional[float] = None,
     detail: DetailLiteral = "compact",
     *,
     simulate_trades: bool = True,
@@ -90,8 +94,8 @@ def forecast_backtest(
     ``params_per_method`` replace them.
     """
     try:
-        threshold = finite_real(trade_threshold)
-        if threshold is None or threshold < 0:
+        threshold = None if trade_threshold is None else finite_real(trade_threshold)
+        if trade_threshold is not None and (threshold is None or threshold < 0):
             raise BacktestRefused({"error": "trade_threshold must be a finite number that is not negative."})
         setup = read_setup(
             symbol, timeframe, horizon, quantity, methods or DEFAULT_METHODS[quantity],
@@ -120,7 +124,7 @@ def forecast_backtest(
     if not anchors:
         settings.update(steps=steps, spacing=spacing)
     return _answer(
-        setup, history, runs, benchmark, trading, threshold,
+        setup, history, runs, benchmark, trading, at_cost=threshold is None,
         automatic=[name for name, value in settings.items() if not value],
         full=normalize_output_verbosity_detail(detail, default="compact") == "full",
     )
@@ -132,8 +136,8 @@ def _answer(
     runs: Dict[str, MethodRun],
     benchmark: MethodRun,
     trading: Optional[TradingResults],
-    threshold: float,
     *,
+    at_cost: bool,
     automatic: List[str],
     full: bool,
 ) -> Dict[str, Any]:
@@ -151,9 +155,7 @@ def _answer(
     }
     reference = benchmark.summary(quantity)
     if answer["success"]:
-        answer["recommendation"] = recommend(
-            quantity, [row for row in ranked if row["status"] == "complete"], reference["successful_tests"],
-        )
+        answer["recommendation"] = recommend(quantity, ranked, reference["successful_tests"])
     else:
         method, result = next(iter(results.items()))
         answer["error"] = f"No method made a usable forecast. {method}: {result.get('error')}"
@@ -179,7 +181,7 @@ def _answer(
         *history.bars.attrs.get("warnings", ()), *setup.warnings, *automatic_steps_warnings(setup, history), *run_warnings(runs),
     ]
     if trading is not None:
-        answer["trade_rule"] = trade_rule(setup.horizon, threshold)
+        answer["trade_rule"] = trade_rule(setup.horizon, trading.threshold, at_cost=at_cost)
         if trading.cost_model is not None:
             answer.update(cost_quality=trading.cost_quality, cost_model=trading.cost_model)
         warnings.extend(trading.warnings)
@@ -228,9 +230,13 @@ def _plan(setup: BacktestSetup, history: History, automatic: List[str]) -> Dict[
     }
     if setup.anchors is not None:
         plan["resolved_anchors"] = [history.label(anchor) for anchor in history.anchors]
-        plan.update(anchor_resolution=ANCHOR_RESOLUTION, target_resolution=TARGET_RESOLUTION)
+        plan["anchor_resolution"] = ANCHOR_RESOLUTION
     elif len(history.anchors) > 1:
         plan["spacing_bars"] = history.spacing
+    if TIMEFRAME_SECONDS[setup.timeframe] < 86_400:
+        # Spreads and the size of moves depend on the hour.
+        starts = history.times[[anchor + 1 for anchor in history.anchors]]
+        plan["starts_at_hours_utc"] = sorted({int(start) // 3_600 % 24 for start in starts})
     if automatic:
         plan["chosen_automatically"] = automatic
     return plan

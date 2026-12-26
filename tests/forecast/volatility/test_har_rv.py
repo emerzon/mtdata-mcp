@@ -61,6 +61,25 @@ def test_a_history_that_is_too_short_for_the_days_is_disclosed(minutes, market):
     assert "warnings" not in market.forecast(horizon=2, method="har_rv", start="2024-02-01")
 
 
+@pytest.mark.parametrize("asked", [{}, {"as_of": "2024-09-02T10:00Z"}, {"end": "2024-09-02T10:00Z"}])
+def test_a_stock_is_asked_for_the_days_and_not_for_so_many_bars(asked):
+    """Half a year of a market that never closes has as many five-minute bars as 2.7 years of a stock."""
+    history = PriceHistory(250, session=(14, 21), weekends=False)
+    result = history.forecast(horizon=3, method="har_rv", symbol="TSLA.NAS", **asked)
+    assert result["success"] is True, result
+    longest = history.calls[1]
+    assert longest["timeframe"] == "M5"
+    newest = datetime.fromisoformat(result["data_window"]["end"])
+    assert (newest - datetime.fromisoformat(longest["start"])).days == 180
+
+
+def test_a_start_and_the_days_both_limit_what_is_loaded(market):
+    for start, first in (("2024-03-10", "2024-03-10T00:00:00Z"), ("2024-01-02", "2024-02-29T23:55:00Z")):
+        market.calls.clear()
+        market.forecast(horizon=2, method="har_rv", start=start, params={"days": 40})
+        assert market.calls[1]["start"] == first
+
+
 def test_answer_describes_the_short_bars_and_the_mix(market):
     result = market.forecast("H1", 6, "har_rv")
     used = result["params_used"]

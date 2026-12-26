@@ -15,6 +15,7 @@ from ..services.data_service import (
     fetch_history_frame,
     fetch_tick_frame,
     history_with_warmup,
+    note_late_start,
 )
 from ..utils.coercion import round_significant
 from ..utils.mt5 import broker_now
@@ -213,6 +214,8 @@ def _rates_with_warmup(
     end: Optional[str] = None,
 ) -> Tuple[pd.DataFrame, int]:
     """Load bars to evaluate and up to ``warmup`` bars before them."""
-    return history_with_warmup(
+    bars, first = history_with_warmup(
         partial(_rates, gateway, symbol, timeframe), count, warmup, start=start, end=end,
     )
+    note_late_start(bars, start, timeframe)
+    return bars, first

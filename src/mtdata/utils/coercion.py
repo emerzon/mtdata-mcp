@@ -265,6 +265,15 @@ def round_significant(value: float, digits: int = 6) -> float:
     return float(f"{value:.{digits}g}")
 
 
+def round_figures(value: Any, digits: int = 4) -> Any:
+    """Round all numbers of an answer to significant digits. More than four would only look exact."""
+    if isinstance(value, dict):
+        return {key: round_figures(item, digits) for key, item in value.items()}
+    if isinstance(value, list):
+        return [round_figures(item, digits) for item in value]
+    return round_significant(value, digits) if isinstance(value, float) else value
+
+
 def round_finite(
     value: Any,
     digits: int,

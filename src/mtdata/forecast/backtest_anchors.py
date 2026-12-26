@@ -14,11 +14,13 @@ import numpy as np
 
 from ..shared.constants import TIMEFRAME_SECONDS
 from ..utils.time import format_epoch_utc, parse_iso_utc
-from .common import next_times_from_last, trades_on_weekends
+from .common import observed_bars_per_session
 from .exceptions import BacktestRefused
 
 ANCHOR_RESOLUTION = "exact_bar_open"
-TARGET_RESOLUTION = "forecast_calendar_projection_exact"
+# How much further apart than the horizon automatic test points can be. The number of bars in a day has at most four
+# different prime factors, and one of ten numbers in a row is divisible by none of them.
+MOST_EXTRA_SPACING = 9
 
 
 def _unresolved(
@@ -26,9 +28,8 @@ def _unresolved(
 ) -> BacktestRefused:
     return BacktestRefused({
         "error": (
-            "Explicit backtest anchors did not resolve to complete, "
-            "calendar-aligned, non-overlapping validation windows; no model "
-            "fits were run."
+            "Some of these test points cannot be used, so no forecasts were made. anchor_resolution_issues says why for "
+            "each of them."
         ),
         "error_code": "forecast_backtest_anchor_resolution_failed",
         "anchor_resolution": ANCHOR_RESOLUTION,
@@ -36,9 +37,8 @@ def _unresolved(
         "resolved_anchors": resolved,
         "anchor_resolution_issues": issues,
         "remediation": (
-            "Use exact closed-candle bar-open timestamps, include enough prior "
-            "history and the complete calendar-projected future horizon, and "
-            "keep validation windows non-overlapping."
+            "Use the exact opening times of closed bars, at least one horizon apart, with enough bars before the first one "
+            "and a whole horizon of bars after the last one."
         ),
     })
 
@@ -79,14 +79,11 @@ def find_explicit_anchors(
     times: np.ndarray,
     *,
     horizon: int,
-    timeframe: str,
-    symbol: str,
     fewest_bars: int,
 ) -> List[int]:
     """Find the bars that opened at the wanted times, oldest first.
 
-    Each needs enough bars before it, and all bars of the horizon after it at the
-    times that a live forecast would have named.
+    Each needs enough bars before it, and a whole horizon of bars after it.
     """
     found: List[Tuple[int, str]] = []
     issues: List[Dict[str, Any]] = []
@@ -108,16 +105,13 @@ def find_explicit_anchors(
                 "available_history_bars": index + 1,
                 "required_history_bars": fewest_bars,
             })
-        following = times[index + 1:index + 1 + horizon]
-        if len(following) < horizon:
+        if (following := len(times) - index - 1) < horizon:
             issues.append({
                 **named,
                 "reason": "incomplete_horizon",
-                "available_target_bars": len(following),
+                "available_target_bars": following,
                 "required_target_bars": horizon,
             })
-        elif mismatch := _target_mismatch(times[:index + 1], following, timeframe, symbol):
-            issues.append({**named, **mismatch})
 
     found.sort()
     for (previous, before), (current, label) in zip(found, found[1:]):
@@ -131,40 +125,25 @@ def find_explicit_anchors(
     return [index for index, _ in found]
 
 
-def _target_mismatch(
-    history: np.ndarray, following: np.ndarray, timeframe: str, symbol: str
-) -> Optional[Dict[str, Any]]:
-    """Explain where the next bars deviate from the times that a forecast names."""
-    seconds = int(TIMEFRAME_SECONDS[timeframe])
-    expected = next_times_from_last(
-        float(history[-1]),
-        seconds,
-        len(following),
-        skip_weekends=not trades_on_weekends(symbol, history),
-        timeframe=timeframe,
-        symbol=symbol,
-        observed_times=history,
-    )
-    step = next(
-        (
-            step for step, (wanted, seen) in enumerate(zip(expected, following))
-            if not math.isclose(float(wanted), float(seen), rel_tol=0.0, abs_tol=1e-6)
-        ),
-        None if len(expected) == len(following) else len(expected),
-    )
-    if step is None:
-        return None
-    return {
-        "reason": "target_timestamp_mismatch",
-        "target_step": step + 1,
-        "expected_target_timestamp": (
-            format_epoch_utc(float(expected[step]), timespec="seconds") if step < len(expected) else None
-        ),
-        "observed_target_timestamp": format_epoch_utc(float(following[step]), timespec="seconds"),
-        "expected_bar_seconds": seconds,
-        "expected_target_bars": len(expected),
-        "observed_target_bars": len(following),
-    }
+def bars_of_a_day(times: Any, timeframe: str) -> int:
+    """How many bars a usual day has in these times: 24 hours of a currency, and seven of a US stock."""
+    seconds = TIMEFRAME_SECONDS[timeframe]
+    return 1 if seconds >= 86_400 else round(observed_bars_per_session(times) or 86_400 / seconds)
+
+
+def automatic_spacing(least: int, bars_per_day: int, most: int = 0) -> int:
+    """Bars from one test point to the next: ``least`` or a few more, or more than half of a larger ``most``.
+
+    If the number has a common divisor with the bars of a day, the tests begin at a few hours only: 12 hourly bars at two
+    of them. Spreads are widest after the broker's midnight, so the hour of a request then decided what its tests were
+    charged: 0 to 3 basis points on average for EURUSD on H4, and 0.49 to 0.55 with 13 bars.
+    """
+    if most > least:
+        # Not half of it, because that would take twice as many forecasts.
+        choices = range(most, max(least - 1, most // 2), -1)
+    else:
+        choices = range(least, least + MOST_EXTRA_SPACING + 1)
+    return min(choices, key=lambda bars: math.gcd(bars, bars_per_day))  # The first one, if several do as well.
 
 
 def rolling_anchors(
@@ -176,22 +155,26 @@ def rolling_anchors(
     spacing: Optional[int],
     default_steps: int,
     fill: bool,
+    bars_per_day: int = 1,
 ) -> Tuple[List[int], int]:
     """Choose evenly spaced anchors that end at ``last``, and return their distance.
 
     Without ``steps``, there are as many as fit, up to the default. Without
-    ``spacing``, each test starts where the one before it ended, or with ``fill``
-    the tests are spread over all bars from ``first`` on.
+    ``spacing``, tests follow each other closely, or with ``fill`` they are spread
+    over all bars from ``first`` on, which can take more than the default, but not
+    twice as many.
     """
     room = last - first
-    count = steps or default_steps
+    wanted = steps or default_steps
+    spread = fill and spacing is None
     if spacing is None:
-        spacing = max(horizon, room // (count - 1)) if fill and count > 1 else horizon
+        widest = room // (wanted - 1) if spread and wanted > 1 else 0
+        spacing = max(horizon, widest) if spread and steps else automatic_spacing(horizon, bars_per_day, widest)
     fitting = room // spacing + 1 if room >= 0 else 0
     if steps is None:
-        count = min(count, fitting)
-    if not 0 < count <= fitting:
-        missing = -room if steps is None else (count - 1) * spacing - room
+        wanted = fitting if spread else min(wanted, fitting)
+    if not 0 < wanted <= fitting:
+        missing = -room if steps is None else (wanted - 1) * spacing - room
         raise BacktestRefused({
             "error": (
                 f"Not enough closed bars for {steps or 1} test point(s): {missing} more are needed. "
@@ -203,4 +186,4 @@ def rolling_anchors(
             "history_shortfall_bars": missing,
             "remediation": "Move start earlier, or reduce steps, spacing, horizon or lookback.",
         })
-    return list(range(last - (count - 1) * spacing, last + 1, spacing)), spacing
+    return list(range(last - (wanted - 1) * spacing, last + 1, spacing)), spacing

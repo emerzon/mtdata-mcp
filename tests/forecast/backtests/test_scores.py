@@ -88,7 +88,8 @@ def test_a_method_is_better_only_if_the_gain_is_real_and_worth_having():
     assert _verdicts(lucky=(-8.0, 0.2))["lucky"]["verdict"] == "no_clear_difference"
     assert _verdicts(tiny=(-0.5, 0.001))["tiny"]["verdict"] == "no_clear_difference"
     assert _verdicts(unknown=(-8.0, None))["unknown"]["verdict"] == "no_clear_difference"
-    assert _verdicts(bad=(8.0, 0.999))["bad"]["verdict"] == "worse"
+    # The chance of looking so good would be close to 1, which reads like no evidence at all.
+    assert _verdicts(bad=(8.0, 0.999))["bad"] == {"error_vs_benchmark_pct": 8.0, "p_value": None, "verdict": "worse"}
     assert _verdicts(unsure=(8.0, 0.7))["unsure"]["verdict"] == "no_clear_difference"
 
 
@@ -97,24 +98,30 @@ def test_many_tried_methods_need_stronger_evidence():
     rows = _verdicts(one=(-5.0, 0.03), two=(1.0, 0.6), three=(2.0, 0.7))
     assert rows["one"]["verdict"] == "no_clear_difference"
     assert rows["one"]["p_value"] == pytest.approx(0.09)
+    # That holds for bad results, too.
+    assert _verdicts(one=(5.0, 0.97))["one"]["verdict"] == "worse"
+    rows = _verdicts(one=(5.0, 0.97), two=(1.0, 0.6), three=(2.0, 0.7))
+    assert rows["one"]["verdict"] == "no_clear_difference"
 
 
-def test_equally_good_methods_are_rarely_called_better(monkeypatch):
+def test_equally_good_methods_are_rarely_called_better_or_worse(monkeypatch):
     # The correction for several methods starts a garbage collection every time.
     monkeypatch.setattr("gc.collect", lambda *_args: 0)
     rng = np.random.default_rng(5)
-    calls = 0
+    calls = {"better": 0, "worse": 0}
     for _ in range(400):
         # Errors with fat tails, as prices have them. The methods differ only by luck.
         common = np.abs(rng.standard_t(4, 50))
         reference = _losses(common + 0.3 * np.abs(rng.standard_t(4, 50)))
         comparisons = {
             method: compare_losses(_losses(common + 0.3 * np.abs(rng.standard_t(4, 50))), reference, root=True)
-            for method in ("a", "b", "c")
+            for method in "abcdefgh"
         }
         judge(comparisons)
-        calls += any(row["verdict"] == "better" for row in comparisons.values())
-    assert calls / 400 <= 0.05
+        for verdict in calls:
+            calls[verdict] += any(row["verdict"] == verdict for row in comparisons.values())
+    # Of these eight methods, one was called worse in 19% of the tests.
+    assert max(calls.values()) / 400 <= 0.05
 
 
 def _row(method, verdict="no_clear_difference", change=-5.0, p_value=0.01):
@@ -136,6 +143,20 @@ def test_without_a_better_method_the_simplest_forecast_is_recommended(quantity, 
     assert chosen["method"] == method == BENCHMARKS[quantity]["method"]
     assert chosen["beats_benchmark"] is False
     assert "One test point" in recommend(quantity, [_row("theta")], 1)["explanation"]
+
+
+@pytest.mark.parametrize("missed, reason", [
+    ({"failed_tests": 1, "num_tests": 30}, "but 1 of its 30 forecasts failed, so it is not recommended"),
+    ({"failed_tests": 0, "num_tests": 30}, "but some of its forecasts ended early, so it is not recommended"),
+])
+def test_a_better_method_that_missed_test_points_is_mentioned_but_not_recommended(missed, reason):
+    """The answer said that no method was better, while the table called one of them better."""
+    partial = {**_row("drift", "better", change=-62.6), "status": "partial", **missed}
+    chosen = recommend("price", [{**_row("ses"), "status": "complete"}, partial], 30)
+    assert (chosen["method"], chosen["beats_benchmark"]) == ("naive", False)
+    assert chosen["explanation"].startswith(f"The errors of drift were 62.6% smaller than those of the benchmark, {reason}")
+    complete = {**_row("theta", "better", change=-3.0), "status": "complete"}
+    assert recommend("price", [complete, partial], 30)["method"] == "theta"
 
 
 def test_direction_accuracy_shows_how_little_a_few_calls_prove():

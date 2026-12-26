@@ -51,6 +51,8 @@ SANITY_BARS_TOLERANCE = 3
 MAX_HISTORY_BARS = 100_000
 # What one read may cover: those bars and room for a warm-up, or for closed hours within a period.
 MAX_BARS_PER_READ = MAX_HISTORY_BARS * 3 // 2
+# No market stays closed for longer, so a later first bar means that there are no older ones.
+LONGEST_CLOSURE_SECONDS = 10 * 86_400
 
 DEFAULT_TIMEFRAME = "H1"
 # The average of three simple methods. On prices of 15 markets, its errors were 0.1% larger

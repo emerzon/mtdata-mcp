@@ -32,7 +32,7 @@ def growth():
 
 def test_the_best_setting_is_found_checked_later_and_recommended(monkeypatch):
     rising(monkeypatch)
-    answer = tune(detail="full", steps=None)
+    answer = tune(detail="full", steps=None, spacing=None)
     choice = answer["recommendation"]
     # The market gains 0.1% in every bar.
     assert choice["params"]["rate"] == pytest.approx(0.001, rel=0.1)
@@ -49,11 +49,11 @@ def test_the_best_setting_is_found_checked_later_and_recommended(monkeypatch):
     assert errors == sorted(errors)
 
     plan, window = answer["tuning_plan"], answer["analysis_time_window"]
-    assert (plan["tuning_points"], plan["check_points"], plan["spacing_bars"]) == (50, 50, 12)
+    assert (plan["tuning_points"], plan["check_points"], plan["spacing_bars"]) == (50, 50, 13)
     assert plan["chosen_automatically"] == ["lookback", "steps", "spacing"]
-    # 100 test points of 12 bars end with the newest bar. The check follows the search.
-    assert (window["tuning_start"], window["tuning_end"]) == (at(300), at(899))
-    assert (window["check_start"], window["check_end"]) == (at(900), at(1_499))
+    # 100 test points, 13 bars apart, end with the newest bar. The check follows the search.
+    assert (window["tuning_start"], window["tuning_end"]) == (at(201), at(849))
+    assert (window["check_start"], window["check_end"]) == (at(851), at(1_499))
     assert answer["ranked_by"] == "avg_rmse"
     assert answer["units"] == {
         "avg_rmse": "price", "tuning_avg_rmse": "price", "error_vs_benchmark_pct": "percent", "p_value": "probability",

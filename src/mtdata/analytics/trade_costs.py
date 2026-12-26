@@ -10,7 +10,7 @@ import logging
 import math
 import time
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from functools import cached_property
 from typing import Any, Dict, List, Optional, Tuple
@@ -68,6 +68,11 @@ class PricedTrades:
     @property
     def cost_bps(self) -> np.ndarray:
         return self.spread_bps + self.financing_bps + self.fixed_bps
+
+    def only(self, chosen: np.ndarray) -> "PricedTrades":
+        """Some of the trades, with what they cost."""
+        arrays = {name: getattr(self, name)[chosen] for name in ("spread_bps", "quoted", "financing_bps", "nights")}
+        return replace(self, trades=[trade for trade, wanted in zip(self.trades, chosen, strict=True) if wanted], **arrays)
 
     @cached_property
     def gross_returns(self) -> np.ndarray:
@@ -136,12 +141,32 @@ class TradeCostModel:
             self.commission_source = "none_found" if charged is None else "account_deals"
         self.include_financing = bool(include_financing)
         self.financing_bps_per_night = (
-            nightly_financing_bps(self.symbol_info, float(bars["close"].iloc[-1]))
+            nightly_financing_bps(self.symbol_info, self._price_today())
             if self.include_financing
             else {"long": 0.0, "short": 0.0}
         )
         self.spread_source = "explicit" if self.spread_bps is not None else "real_quotes"
         self._estimate: Optional[float] = None
+
+    def _tick(self) -> Any:
+        try:
+            return self._source.symbol_info_tick(self.symbol)
+        except Exception:
+            return None
+
+    def _price_today(self) -> float:
+        """Brokers set swaps in points or money for the present price. That of an old period can be a tenth of it."""
+        for source in (self.symbol_info, self._tick()):
+            bid = finite_real(getattr(source, "bid", None))
+            if bid and bid > 0:
+                return bid
+        from ..services.data_service import fetch_history_frame
+
+        try:
+            newest = fetch_history_frame(self.symbol, self.timeframe, 1, gateway=self._source)
+        except (RuntimeError, ValueError):
+            newest = self._bars
+        return float(newest["close"].iloc[-1])
 
     def price(self, *batches: Sequence[SimulatedTrade]) -> List[PricedTrades]:
         """Add the costs to one or more lists of trades on these bars.
@@ -227,11 +252,8 @@ class TradeCostModel:
         if self.spread_bps is not None:
             return self.spread_bps
         candidates: List[Tuple[float, str]] = []
-        try:
-            tick = self._source.symbol_info_tick(self.symbol)
-            current = quote_spread_bps(getattr(tick, "bid", 0.0), getattr(tick, "ask", 0.0))
-        except Exception:
-            current = None
+        tick = self._tick()
+        current = quote_spread_bps(getattr(tick, "bid", None), getattr(tick, "ask", None))
         if current is not None:
             candidates.append((float(current), "current_quote"))
         point = finite_real(getattr(self.symbol_info, "point", None))
@@ -278,7 +300,10 @@ class TradeCostModel:
         return out
 
     def complete(self, *batches: PricedTrades) -> bool:
-        """Whether every known kind of cost has been charged."""
+        """Whether every kind of cost is known that these trades pay."""
+        return self.commission_source != "none_found" and self._financing_is_known(batches)
+
+    def _financing_is_known(self, batches: Sequence[PricedTrades]) -> bool:
         return self.financing_bps_per_night is not None or not any(batch.nights.any() for batch in batches)
 
     def quality(self, *batches: PricedTrades) -> str:
@@ -309,7 +334,7 @@ class TradeCostModel:
             )
         if self.commission_source == "none_found":
             notes.append(commission_unknown(self.symbol))
-        if not self.complete(*batches):
+        if not self._financing_is_known(batches):
             notes.append(
                 "The broker's overnight rates are unavailable, so trades held overnight "
                 "are charged no financing."
@@ -427,18 +452,14 @@ def nights_held(entries: np.ndarray, exits: np.ndarray, triple_day: Optional[flo
     """
     if not len(entries):
         return np.zeros(0)
-    charged = np.array([0, 1, 1, 1, 1, 1, 0])
-    if triple_day is not None and 0 <= triple_day <= 6:
-        charged[int(triple_day)] = 3
-    else:
-        charged[:] = 1
-    before_day = np.concatenate(([0], np.cumsum(charged)))
     zone = _broker_calendar_timezone(datetime.fromtimestamp(float(exits[-1]), tz=timezone.utc))
-
-    def charged_until(epochs: np.ndarray) -> np.ndarray:
-        local = pd.DatetimeIndex(pd.to_datetime(epochs, unit="s", utc=True)).tz_convert(zone).tz_localize(None)
-        # 1970-01-01 was a Thursday, the fourth day after a Sunday.
-        weeks, day = np.divmod((local.normalize() - pd.Timestamp(0)).days.to_numpy() + 4, 7)
-        return weeks * before_day[-1] + before_day[day]
-
-    return (charged_until(exits) - charged_until(entries)).astype(float)
+    first, last = (
+        pd.to_datetime(epochs, unit="s", utc=True).tz_convert(zone).tz_localize(None).to_numpy().astype("datetime64[D]")
+        for epochs in (entries, exits)
+    )
+    if triple_day is None or not 0 <= triple_day <= 6:
+        return (last - first).astype(float)
+    triple = int(triple_day + 6) % 7  # numpy begins the week on Monday.
+    weekdays = np.busday_count(first, last)
+    triples = np.busday_count(first, last, weekmask=[day == triple for day in range(7)])
+    return (weekdays + triples * (2 if triple < 5 else 3)).astype(float)

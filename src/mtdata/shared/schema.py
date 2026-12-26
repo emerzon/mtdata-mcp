@@ -321,7 +321,6 @@ PARAM_HINTS = {
     "supports_ci": "Only methods with a range of their own, which custom targets need. Price ranges work with every method.",
     "supports_training": "Filter to methods that support background training.",
     "seed": "Random seed for reproducibility.",
-    "trade_threshold": "Trade only if the forecast expects a move larger than this fraction (0.001 = 0.1%).",
     "slippage_bps": "Slippage in basis points per fill, charged on entry and exit.",
     "candidate_filter": "TP/SL pairs to list: only viable ones, or all.",
     "preset": "TP/SL grid preset: scalp, intraday, swing, or position.",

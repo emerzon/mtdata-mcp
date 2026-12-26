@@ -69,7 +69,9 @@ At boot, reconnect, broker-day change, or contract/ownership ambiguity:
    returns alone do not validate mean reversion.
 8. Run `strategy_backtest` with `strategy="rsi_reversion"`, `timeframe="M5"`,
    at least 2000 bars, and its default costs. Apply the shared
-   30-trade, positive-net, profit-factor, and risk-metric standard.
+   30-trade, positive-net, profit-factor, and risk-metric standard. It checks
+   for excessive costs and proves no edge. After a failed check, a new day alone
+   is no reason to repeat it.
 9. Use `temporal_analyze(group_by="hour")` or `"session"` to reject times with a
    low `median_volume`, a `wide_spread`, or an `avg_range_pct` that is too small
    for the planned path.

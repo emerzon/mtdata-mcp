@@ -7,7 +7,6 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
-from scipy.stats import kurtosis, norm, skew
 
 from mtdata.analytics.requests import StrategyCandidate, StrategyValidateRequest
 
@@ -16,12 +15,8 @@ from ..utils.barriers import (
     observed_exit,
     opening_barrier_order,
 )
+from ..utils.coercion import round_figures
 from ..utils.mt5 import resolve_broker_symbol_name
-from ..utils.statistics import (
-    holm_adjusted,
-    mean_confidence_interval,
-    positive_mean_p_value,
-)
 from ..utils.strategy_execution import (
     MissingFillPrice,
     SimulatedTrade,
@@ -31,18 +26,17 @@ from ..utils.time import bar_close_epoch, format_epoch_utc
 from .engine_common import _rates_with_warmup
 from .strategy_signals import StrategyRules, entry_events
 from .trade_costs import PricedTrades, SpreadUnavailable, TradeCostModel
-from .trade_performance import MIN_ANNUALIZATION_TRADES
+from .trade_performance import judge_trades, percent
 
-_STATE_REVERSAL_STRATEGIES = {"sma_cross", "ema_cross"}
 _MIN_BARS = 200
 _MIN_TRADES_PER_FOLD = 5
 # Older returns matter less for the typical move; the last 50 bars make up most of it.
 _TYPICAL_MOVE_WEIGHT = 0.04
 _TYPICAL_MOVE_BARS = 100
 
-# Forecasts made per candidate. Slow methods take seconds for each one.
-_FORECAST_LIMIT = 200
-_QUICK_FORECAST_LIMIT = 500
+# Most forecasts of a candidate: methods that take a few hundredths of a second for one, about a tenth, or half a second
+# and more.
+_FORECAST_LIMITS = {"quick": 500, "usual": 200, "slow": 50}
 
 
 def _rules(candidate: StrategyCandidate) -> StrategyRules:
@@ -50,18 +44,23 @@ def _rules(candidate: StrategyCandidate) -> StrategyRules:
     return StrategyRules(strategy=str(candidate.strategy).removesuffix("_event"), **settings)
 
 
+def _holds_its_signal(candidate: StrategyCandidate) -> bool:
+    """Whether trades last as long as the signal, as in strategy_backtest, and not until a barrier."""
+    return candidate.type == "builtin_strategy" and not str(candidate.strategy).endswith("_event")
+
+
 def _builtin_signal(close: pd.Series, candidate: StrategyCandidate) -> pd.Series:
-    """Wanted position of reversal strategies, entry signals of the others."""
+    """Wanted position of strategies that hold their signal, entry signals of the others."""
     positions = _rules(candidate).positions(close)
-    return positions if candidate.strategy in _STATE_REVERSAL_STRATEGIES else entry_events(positions)
+    return positions if _holds_its_signal(candidate) else entry_events(positions)
 
 
 def _candidate_signal_definition(candidate: StrategyCandidate) -> str:
     if candidate.type == "forecast_threshold":
         return "forecast_threshold_anchor"
-    if candidate.strategy in _STATE_REVERSAL_STRATEGIES:
+    if _holds_its_signal(candidate):
         return "state_reversal"
-    return "zone_entry_event" if candidate.strategy == "rsi_reversion" else "cross_event"
+    return "zone_entry_event" if str(candidate.strategy).startswith("rsi") else "cross_event"
 
 
 def _forecast_params(candidate: StrategyCandidate) -> Dict[str, Any]:
@@ -80,8 +79,7 @@ def _training_bars(candidate: StrategyCandidate, timeframe: str) -> Any:
 def _warmup_bars(candidate: StrategyCandidate, timeframe: str) -> int:
     """Bars to load before the evaluation so that the first signal is ready."""
     if candidate.type == "builtin_strategy":
-        reverses = candidate.strategy in _STATE_REVERSAL_STRATEGIES
-        return max(_rules(candidate).settled_bars, 0 if reverses else _TYPICAL_MOVE_BARS)
+        return max(_rules(candidate).settled_bars, 0 if _holds_its_signal(candidate) else _TYPICAL_MOVE_BARS)
     try:
         return max(0, int(_training_bars(candidate, timeframe)))
     except (TypeError, ValueError):
@@ -114,9 +112,11 @@ def _candidate_result_identity(candidate: StrategyCandidate, timeframe: str) -> 
 def _forecast_signal(  # noqa: C901
     df: pd.DataFrame, candidate: StrategyCandidate, symbol: str, timeframe: str, first_signal: int = 0
 ) -> pd.Series:
-    """Compare the forecast at evenly spaced closes with the entry thresholds."""
+    """Compare forecasts with the entry thresholds. They are spread over all bars, and over the hours of the day."""
+    from ..forecast.backtest_anchors import automatic_spacing, bars_of_a_day
+    from ..forecast.backtest_engine import is_slow
     from ..forecast.forecast import execute_forecast
-    from ..forecast.forecast_registry import QUICK_METHODS, ForecastRegistry
+    from ..forecast.forecast_registry import ForecastRegistry, is_quick_method
     from ..forecast.forecast_validation import forecast_parameter_error
     from ..forecast.lookback import FEWEST_TRAINING_BARS
 
@@ -137,13 +137,13 @@ def _forecast_signal(  # noqa: C901
             "first_error": error, "failure_stage": "configuration", "failed_anchor_count": 0,
         }
         return signal
-    limit = _QUICK_FORECAST_LIMIT if method in QUICK_METHODS else _FORECAST_LIMIT
     # Like a live forecast, one without a given lookback uses the history that there is.
     fewest = model_lookback if "lookback" in candidate.params else min(model_lookback, FEWEST_TRAINING_BARS)
-    eligible = list(range(max(first_signal, fewest - 1), len(df) - candidate.horizon, candidate.horizon))
-    if len(eligible) > limit:
-        signal.attrs["anchor_limit"] = limit
-        eligible = eligible[-limit:]
+    first, end = max(first_signal, fewest - 1), len(df) - candidate.horizon
+    speed = "quick" if is_quick_method(method, params) else "slow" if is_slow(method, params, "price") else "usual"
+    least = max(candidate.horizon, (end - first - 1) // _FORECAST_LIMITS[speed] + 1)
+    signal.attrs["spacing"] = automatic_spacing(least, bars_of_a_day(df["time"], timeframe))
+    eligible = range(first, end, signal.attrs["spacing"])
     for idx in eligible:
         # Prefetched history is used as supplied by the forecast engine.
         history = df.iloc[max(0, idx + 1 - model_lookback): idx + 1].copy()
@@ -197,6 +197,26 @@ def _forecast_signal(  # noqa: C901
     return signal
 
 
+def _signals(df: pd.DataFrame, request: StrategyValidateRequest, first_signal: int) -> Dict[str, pd.Series]:
+    """Wanted positions or entries of every candidate."""
+    from ..forecast.gpu_runtime import (
+        cleanup_forecast_gpu_runtime,
+        forecast_method_may_use_gpu,
+    )
+
+    try:
+        return {
+            candidate.id: (
+                _builtin_signal(df["close"], candidate) if candidate.type == "builtin_strategy"
+                else _forecast_signal(df, candidate, request.symbol, request.timeframe, first_signal)
+            )
+            for candidate in request.candidates
+        }
+    finally:
+        if any(forecast_method_may_use_gpu(candidate.method, candidate.params) for candidate in request.candidates):
+            cleanup_forecast_gpu_runtime(clear_model_cache=True)
+
+
 def _typical_move_pct(close: pd.Series, horizon: int) -> pd.Series:
     """Standard deviation of the move over ``horizon`` bars, as known at each close."""
     squared = np.log(close.astype(float)).diff() ** 2
@@ -247,7 +267,7 @@ def _candidate_trades(
     request: StrategyValidateRequest, candidate: StrategyCandidate, df: pd.DataFrame, signal: pd.Series, first_signal: int
 ) -> Tuple[str, List[SimulatedTrade]]:
     """Trades of a candidate and the way in which they end."""
-    if _candidate_signal_definition(candidate) == "state_reversal":
+    if _holds_its_signal(candidate):
         return "position_reversal", reversal_trades(
             signal.to_numpy(dtype=float),
             df["open"].to_numpy(dtype=float),
@@ -267,37 +287,17 @@ def _candidate_trades(
     )
 
 
-def _deflated_sharpe_probability(returns: np.ndarray, trials: int) -> Optional[float]:
-    """Chance that the true Sharpe ratio beats the best of ``trials`` worthless rules."""
-    count, spread = len(returns), float(np.std(returns, ddof=1))
-    if count < 4 or spread <= 1e-12:
-        return None
-    sharpe = float(returns.mean()) / spread
-    luck = 0.0
-    if trials > 1:
-        euler = 0.5772156649015329
-        luck = (1.0 - euler) * norm.ppf(1.0 - 1.0 / trials) + euler * norm.ppf(1.0 - 1.0 / (trials * math.e))
-        luck /= math.sqrt(count)
-    skewness, tails = float(skew(returns, bias=False)), float(kurtosis(returns, fisher=False, bias=False))
-    variance = max(1e-12, 1.0 - skewness * sharpe + (tails - 1.0) / 4.0 * sharpe**2)
-    return float(norm.cdf((sharpe - luck) * math.sqrt(count - 1) / math.sqrt(variance)))
-
-
 def _group(returns: np.ndarray) -> Dict[str, Any]:
     return {
         "trades": len(returns),
-        "net_expectancy": float(returns.mean()) if len(returns) else None,
-        "win_rate": float((returns > 0).mean()) if len(returns) else None,
+        "avg_return_per_trade_pct": percent(returns.mean()) if len(returns) else None,
+        "win_rate_pct": percent((returns > 0).mean()) if len(returns) else None,
     }
 
 
-def _statistics(
-    priced: PricedTrades, df: pd.DataFrame, first: int, edges: np.ndarray, trials: int
-) -> Dict[str, Any]:
-    """Result per trade, how sure it is, and how it held up over time."""
+def _statistics(priced: PricedTrades, df: pd.DataFrame, first: int, edges: np.ndarray) -> Dict[str, Any]:
+    """What the trades of a candidate brought, as a whole and in each period."""
     returns = priced.net_returns
-    spread = float(np.std(returns, ddof=1))
-    sharpe = float(returns.mean()) / spread if spread > 1e-12 else None
     equity = np.concatenate(([1.0], priced.equity_at_closes(df["close"].to_numpy(dtype=float), first)))
     fold_of = np.searchsorted(edges, [trade.entry_idx for trade in priced.trades], side="right") - 1
     times = df["time"].to_numpy(dtype=float)
@@ -312,51 +312,49 @@ def _statistics(
     ]
     long = np.array([trade.direction > 0 for trade in priced.trades])
     losses = returns[returns < 0]
-    interval = mean_confidence_interval(returns)
     return {
-        "trades": len(returns),
-        "net_expectancy": float(returns.mean()),
-        "expectancy_ci_95": None if interval is None else list(interval),
-        "gross_expectancy": float(priced.gross_returns.mean()),
-        "win_rate": float((returns > 0).mean()),
+        **_group(returns),
         "profit_factor": float(returns[returns > 0].sum() / -losses.sum()) if len(losses) else None,
-        "sharpe": sharpe,
-        "mean_return_t_stat": None if sharpe is None else sharpe * math.sqrt(len(returns)),
-        "mean_return_p_value": positive_mean_p_value(returns),
-        "deflated_sharpe_probability": _deflated_sharpe_probability(returns, trials),
-        "max_drawdown": float(1.0 - (equity / np.maximum.accumulate(equity)).min()),
+        "max_drawdown_pct": percent(1.0 - (equity / np.maximum.accumulate(equity)).min()),
         "round_trip_cost_bps": round(float(priced.cost_bps.mean()), 4),
-        "by_direction": {"long": _group(returns[long]), "short": _group(returns[~long])},
+        "positive_fold_share": sum((fold["avg_return_per_trade_pct"] or 0.0) > 0 for fold in folds) / len(folds),
         "folds_with_trades": sum(fold["trades"] > 0 for fold in folds),
-        "positive_fold_share": sum((fold["net_expectancy"] or 0.0) > 0 for fold in folds) / len(folds),
+        "avg_gross_return_per_trade_pct": percent(priced.gross_returns.mean()),
+        "by_direction": {"long": _group(returns[long]), "short": _group(returns[~long])},
         "folds": folds,
     }
 
 
-def _add_holm_p_values(results: Sequence[Dict[str, Any]]) -> None:
-    """Raise the p-values for the number of candidates that were tried."""
-    tested = [item for item in results if item.get("mean_return_p_value") is not None]
-    for item, value in zip(tested, holm_adjusted([item["mean_return_p_value"] for item in tested]), strict=True):
-        item["holm_adjusted_p_value"] = value
+def _judge(
+    rows: Sequence[Dict[str, Any]], priced: Sequence[PricedTrades], request: StrategyValidateRequest, costs_complete: bool,
+) -> None:
+    """Add a verdict to each candidate. A gain only counts after all costs, and if most periods share it."""
+    verdicts = judge_trades(*(batch.net_returns for batch in priced), alpha=request.significance_alpha)
+    for row, found in zip(rows, verdicts, strict=True):
+        evidence, problem = {name: found.pop(name) for name in ("classification", "explanation")}, None
+        if not costs_complete:
+            problem = "not every cost is known. The warnings say what is missing."
+        elif row["positive_fold_share"] < request.min_positive_fold_share:
+            profitable = round(row["positive_fold_share"] * request.n_splits)
+            problem = f"only {profitable} of {request.n_splits} periods made money. A real edge should show up in most of them."
+        if problem and evidence["classification"] == "positive":
+            evidence = {
+                "classification": "inconclusive",
+                "explanation": f"The average trade gained more than chance explains, but {problem}",
+            }
+        row.update(evidence=evidence, **found)
 
 
-def _evidence(item: Dict[str, Any], request: StrategyValidateRequest, costs_complete: bool) -> Dict[str, Any]:
-    low, high = item["expectancy_ci_95"] or (-math.inf, math.inf)
-    adjusted = item.get("holm_adjusted_p_value")
-    criteria = {
-        "cost_model_complete": costs_complete,
-        "enough_trades": item["trades"] >= MIN_ANNUALIZATION_TRADES,
-        "expectancy_ci_above_zero": low > 0.0,
-        "holm_adjusted_p_at_most_alpha": adjusted is not None and adjusted <= request.significance_alpha,
-        "positive_fold_share_at_least_minimum": item["positive_fold_share"] >= request.min_positive_fold_share,
-    }
-    return {
-        "classification": "positive" if all(criteria.values()) else "negative" if high < 0.0 else "inconclusive",
-        "criteria": criteria,
-        "minimum_trades": MIN_ANNUALIZATION_TRADES,
-        "significance_alpha": request.significance_alpha,
-        "minimum_positive_fold_share": request.min_positive_fold_share,
-    }
+def _verdict(rows: Sequence[Dict[str, Any]]) -> str:
+    """The answer in one sentence."""
+    judged = [row for row in rows if row["evaluation_status"] == "complete"]
+    left = f" {len(rows) - len(judged)} could not be judged." if len(judged) < len(rows) else ""
+    if len(judged) == 1:
+        text = str(judged[0]["evidence"]["explanation"])
+        return f"{judged[0]['id']}: {text}{left}" if left else text
+    good = [row["id"] for row in judged if row["evidence"]["classification"] == "positive"]
+    text = f"{len(good) or 'None'} of {len(judged)} rules earned more than chance explains, after costs"
+    return f"{text}{': ' if good else ''}{', '.join(good)}.{left}"
 
 
 def _symbol_error(request: StrategyValidateRequest, gateway: Any) -> Optional[Dict[str, Any]]:
@@ -384,26 +382,26 @@ def _symbol_error(request: StrategyValidateRequest, gateway: Any) -> Optional[Di
 
 
 def _barrier_error(request: StrategyValidateRequest) -> Optional[Dict[str, Any]]:
-    reversals = [
-        candidate.id for candidate in request.candidates
-        if _candidate_signal_definition(candidate) == "state_reversal"
-    ]
-    if not reversals or (request.barrier.tp_pct is None and request.barrier.sl_pct is None):
+    """Refuse barrier settings that would have no effect, so that nobody takes the result for that of another rule."""
+    ignoring = [candidate.id for candidate in request.candidates if _holds_its_signal(candidate)]
+    fields = type(request.barrier).model_fields
+    changed = [name for name, field in fields.items() if getattr(request.barrier, name) != field.default]
+    if len(ignoring) < len(request.candidates):
+        # The others use the rest. A target or stop is a part of the rule, so it has to hold for all.
+        changed = [name for name in changed if name in ("tp_pct", "sl_pct")]
+    if not ignoring or not changed:
         return None
     return {
         "success": False,
         "error": (
-            "barrier tp_pct/sl_pct cannot be used with state-reversal strategies "
-            f"({', '.join(reversals)}). Those strategies exit on the next "
-            "opposite signal, so TP/SL barriers are ignored. Omit tp_pct/sl_pct, "
-            "or use sma_cross_event/ema_cross_event for barrier outcomes."
+            f"barrier {', '.join(changed)} would have no effect on {', '.join(ignoring)}, because these strategies leave "
+            "when their signal ends."
         ),
         "error_code": "incompatible_barrier_for_state_reversal",
-        "incompatible_candidates": reversals,
-        "outcome_model": "position_reversal",
+        "incompatible_candidates": ignoring,
         "remediation": (
-            "Remove barrier.tp_pct and barrier.sl_pct, or switch the candidate "
-            "to sma_cross_event/ema_cross_event."
+            "Use sma_cross_event, ema_cross_event or rsi_reversion_event for targets, stops and a time limit, or "
+            "params.max_hold_bars for a time limit alone."
         ),
     }
 
@@ -427,29 +425,29 @@ def validate_strategies(request: StrategyValidateRequest, gateway: Any) -> Dict[
     error = _symbol_error(request, gateway) or _barrier_error(request)
     if error is not None:
         return error
-    df, warmup = _rates_with_warmup(
-        gateway,
-        request.symbol,
-        request.timeframe,
-        request.lookback,
-        max(_warmup_bars(candidate, request.timeframe) for candidate in request.candidates),
-        start=request.start,
-        end=request.end,
-    )
-    if len(df) - warmup < _MIN_BARS:
+    try:
+        df, warmup = _rates_with_warmup(
+            gateway,
+            request.symbol,
+            request.timeframe,
+            request.lookback,
+            # The close before the first evaluated bar decides the first trade.
+            max(1, *(_warmup_bars(candidate, request.timeframe) for candidate in request.candidates)),
+            start=request.start,
+            end=request.end,
+        )
+    except RuntimeError as exc:
+        return {"success": False, "error": str(exc), "error_code": "history_unavailable"}
+    if (found := len(df) - warmup) < _MIN_BARS:
         return {
             "success": False,
-            "error": f"At least {_MIN_BARS} completed bars are required.",
+            "error": f"Only {found} complete bars can be tested, and at least {_MIN_BARS} are needed.",
             "error_code": "insufficient_data",
+            "bars_available": found,
+            "bars_required": _MIN_BARS,
+            "remediation": "Choose a longer period or a shorter timeframe.",
         }
-    # The close before the first evaluated bar decides the first trade.
-    signals = {
-        candidate.id: (
-            _builtin_signal(df["close"], candidate) if candidate.type == "builtin_strategy"
-            else _forecast_signal(df, candidate, request.symbol, request.timeframe, max(warmup - 1, 0))
-        )
-        for candidate in request.candidates
-    }
+    signals = _signals(df, request, max(warmup - 1, 0))
     first_signal = max([
         max(warmup - 1, 0),
         *(
@@ -485,8 +483,8 @@ def validate_strategies(request: StrategyValidateRequest, gateway: Any) -> Dict[
             continue
         used = signal.to_numpy(dtype=float)[first_signal:]
         row.update(outcome_model=outcome_model, signal_counts=_signal_counts(used))
-        if signal.attrs.get("anchor_limit"):
-            row["forecast_limit"] = signal.attrs["anchor_limit"]
+        if "spacing" in signal.attrs:
+            row["effective_parameters"]["spacing"] = signal.attrs["spacing"]
         if len(trades) < minimum_trades:
             row.update(
                 evaluation_status="insufficient_data",
@@ -513,14 +511,26 @@ def validate_strategies(request: StrategyValidateRequest, gateway: Any) -> Dict[
     except SpreadUnavailable as exc:
         return exc.payload
     for (row, _), batch in zip(traded, priced):
-        row.update(_statistics(batch, df, first_signal + 1, edges, len(request.candidates)))
-        if request.detail != "full":
-            row.pop("folds")
-    evaluated = [row for row, _ in traded]
-    _add_holm_p_values(evaluated)
-    for row in evaluated:
-        row["evidence"] = _evidence(row, request, costs.complete(*priced))
-    return _report(request, df, results, costs, priced, first_signal)
+        row.update(_statistics(batch, df, first_signal + 1, edges))
+    _judge([row for row, _ in traded], priced, request, costs.complete(*priced))
+    return _report(request, df, results, costs, priced, first_signal, warmup)
+
+
+# The columns of the short answer, the verdict first. Rows that could not be judged have others, which say why.
+_COLUMNS = (
+    "id", "evidence", "trades", "avg_return_per_trade_pct", "confidence_interval_95_pct", "p_value", "win_rate_pct",
+    "profit_factor", "max_drawdown_pct", "positive_fold_share", "round_trip_cost_bps",
+)
+_ONLY_IN_FULL = {
+    "type", "signal_definition", "outcome_model", "signal_counts", "folds_with_trades", "avg_gross_return_per_trade_pct",
+    "by_direction", "folds",
+}
+
+
+def _ranking(row: Dict[str, Any], *, full: bool) -> Dict[str, Any]:
+    figures = {name: row[name] if full else round_figures(row[name]) for name in _COLUMNS if name in row}
+    others = {name: value for name, value in row.items() if name not in figures and (full or name not in _ONLY_IN_FULL)}
+    return {**figures, **others}
 
 
 def _report(
@@ -530,6 +540,7 @@ def _report(
     costs: TradeCostModel,
     priced: Sequence[PricedTrades],
     first_signal: int,
+    warmup: int,
 ) -> Dict[str, Any]:
     counts = {
         status: sum(row["evaluation_status"] == status for row in results)
@@ -538,60 +549,51 @@ def _report(
     notes = list(df.attrs.get("warnings", ()))
     evaluated = len(df) - first_signal - 1
     if evaluated < request.lookback and request.start is None:
-        limits = [str(row["forecast_limit"]) for row in results if "forecast_limit" in row]
-        reason = (
-            f"a candidate makes at most {limits[0]} forecasts and all candidates share the same bars"
-            if limits else "the broker has no earlier bars"
+        notes.append(
+            f"Only {evaluated} of the {request.lookback} requested bars were tested, because the broker has no earlier bars."
         )
-        notes.append(f"Only {evaluated} of the {request.lookback} requested bars were tested, because {reason}.")
+    elif request.start is not None and first_signal >= warmup:
+        notes.append(
+            f"The first {first_signal + 1 - warmup} bars of the period only prepare the signals, because the broker has no "
+            "earlier bars."
+        )
     for row in results:
         if row["evaluation_status"] == "failed":
             notes.append(f"Candidate {row['id']} failed: {row['first_error']['error']}")
         elif row["evaluation_status"] == "insufficient_data" and counts["complete"]:
             notes.append(f"Candidate {row['id']} was not evaluable: {row['insufficient_data_reason']}.")
-    outcome_models = {row.get("outcome_model") for row in results} - {None}
     validation: Dict[str, Any] = {
-        "protocol": "fixed_rules_on_consecutive_periods",
-        "n_splits": request.n_splits,
         "evaluation_start": format_epoch_utc(float(df["time"].iloc[first_signal + 1])),
         "evaluation_end": format_epoch_utc(float(df["time"].iloc[-1])),
-        "bar_timestamp_basis": "open_time",
         "bars_evaluated": evaluated,
-        "bars_before_evaluation": first_signal + 1,
-        "candidate_parameters_reestimated": False,
-        "forecast_models_refit_per_anchor": any(item.type == "forecast_threshold" for item in request.candidates),
-        "completed_candles_only": True,
-        "signal_timing": "completed_bar_close",
-        "execution_timing": "next_bar_open",
+        "n_splits": request.n_splits,
     }
-    if outcome_models:
-        validation["outcome_model"] = outcome_models.pop() if len(outcome_models) == 1 else "mixed"
     if any(row.get("outcome_model") == "barrier" for row in results):
         barrier = request.barrier
-        validation["barrier"] = barrier.model_dump()
+        validation["barrier"] = barrier.model_dump(exclude_none=True)
         if barrier.tp_pct is None or barrier.sl_pct is None:
             typical = _typical_move_pct(df["close"], barrier.horizon).iloc[first_signal:]
             validation["barrier"]["typical_move_pct"] = round(float(typical.median()), 4)
+    rows = sorted(results, key=lambda row: row.get("avg_return_per_trade_pct", -math.inf), reverse=True)
+    full = request.detail == "full"
+    if full:
+        validation.update(
+            bars_before_evaluation=first_signal + 1,
+            bar_timestamp_basis="open_time",
+            signal_timing="completed_bar_close",
+            execution_timing="next_bar_open",
+            forecast_models_refit_per_anchor=any(item.type == "forecast_threshold" for item in request.candidates),
+        )
     payload: Dict[str, Any] = {
         "success": True,
         "symbol": request.symbol,
         "timeframe": request.timeframe,
-        "rankings": sorted(results, key=lambda row: row.get("net_expectancy", -math.inf), reverse=True),
-        "candidate_counts": {"requested": len(results), **counts},
+        **({"verdict": _verdict(rows)} if counts["complete"] else {}),
+        "rankings": [_ranking(row, full=full) for row in rows],
+        **({"candidate_counts": {"requested": len(results), **counts}} if full else {}),
         "validation": validation,
+        **({"cost_quality": costs.quality(*priced)} if counts["complete"] else {}),
         "cost_model": costs.describe(*priced),
-        "units": {
-            "trades": "non_overlapping_positions",
-            "net_expectancy": "return_fraction_per_trade",
-            "gross_expectancy": "return_fraction_per_trade",
-            "expectancy_ci_95": "return_fraction_per_trade",
-            "win_rate": "fraction",
-            "positive_fold_share": "fraction",
-            "max_drawdown": "nonnegative_return_fraction",
-            "sharpe": "mean_net_return_per_trade_divided_by_per_trade_standard_deviation",
-            "mean_return_t_stat": "dimensionless_test_statistic",
-            "round_trip_cost_bps": "basis_points",
-        },
     }
     if notes := [*notes, *costs.warnings(*priced)]:
         payload["warnings"] = notes

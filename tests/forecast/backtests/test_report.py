@@ -1,10 +1,13 @@
 """The table and the notes that summarize a backtest."""
 
+import numpy as np
 import pytest
 
 from mtdata.analytics.trade_performance import performance_metrics
 from mtdata.forecast.backtest_report import ranked_table, run_warnings
 from mtdata.forecast.backtest_runs import MethodRun
+
+from ._market import at, hourly
 
 
 def _result(method, status="complete", rmse=1.0, **more):
@@ -29,7 +32,8 @@ def test_methods_that_missed_test_points_have_no_rank():
 
 
 def test_trading_figures_need_enough_trades():
-    many, few = (performance_metrics([0.01, -0.005] * count, "H1", 1, 0.0) for count in (20, 2))
+    returns = [np.resize([0.01, -0.005], count) for count in (40, 4)]
+    many, few = (performance_metrics(values, np.cumprod(1 + values), "H1") for values in returns)
     evidence = {"classification": "inconclusive"}
     table = ranked_table([
         _result("theta", metrics=many, evidence=evidence),
@@ -38,8 +42,15 @@ def test_trading_figures_need_enough_trades():
     ], "avg_rmse")
     assert [row["trades_observed"] for row in table] == [40, 4, None]
     assert [row["win_rate_pct"] for row in table] == [50.0, None, None]
+    assert table[1]["cumulative_return_pct"] == pytest.approx(100 * (np.prod(1 + returns[1]) - 1), rel=1e-4)
     assert [row["trading_result"] for row in table] == ["inconclusive", "inconclusive", None]
     assert table[2]["metrics_reason"] == "no_trades"
+
+
+def test_forecasts_that_were_not_traded_are_counted_if_there_are_any():
+    rows = ranked_table([_result("theta", forecasts_not_traded=0), _result("ses", rmse=2.0, forecasts_not_traded=46)], "avg_rmse")
+    assert [row["forecasts_not_traded"] for row in rows] == [0, 46]
+    assert "forecasts_not_traded" not in ranked_table([_result("theta", forecasts_not_traded=0)], "avg_rmse")[0]
 
 
 def test_counts_stay_whole_numbers():
@@ -73,3 +84,9 @@ def test_short_histories_are_named_in_one_sentence(wanted, advice):
     assert run_warnings({"theta": short, "ses": short, "naive": _run(a={})}) == [
         f"Some forecasts used less history than recommended: 1 of 2 for theta{advice}, 1 of 2 for ses{advice}."
     ]
+
+
+def test_a_period_with_room_for_one_test_is_mentioned(monkeypatch):
+    answer = hourly(monkeypatch).test(methods=["naive"], start=at(1_480), end=at(1_495))
+    assert answer["backtest_plan"]["steps"] == 1
+    assert answer["warnings"] == ["Only one test point fits into the test period. More of them would give a clearer result."]

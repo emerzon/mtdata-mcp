@@ -32,12 +32,13 @@ def test_random_prices_give_no_reason_to_use_a_method(monkeypatch):
     assert answer["recommendation"]["method"] == "naive"
     assert answer["recommendation"]["beats_benchmark"] is False
     assert answer["backtest_plan"] == {
-        "anchor_mode": "rolling", "steps": 50, "horizon_bars": 12, "spacing_bars": 12,
+        "anchor_mode": "rolling", "steps": 50, "horizon_bars": 12, "spacing_bars": 13, "starts_at_hours_utc": list(range(24)),
         "chosen_automatically": ["methods", "lookback", "steps", "spacing"],
     }
     rows = _rows(answer)
     assert set(rows) == {"ensemble", "theta", "ses"}
-    assert all(row["successful_tests"] == row["trades_observed"] == 50 for row in rows.values())
+    assert all(row["successful_tests"] == 50 == (row["trades_observed"] or 0) + row["forecasts_not_traded"] for row in rows.values())
+    assert rows["ses"]["forecasts_not_traded"] > rows["theta"]["forecasts_not_traded"]
     assert {row["verdict"] for row in rows.values()} <= {"no_clear_difference", "worse"}
     assert answer["cost_quality"] == "observed"
     # The request is not repeated.
@@ -46,13 +47,13 @@ def test_random_prices_give_no_reason_to_use_a_method(monkeypatch):
 
 
 def test_a_steady_trend_is_found(monkeypatch):
-    answer = rising(monkeypatch).test(methods=["drift", "ses"])
+    answer = rising(monkeypatch, noise=0.004).test(methods=["drift", "ses"])
     assert answer["recommendation"]["method"] == "drift"
     assert answer["recommendation"]["beats_benchmark"] is True
     drift = _rows(answer)["drift"]
     assert drift["rank"] == 1
     assert drift["verdict"] == "better"
-    assert drift["avg_directional_accuracy"] == 1.0
+    assert 0.7 < drift["avg_directional_accuracy"] < 0.9
     assert drift["trading_result"] == "positive"
 
 
@@ -112,8 +113,8 @@ def test_a_start_is_the_first_forecast_bar_and_the_test_fills_the_period(monkeyp
     # The bar that opens at the end had not closed by then.
     assert window["evaluation_end"] == at(2_199)
     assert window["history_start"] == at(200)
-    assert answer["backtest_plan"]["steps"] == 50
-    assert answer["backtest_plan"]["spacing_bars"] == (2_187 - 1_199) // 49
+    # 50 tests would be 20 bars apart, which are six hours of the day.
+    assert (answer["backtest_plan"]["steps"], answer["backtest_plan"]["spacing_bars"]) == (53, 19)
 
 
 def test_a_start_without_an_end_runs_to_the_newest_bar(monkeypatch):
@@ -125,11 +126,28 @@ def test_a_start_without_an_end_runs_to_the_newest_bar(monkeypatch):
 def test_a_short_history_is_used_as_far_as_it_goes(monkeypatch):
     answer = hourly(monkeypatch, 200).test(methods=["naive"])
     # Fifty bars come before the first test point.
-    assert answer["backtest_plan"]["steps"] == (200 - 50) // 12
+    assert answer["backtest_plan"]["steps"] == (200 - 50) // 13
     assert answer["warnings"] == [
-        "Only 12 test points fit into the available history. More of them would give a clearer result.",
-        "Some forecasts used less history than recommended: 4 of 12 for naive (recommended: 100 bars).",
+        "Only 11 test points, 13 bars apart, fit into the available history. More of them would give a clearer result.",
+        "Some forecasts used less history than recommended: 4 of 11 for naive (recommended: 100 bars).",
     ]
+
+
+def test_the_plan_names_the_hours_at_which_forecasts_start(monkeypatch):
+    # Spreads are widest after the broker's midnight, so a test that always starts then costs more than others.
+    market = hourly(monkeypatch)
+    plan = market.test(methods=["naive"], spacing=24, steps=5)["backtest_plan"]
+    assert (plan["spacing_bars"], plan["starts_at_hours_utc"]) == (24, [0])  # The last forecast starts at 00:00.
+    daily = Market(monkeypatch, D1=bars_from(random_walk(700), step=24 * HOUR)).test(methods=["naive"], steps=5)["backtest_plan"]
+    assert daily["spacing_bars"] == 12 and "starts_at_hours_utc" not in daily
+
+
+def test_each_forecast_has_the_same_history_whatever_the_distance_is(monkeypatch):
+    """The distance is known only after the bars were loaded. What is loaded for a larger one is not used."""
+    answer = hourly(monkeypatch).test(methods=["naive"], steps=3, lookback=100, detail="full")
+    window = answer["analysis_time_window"]
+    assert (window["history_start"], window["first_anchor"]) == (at(1_487 - 2 * 13 - 99), at(1_487 - 2 * 13))
+    assert [row["training_bars_used"] for row in answer["results"]["naive"]["details"]] == [100] * 3
 
 
 @pytest.mark.parametrize("settings, missing", [
@@ -213,7 +231,8 @@ def test_returns_are_compared_with_an_unchanged_price(monkeypatch):
     assert answer["benchmark"]["method"] == "naive"
     assert answer["units"]["avg_rmse"] == "log_return"
     row = answer["results"]["theta"]["details"][0]
-    assert row["actual"] == pytest.approx(np.diff(np.log(random_walk(1_500)))[1_500 - 60 - 1:1_500 - 48 - 1])
+    first = 1_500 - 4 * 13 - 12
+    assert row["actual"] == pytest.approx(np.diff(np.log(random_walk(1_500)))[first - 1:first + 11])
     pooled = np.concatenate([row["actual"] for row in answer["results"]["theta"]["details"]])
     assert answer["benchmark"]["avg_rmse"] == pytest.approx(np.sqrt(np.mean(pooled ** 2)), rel=1e-5)
 
@@ -250,6 +269,19 @@ def test_a_method_with_failures_gets_no_rank(monkeypatch):
     assert (rows["theta"]["rank"], rows["theta"]["status"], rows["theta"]["failed_tests"]) == (None, "partial", 2)
     assert (rows["ses"]["rank"], rows["ses"]["status"]) == (1, "complete")
     assert answer["warnings"] == ["2 of 5 forecasts of theta failed, so it has no rank. First problem: no convergence"]
+
+
+def test_one_failure_does_not_hide_that_a_method_was_better(monkeypatch):
+    market, calls = rising(monkeypatch), iter(range(100))
+
+    def once_not(**settings):
+        return {"error": "no convergence"} if next(calls) == 3 else forecast(**settings)
+
+    monkeypatch.setattr(backtest_engine, "forecast", once_not)
+    answer = market.test(methods=["drift"], steps=30)
+    assert (_rows(answer)["drift"]["status"], _rows(answer)["drift"]["verdict"]) == ("partial", "better")
+    assert answer["recommendation"]["beats_benchmark"] is False
+    assert "but 1 of its 30 forecasts failed, so it is not recommended" in answer["recommendation"]["explanation"]
 
 
 @pytest.mark.parametrize("bad", [
@@ -309,11 +341,30 @@ def test_wanted_test_points(monkeypatch):
     answer = market.test(methods=["naive"], anchors=wanted, horizon=5, detail="full")
     assert answer["backtest_plan"] == {
         "anchor_mode": "explicit", "steps": 3, "horizon_bars": 5, "resolved_anchors": [at(700), at(705), at(1_020)],
-        "anchor_resolution": "exact_bar_open", "target_resolution": "forecast_calendar_projection_exact",
-        "chosen_automatically": ["lookback"],
+        "anchor_resolution": "exact_bar_open",
+        "starts_at_hours_utc": [5, 10, 13], "chosen_automatically": ["lookback"],
     }
     assert [row["anchor"] for row in answer["results"]["naive"]["details"]] == [at(700), at(705), at(1_020)]
     assert "warnings" not in answer
+
+
+@pytest.mark.parametrize("timeframe, opens", [
+    # An index rests for an hour every day, from 22:00 UTC on, and on weekends.
+    ("H1", [hour for hour in range(24 * 120) if hour % 24 != 22 and hour // 24 % 7 < 5]),
+    # Days begin at midnight on the broker's clock, which is not always known.
+    ("D1", [24 * day for day in range(500) if day % 7 < 5]),
+    ("D1", [24 * day - 2 for day in range(500) if day % 7 < 5]),
+])
+def test_a_test_can_be_repeated_with_its_own_test_points(monkeypatch, timeframe, opens):
+    """These were refused, because the bars after them opened at other times than a live forecast would name."""
+    bars = bars_from(random_walk(len(opens))).assign(time=[MONDAY + HOUR * float(hour) for hour in opens])
+    market = Market(monkeypatch, **{timeframe: bars})
+    settings = {"timeframe": timeframe, "methods": ["naive", "theta"], "detail": "full", "lookback": 60}
+    first = market.test(steps=5, **settings)
+    details = first["results"]["theta"]["details"]
+    again = market.test(anchors=[row["anchor"] for row in details], **settings)
+    assert again["status"] == "complete", again
+    assert again["results"] == first["results"]
 
 
 @pytest.mark.parametrize("last", [900, 1_400])
@@ -378,10 +429,24 @@ def test_full_detail_shows_every_forecast_and_its_trade(monkeypatch):
 
 def test_costs_lower_the_result(monkeypatch):
     def average(**costs):
-        return hourly(monkeypatch).test(methods=["theta"], **costs)["ranked_methods"][0]["avg_return_per_trade_pct"]
+        answer = hourly(monkeypatch).test(methods=["theta"], trade_threshold=0.0, **costs)
+        return answer["ranked_methods"][0]["avg_return_per_trade_pct"]
 
     # 9 instead of 1 basis points of spread.
     assert average(spread_bps=1.0) - average(spread_bps=9.0) == pytest.approx(0.08, abs=0.001)
+
+
+def test_the_answer_says_which_moves_are_worth_a_trade(monkeypatch):
+    market = hourly(monkeypatch, spread_bps=20.0)
+    answer = market.test(methods=["theta", "ses"], detail="full")
+    assert "by more than 0.204%" in answer["trade_rule"]  # The spread and twice the slippage of 0.2 basis points.
+    for result in answer["results"].values():
+        traded = [row for row in result["details"] if "trade_return" in row]
+        assert len(traded) == 50 - result["forecasts_not_traded"]
+        assert all(abs(row["expected_return"]) > 0.00204 for row in traded)
+    every = market.test(methods=["theta", "ses"], trade_threshold=0)
+    assert "ends above the last close, sell" in every["trade_rule"]
+    assert not any("forecasts_not_traded" in row for row in every["ranked_methods"])
 
 
 def test_trades_can_be_left_out(monkeypatch):

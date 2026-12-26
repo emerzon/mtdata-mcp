@@ -1,4 +1,4 @@
-"""Performance figures of a series of closed trades."""
+"""Performance figures of a series of closed trades, and whether they prove anything."""
 
 from __future__ import annotations
 
@@ -11,87 +11,33 @@ import pandas as pd
 
 from ..forecast.common import annualization_context
 from ..utils.coercion import coerce_finite_float
-from ..utils.statistics import mean_confidence_interval
+from ..utils.statistics import MeanTest, holm_adjusted, lopsided_mean_test
 from ..utils.time import _format_time_minimal
 
-# Yearly figures from fewer trades or a shorter period would be guesses.
-MIN_ANNUALIZATION_TRADES = 30
-MIN_ANNUALIZATION_YEARS = 0.25
+# Verdicts and yearly figures from fewer trades or a shorter period would be guesses.
+MIN_TRADES = 30
+MIN_YEARS = 0.25
+# With a close target and a far stop, a worthless rule often wins every time: 30 times in a row in 23% of cases if the
+# stop is 20 times as far. To any test, such a gain looks certain.
+MIN_OPPOSITE_TRADES = 5
+# Chance of a false alarm, for profits and for losses.
+SIGNIFICANCE = 0.025
 BREAKEVEN_RETURN = 1e-12
-LARGEST_LOSS = -0.999
 
+# Names with _pct or _bps say it themselves.
 PERFORMANCE_UNITS = {
-    "returns": "return_fraction",
-    "cumulative_return": "return_fraction",
-    "cumulative_return_pct": "percent",
-    "gross_return": "return_fraction",
-    "gross_return_pct": "percent",
-    "net_return": "return_fraction",
-    "net_return_pct": "percent",
-    "buy_and_hold_return_pct": "percent",
-    "time_in_market_pct": "percent",
-    "avg_return": "return_fraction",
-    "avg_return_pct": "percent",
-    "avg_return_per_trade": "return_fraction",
-    "avg_return_per_trade_pct": "percent",
-    "confidence_interval_95_pct": "percent",
-    "avg_win_return": "return_fraction",
-    "avg_win_return_pct": "percent",
-    "avg_loss_return": "return_fraction",
-    "avg_loss_return_pct": "percent",
-    "avg_loss_magnitude": "absolute_return_fraction",
-    "avg_loss_magnitude_pct": "percent",
-    "avg_win_loss_ratio": "ratio",
-    "max_drawdown": "return_fraction",
-    "max_drawdown_pct": "percent",
-    "drawdown_pct": "percent",
-    "annual_return": "return_fraction",
-    "annual_return_pct": "percent",
-    "win_rate": "fraction",
-    "win_rate_pct": "percent",
+    "return_gross": "return_fraction",
+    "return_net": "return_fraction",
+    "trade_return_gross": "return_fraction",
+    "trade_return": "return_fraction",
+    "expected_return": "return_fraction",
     "kelly_fraction": "share_of_account_risked_per_average_loss",
     "half_kelly_fraction": "share_of_account_risked_per_average_loss",
-    "slippage_bps": "basis_points",
-    "slippage_bps_per_side": "basis_points",
-    "spread_bps": "basis_points",
-    "spread_bps_round_trip": "basis_points",
-    "spread_cost_bps": "basis_points",
-    "commission_bps_per_side": "basis_points",
-    "financing_bps_per_night": "basis_points",
-    "financing_bps_per_trade": "basis_points",
-    "financing_cost_bps": "basis_points",
-    "round_trip_cost_bps": "basis_points",
-    "cost_bps": "basis_points",
-    "trades_observed": "count",
-    "winning_trades": "count",
-    "losing_trades": "count",
-    "breakeven_trades": "count",
 }
 
-# Too uncertain to show in a compact answer below the minimum number of trades.
-_LOW_SAMPLE_METRICS = (
-    "avg_return_per_trade",
-    "avg_return_per_trade_pct",
-    "win_rate",
-    "win_rate_pct",
-    "avg_win_return",
-    "avg_win_return_pct",
-    "avg_loss_return",
-    "avg_loss_return_pct",
-    "avg_loss_magnitude",
-    "avg_loss_magnitude_pct",
-    "avg_win_loss_ratio",
-    "kelly_fraction",
-    "half_kelly_fraction",
-    "max_drawdown",
-    "max_drawdown_pct",
-    "calmar_ratio",
-    "annual_return",
-    "annual_return_pct",
-    "trades_per_year",
-    "winning_trades",
-    "losing_trades",
-    "breakeven_trades",
+_COMPACT_METRICS = (
+    "max_drawdown_pct", "win_rate_pct", "avg_win_return_pct", "avg_loss_return_pct", "profit_factor", "annual_return_pct",
+    "sharpe_ratio", "sortino_ratio", "calmar_ratio", "trades_per_year",
 )
 
 
@@ -109,170 +55,124 @@ def trade_outcome(value: Any) -> Literal["winning", "losing", "breakeven"]:
 
 
 def performance_metrics(
-    returns: Sequence[Optional[float]],
-    timeframe: str,
-    horizon: int,
-    slippage_bps: float,
-    trade_spacing_bars: Optional[int] = None,
-    symbol: Optional[str] = None,
-    observed_times: Any = None,
-    evaluation_bars: Optional[int] = None,
-    spread_bps: Optional[float] = None,
-    commission_bps_per_side: Optional[float] = None,
-    equity: Optional[np.ndarray] = None,
+    returns: np.ndarray, equity: np.ndarray, timeframe: str, *, symbol: Optional[str] = None, observed_times: Any = None,
 ) -> Dict[str, Any]:
     """Summarize the returns of trades that each use the whole account.
 
-    ``equity`` is the account value at every bar's close, starting from 1. With
-    it, drawdowns include the losses of trades that were still open, and the
-    Sharpe and Sortino ratios measure the ups and downs between closes. Without
-    it both only see the account after each closed trade.
+    ``equity`` is the account value at every bar's close, starting from 1. So drawdowns include the losses of trades
+    that were still open, and the Sharpe and Sortino ratios measure the ups and downs between closes.
     """
-    results = np.array([value for value in returns if value is not None], dtype=float)
-    results = np.maximum(results[np.isfinite(results)], LARGEST_LOSS)
-    count = len(results)
-    wins, losses = results[results > 0], results[results < 0]
-
+    count, wins, losses = len(returns), returns[returns > 0], returns[returns < 0]
     bars_per_year, annualization_basis = annualization_context(timeframe, symbol, observed_times=observed_times)
-    known_calendar = math.isfinite(bars_per_year) and bars_per_year > 0
-    years = evaluation_bars / bars_per_year if evaluation_bars and known_calendar else None
-    cadence = max(1, int(horizon if trade_spacing_bars is None else trade_spacing_bars))
-    trades_per_year = count / years if years else bars_per_year / cadence if known_calendar else math.nan
-    traded_years = years or (count / trades_per_year if trades_per_year > 0 else math.nan)
-
-    curve = np.concatenate(([1.0], np.cumprod(1.0 + results) if equity is None else equity))
-    steps, steps_per_year = (
-        (results, trades_per_year) if equity is None else (curve[1:] / curve[:-1] - 1.0, bars_per_year)
-    )
-    enough = count >= MIN_ANNUALIZATION_TRADES
+    years = len(equity) / bars_per_year if math.isfinite(bars_per_year) and bars_per_year > 0 else None
+    curve = np.concatenate(([1.0], equity))
+    changes = curve[1:] / curve[:-1] - 1.0
     max_drawdown = float(1.0 - (curve / np.maximum.accumulate(curve)).min())
-    annual_return = (
-        _finite(curve[-1] ** (1.0 / traded_years) - 1.0) if enough and traded_years >= MIN_ANNUALIZATION_YEARS else None
-    )
+    annual_return = sharpe = sortino = None
+    if years and count >= MIN_TRADES:
+        annual_return = float(curve[-1] ** (1.0 / years) - 1.0) if years >= MIN_YEARS else None
+        sharpe = _annual_ratio(changes, np.std(changes, ddof=1), bars_per_year)
+        sortino = _annual_ratio(changes, np.sqrt(np.mean(np.minimum(changes, 0.0) ** 2)), bars_per_year)
 
-    avg_win, avg_loss = _mean(wins), _mean(losses)
+    avg_win, avg_loss = (float(part.mean()) if len(part) else None for part in (wins, losses))
     ratio = kelly = None
     if avg_win is not None and avg_loss is not None:
         ratio = avg_win / -avg_loss
         # Trades that end where they started change nothing at any stake.
         kelly = (len(wins) - len(losses) / ratio) / (len(wins) + len(losses))
-    win_rate = len(wins) / count if count else 0.0
-
-    metrics: Dict[str, Any] = {
-        "cumulative_return": float(curve[-1] - 1.0),
-        "avg_return_per_trade": float(results.mean()) if count else 0.0,
-        "win_rate": round(win_rate, 4),
-        "win_rate_pct": round(win_rate * 100.0, 4),
-        "avg_win_return": avg_win,
-        "avg_loss_return": avg_loss,
-        "avg_loss_magnitude": None if avg_loss is None else -avg_loss,
+    return {
+        "cumulative_return_pct": percent(curve[-1] - 1.0),
+        "avg_return_per_trade_pct": percent(returns.mean()) if count else None,
+        "max_drawdown_pct": percent(max_drawdown),
+        "win_rate_pct": percent(len(wins) / count) if count else None,
+        "avg_win_return_pct": percent(avg_win),
+        "avg_loss_return_pct": percent(avg_loss),
         "avg_win_loss_ratio": ratio,
+        "profit_factor": float(wins.sum() / -losses.sum()) if len(losses) else None,
         "kelly_fraction": kelly,
         "half_kelly_fraction": None if kelly is None else kelly / 2.0,
-        "sharpe_ratio": _annual_ratio(steps, np.std(steps, ddof=1), steps_per_year) if enough else None,
-        "sortino_ratio": (
-            _annual_ratio(steps, np.sqrt(np.mean(np.minimum(steps, 0.0) ** 2)), steps_per_year) if enough else None
-        ),
-        "profit_factor": float(wins.sum() / -losses.sum()) if len(losses) else None,
-        "max_drawdown": max_drawdown,
+        "annual_return_pct": percent(annual_return),
+        "sharpe_ratio": sharpe,
+        "sortino_ratio": sortino,
         "calmar_ratio": annual_return / max_drawdown if annual_return is not None and max_drawdown > 0 else None,
-        "annual_return": annual_return,
-        "trades_per_year": trades_per_year,
+        "trades_per_year": count / years if years else None,
         "bars_per_year": bars_per_year,
         "annualization_basis": annualization_basis,
-        "annualization_method": "evaluation_duration" if years else "trade_cadence",
-        "evaluation_bars": evaluation_bars,
+        "evaluation_bars": len(equity),
         "evaluation_years": years,
         "trades_observed": count,
         "winning_trades": len(wins),
         "losing_trades": len(losses),
         "breakeven_trades": count - len(wins) - len(losses),
-        "slippage_bps": float(slippage_bps),
     }
-    if spread_bps is not None:
-        metrics["spread_bps"] = float(spread_bps)
-    if commission_bps_per_side is not None:
-        metrics["commission_bps_per_side"] = float(commission_bps_per_side)
-    for key in (
-        "cumulative_return",
-        "avg_return_per_trade",
-        "avg_win_return",
-        "avg_loss_return",
-        "avg_loss_magnitude",
-        "max_drawdown",
-        "annual_return",
-    ):
-        if metrics[key] is not None:
-            metrics[f"{key}_pct"] = percent(metrics[key])
-    if not enough:
-        metrics["metrics_reliability"] = "low" if count else "empty"
-        metrics["metrics_reliability_reason"] = "low_sample" if count else "no_valid_trades"
-        metrics["sample_notice"] = {
-            "code": "annualization_suppressed_low_sample" if count else "no_valid_trades",
-            "trades_observed": count,
-            "minimum_trades": MIN_ANNUALIZATION_TRADES,
-        }
-    if 0 < count < MIN_ANNUALIZATION_TRADES:
-        metrics["sample_warning"] = (
-            f"Only {count} trades. Annualized risk metrics "
-            f"(Sharpe/Calmar/annual_return) are suppressed below {MIN_ANNUALIZATION_TRADES} trades."
-        )
-        metrics["min_trades_for_annualization"] = float(MIN_ANNUALIZATION_TRADES)
-    return metrics
 
 
-def _finite(value: Any) -> Optional[float]:
-    return coerce_finite_float(value)
+def _annual_ratio(changes: np.ndarray, spread: float, bars_per_year: float) -> Optional[float]:
+    return coerce_finite_float(changes.mean() / spread * math.sqrt(bars_per_year)) if spread > 1e-12 else None
 
 
-def _mean(values: np.ndarray) -> Optional[float]:
-    return float(values.mean()) if len(values) else None
-
-
-def _annual_ratio(steps: np.ndarray, spread: float, steps_per_year: float) -> Optional[float]:
-    if not spread > 1e-12 or not steps_per_year > 0:
-        return None
-    return _finite(steps.mean() / spread * math.sqrt(steps_per_year))
-
-
-def compact_metrics(metrics: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """Drop the figures that too few trades cannot support."""
-    if not isinstance(metrics, dict):
+def compact_metrics(metrics: Dict[str, Any]) -> Dict[str, Any]:
+    """The figures that matter most, or none if too few trades support them."""
+    if metrics["trades_observed"] < MIN_TRADES:
         return {}
-    out = dict(metrics)
-    out.pop("sample_warning", None)
-    if (out.get("sample_notice") or {}).get("code") == "annualization_suppressed_low_sample":
-        out["metrics_reliability"] = "low"
-        out["metrics_reliability_reason"] = "low_sample"
-        for key in _LOW_SAMPLE_METRICS:
-            out.pop(key, None)
-    return out
+    return {name: metrics[name] for name in _COMPACT_METRICS if metrics[name] is not None}
 
 
-def mean_return_evidence(returns: np.ndarray) -> Dict[str, Any]:
-    """Judge whether the average result per trade could be chance."""
-    interval = mean_confidence_interval(returns)
-    if interval is None:
-        return {"classification": "inconclusive", "explanation": "At least two trades are needed to judge the result."}
-    low, high = interval
-    if high < 0:
-        classification = "negative"
-        explanation = "The average trade lost more than chance explains."
-    elif low <= 0:
-        classification = "inconclusive"
-        explanation = "The average result per trade is within what chance alone produces."
-    elif len(returns) < MIN_ANNUALIZATION_TRADES:
-        classification = "inconclusive"
-        explanation = f"Fewer than {MIN_ANNUALIZATION_TRADES} trades are too few to call a profit real."
-    else:
+def judge_trades(*results: np.ndarray, alpha: float = SIGNIFICANCE) -> List[Dict[str, Any]]:
+    """Say for each rule whether its average trade could be chance, given how many rules were tried."""
+    tests = [lopsided_mean_test(returns) if len(returns) >= MIN_TRADES else None for returns in results]
+    found = [test for test in tests if test is not None]
+    chances = zip(
+        holm_adjusted([1.0 - test.chance_above_zero for test in found]),
+        holm_adjusted([test.chance_above_zero for test in found]),
+        strict=True,
+    )
+    return [
+        _evidence(returns, test, *(next(chances) if test else (None, None)), alpha=alpha, rules=len(found))
+        for returns, test in zip(results, tests, strict=True)
+    ]
+
+
+def _evidence(
+    returns: np.ndarray, test: Optional[MeanTest], gain_by_luck: Optional[float], loss_by_luck: Optional[float],
+    *, alpha: float, rules: int,
+) -> Dict[str, Any]:
+    """The verdict on one rule. The chances of luck are None for too few trades, or if all of them ended alike."""
+    count, gained = len(returns), len(returns) > 0 and returns.mean() > 0
+    others, went = (int((returns < 0).sum()), "lost") if gained else (int((returns > 0).sum()), "made")
+    luck = gain_by_luck if gained else loss_by_luck
+    classification = "inconclusive"
+    if not count:
+        explanation = "The rule made no trades in this period."
+    elif count < MIN_TRADES:
+        explanation = (
+            f"Only {count} trade{'s' if count > 1 else ''}. At least {MIN_TRADES} are needed to tell skill from luck, "
+            "so test more bars."
+        )
+    elif luck is not None and luck > alpha:
+        explanation = "The average result per trade is within what chance alone produces"
+        obvious = test is not None and min(test.chance_above_zero, 1.0 - test.chance_above_zero) <= alpha
+        explanation += f" in one of {rules} rules." if obvious else "."
+    elif others < MIN_OPPOSITE_TRADES:
+        test = None  # Its interval and p-value would look certain.
+        explanation = (
+            f"{f'Only {others}' if others else 'None'} of {count} trades {went} money. At least {MIN_OPPOSITE_TRADES} are "
+            "needed to judge the rule, because a few more could change the result."
+        )
+    elif gained:
         classification = "positive"
         explanation = "The average trade gained more than chance explains. Past results can still fail to repeat."
-    return {
-        "classification": classification,
-        "avg_return_per_trade_pct": percent(returns.mean()),
-        "confidence_interval_95_pct": [percent(low), percent(high)],
-        "explanation": explanation,
-    }
+    else:
+        classification = "negative"
+        explanation = "The average trade lost more than chance explains."
+    evidence: Dict[str, Any] = {"classification": classification, "explanation": explanation}
+    if count:
+        evidence["avg_return_per_trade_pct"] = percent(returns.mean())
+    if test is not None:
+        evidence["confidence_interval_95_pct"] = [percent(test.low), percent(test.high)]
+        if classification != "negative":  # It would be close to 1, which looks like no evidence at all.
+            evidence["p_value"] = round(float(gain_by_luck), 4)
+    return evidence
 
 
 def drawdown_periods(times: np.ndarray, equity: np.ndarray, *, limit: int = 10) -> List[Dict[str, Any]]:
@@ -331,14 +231,14 @@ def trade_distribution(returns: np.ndarray) -> Dict[str, Any]:
         rows[outcome] = {"count": len(values)}
         if outcome != "breakeven":
             rows[outcome].update(
-                avg_return=float(values.mean()), max=float(values.max()), min=float(values.min())
+                avg_return_pct=percent(values.mean()), max_return_pct=percent(values.max()), min_return_pct=percent(values.min()),
             )
     return rows
 
 
 def reported_units(result: Dict[str, Any], units: Dict[str, str]) -> Dict[str, str]:
     """Keep the units of the fields that occur anywhere in a result."""
-    present = {"returns"}
+    present = set()
 
     def collect(value: Any) -> None:
         if isinstance(value, dict):

@@ -485,8 +485,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("strategy_validate", "barrier"): (
         "How trades end: {\"horizon\":24,\"tp_pct\":0.5,\"sl_pct\":0.5}, with same_bar_policy if one bar reaches "
         "both. 0.5 means 0.5%, by default one typical move over the horizon. Trades enter at the open of the next "
-        "bar and leave after horizon bars at the market price. sma_cross and ema_cross turn with their signal "
-        "and refuse tp_pct and sl_pct; use sma_cross_event or ema_cross_event."
+        "bar and leave after horizon bars at the market price. For forecasts and _event strategies, such as "
+        "ema_cross_event. The others leave when their signal ends."
     ),
     ("options_chain", "symbol"): "Underlying symbol: a US-listed share, fund or index, e.g. AAPL, SPY or SPX.",
     ("options_expirations", "symbol"): "Underlying symbol: a US-listed share, fund or index, e.g. AAPL, SPY or SPX.",
@@ -862,10 +862,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("seasonality_detect", "min_period"): "Shortest cycle to look for, in bars.",
     ("seasonality_detect", "min_cycles"): "How many times a cycle must fit into the bars.",
     ("seasonality_detect", "top_n"): "Most cycles to list. There are rarely more than two.",
-    ("strategy_validate", "strategy"): (
-        "Single built-in strategy shortcut. Use candidates for parameterized or "
-        "mixed validation sets."
-    ),
     ("labels_triple_barrier", "start"): (
         "Label all bars since this time, up to end or the latest closed bar. "
         "Cannot be used with as_of."
@@ -875,10 +871,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ),
     ("labels_triple_barrier", "as_of"): (
         "The same as end, for the newest bars up to a moment. Cannot be combined with start or end."
-    ),
-    ("strategy_validate", "significance_alpha"): (
-        "Largest chance of a false alarm to accept, after correcting for the number "
-        "of candidates."
     ),
     ("tools_list", "include_related"): (
         "Include related-tool recommendations in each catalog row."

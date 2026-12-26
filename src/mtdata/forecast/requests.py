@@ -438,8 +438,8 @@ class ForecastBacktestRequest(_RollingWindowForecastRequest):
     spacing: Optional[Annotated[int, Field(ge=1, le=MAX_BACKTEST_SPACING)]] = Field(
         None,
         description=(
-            "Bars from one test point to the next, at least horizon. Omit it to start each test "
-            "where the one before it ended, or to spread them over the whole period after start."
+            "Bars from one test point to the next, at least horizon. Omit it for a few more than that, so that the "
+            "tests cover all hours of the day (13 for 12 hourly bars), or to spread them over the period after start."
         ),
     )
     anchors: Optional[List[str]] = Field(
@@ -490,10 +490,13 @@ class ForecastBacktestRequest(_RollingWindowForecastRequest):
     slippage_bps: SlippageBps = DEFAULT_SLIPPAGE_BPS
     commission_bps_per_side: CommissionBps = None
     include_financing: IncludeFinancing = True
-    trade_threshold: float = Field(
-        0.0,
+    trade_threshold: Optional[float] = Field(
+        None,
         ge=0.0,
-        description="Trade only if the forecast expects a move larger than this fraction (0.001 = 0.1%).",
+        description=(
+            "Trade only if the forecast expects a move larger than this fraction (0.001 = 0.1%). Omit it for the average "
+            "cost of a trade in the test, which smaller moves cannot pay. 0 trades every forecast."
+        ),
     )
     detail: DetailLiteral = "compact"
 
@@ -598,8 +601,8 @@ class ForecastConformalIntervalsRequest(_RollingWindowForecastRequest):
     spacing: Optional[Annotated[int, Field(ge=1, le=MAX_BACKTEST_SPACING)]] = Field(
         None,
         description=(
-            "Bars from one past forecast to the next, at least horizon. Omit it for horizon, or to spread them over the "
-            "whole period after start."
+            "Bars from one past forecast to the next, at least horizon. Omit it for a few more than that, so that they "
+            "cover all hours of the day (13 for 12 hourly bars), or to spread them over the period after start."
         ),
     )
     ci_alpha: float = Field(
@@ -632,8 +635,8 @@ class _TuningRequest(_RollingWindowForecastRequest):
     spacing: Optional[Annotated[int, Field(ge=1, le=MAX_BACKTEST_SPACING)]] = Field(
         None,
         description=(
-            "Bars from one test point to the next, at least horizon. Omit it to start each test "
-            "where the one before it ended, or to spread them over the whole period after start."
+            "Bars from one test point to the next, at least horizon. Omit it for a few more than that, so that the "
+            "tests cover all hours of the day (13 for 12 hourly bars), or to spread them over the period after start."
         ),
     )
     start: Optional[str] = Field(

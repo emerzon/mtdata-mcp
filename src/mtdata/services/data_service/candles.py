@@ -21,6 +21,7 @@ from ...shared.constants import (
     DEFAULT_ROW_LIMIT,
     HISTORY_SYNC_POLL,
     HISTORY_SYNC_TIMEOUT,
+    LONGEST_CLOSURE_SECONDS,
     MAX_BARS_PER_READ,
     MAX_HISTORY_BARS,
     SANITY_BARS_TOLERANCE,
@@ -1586,6 +1587,17 @@ def history_with_warmup(
     return joined, len(earlier)
 
 
+def note_late_start(bars: pd.DataFrame, start: Optional[str], timeframe: str) -> None:
+    """Add a warning to the bars of a test if the broker has none from the beginning of its period."""
+    wanted = _parse_fetch_datetime_arg(start, timeframe=timeframe)[0] if start and len(bars) else None
+    if wanted is None:
+        return
+    first = float(bars["time"].iloc[0])
+    if first > wanted.timestamp() + max(LONGEST_CLOSURE_SECONDS, 2 * TIMEFRAME_SECONDS[timeframe]):
+        text = f"The broker's first bar is from {format_epoch_utc(first)[:10]}, so the test does not begin on {wanted:%Y-%m-%d}."
+        bars.attrs["warnings"] = [*bars.attrs.get("warnings", ()), text]
+
+
 def fetch_history_frame(  # noqa: C901
     symbol: str,
     timeframe: str,
@@ -1604,6 +1616,7 @@ def fetch_history_frame(  # noqa: C901
     Without ``start``, these are the newest ``count`` bars before ``end`` or ``as_of``. With it, they are all bars of
     the period, whatever ``count`` is. A period without an end runs to the newest bar.
     ``range_selection`` "last_n" loads and returns only the newest ``count`` bars of the period, "first_n" the oldest.
+    A period that cannot have more bars than wanted is read by its time, so nothing before it is loaded.
     Without ``retry``, MetaTrader is asked only once, although it downloads missing bars after the first request.
 
     History-quality diagnostics and any cleanup warnings are attached to the
@@ -1659,10 +1672,10 @@ def fetch_history_frame(  # noqa: C901
     oldest_only = parsed_start is not None and range_selection == "first_n"
     all_bars = not newest_only and not oldest_only
     fetch_count = MAX_HISTORY_BARS if all_bars else requested_count
-    if all_bars:
-        # Markets close at night and on weekends, so a long period may still have few enough bars. Count from its end.
+    if all_bars or newest_only and parsed_start is not None:
+        # Markets close at night and on weekends, so a longer period may still have few enough bars. Count from its end.
         bars_at_most = (parsed_end - parsed_start).total_seconds() / TIMEFRAME_SECONDS[timeframe]
-        range_selection = "last_n" if bars_at_most > MAX_HISTORY_BARS else None
+        range_selection = "last_n" if bars_at_most >= fetch_count else None
 
     info_before = (
         get_symbol_info_cached(resolved_symbol)

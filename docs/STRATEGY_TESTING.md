@@ -42,26 +42,32 @@ because that is the first price you could really have had.
 
 ## Read the answer
 
-Start with these fields:
+**`evidence` comes first, because it is the honest part.** Its `classification` says what the
+average trade proves, and `explanation` says why:
 
-| Field | Meaning |
-|-------|---------|
-| `summary.net_return_pct` | Result after costs, in percent, if each trade had used the whole account |
-| `summary.gross_return_pct` | The same before costs. The difference is what trading cost you. |
-| `summary.buy_and_hold_return_pct` | What simply buying at the start and holding would have returned |
-| `summary.num_trades` | Number of trades. Below 30 they say little, and `sample_guidance` tells you so. |
-| `metrics.max_drawdown_pct` | Largest loss from a high of the account to a later low, measured at every close, so losses of trades that were still open count |
-| `evidence` | Whether the average trade differs from zero by more than chance explains |
-
-`evidence.classification` is the honest part of the answer:
-
-- `positive`: the average trade gained more than chance explains.
+- `positive`: it gained more than chance explains.
 - `negative`: it lost more than chance explains.
 - `inconclusive`: the result could easily be luck. This is the most common answer, even
   for tests that show a nice profit.
 
-Add `--detail full` for the list of trades, the account after each trade, the deepest
-drawdowns and the results by month.
+A verdict needs at least 30 trades. At least five of them have to go the other way: a rule
+with a close target and a far stop can win 30 times in a row without any skill, and then lose
+all of it in one trade.
+
+After the verdict come the figures:
+
+| Field | Meaning |
+|-------|---------|
+| `evidence.confidence_interval_95_pct` | The average trade lies between these two values, if the future is like the past. The more trades, the closer they are. |
+| `summary.net_return_pct` | Result after costs, in percent, if each trade had used the whole account |
+| `summary.gross_return_pct` | The same before costs. The difference is what trading cost you. |
+| `summary.buy_and_hold_return_pct` | What simply buying at the start and holding would have returned |
+| `summary.num_trades` | Number of trades |
+| `metrics.max_drawdown_pct` | Largest loss from a high of the account to a later low, measured at every close, so losses of trades that were still open count |
+
+`metrics` describes a typical trade and a typical year. It is left out if there are fewer than
+30 trades. Add `--detail full` for the list of trades, the account after each trade, the
+deepest drawdowns, the results by month and all other figures.
 
 ---
 
@@ -73,7 +79,7 @@ Costs decide most tests of short-term rules, so both tools look them up for you:
 |------|---------|----------------|
 | Spread, the gap between the buying and the selling price | The real spread at the moment of each trade, from the broker's stored quotes | `--spread-bps 1.2` charges a fixed one per round trip |
 | Slippage, the price moving while your order travels | 0.2 bps per fill | `--slippage-bps` |
-| Commission | The average of your own past deals in the symbol, or none if you have none | `--commission-bps-per-side` |
+| Commission | The average of your own past deals in the symbol. If you have none, nothing is charged and a warning says so. | `--commission-bps-per-side` |
 | Overnight financing (swap) | The broker's current rates for each night a trade is held | `--include-financing false` |
 
 One bps (basis point) is 0.01%. On EURUSD, 1 bps is a little more than one pip.
@@ -99,11 +105,16 @@ mtdata-cli strategy_validate USDJPY --strategy ema_cross
 `strategy_validate` tests the rule on 3,000 bars, split into five consecutive periods. It
 calls the evidence `positive` only if all of these hold:
 
-1. Every kind of cost is known.
-2. There are at least 30 trades.
-3. The average trade is above zero by more than chance explains (the whole 95% interval is).
-4. That is still true after correcting for the number of rules you compared.
-5. At least four of the five periods made money. Change this with `--min-positive-fold-share`.
+1. Every kind of cost is known. If you have never traded the symbol, set the commission
+   yourself with `--commission-bps-per-side`, or to 0 if your broker charges none.
+2. There are at least 30 trades, and at least five of them lost money.
+3. The average trade gained more than chance explains, also after correcting for the number of
+   rules you compared. A worthless rule passes in about 2.5% of tests. Change this with
+   `--significance-alpha`.
+4. At least four of the five periods made money. Change this with `--min-positive-fold-share`.
+
+`verdict` sums it up in one sentence, and the `evidence` of each rule says why it passed or
+did not.
 
 Compare several rules in one call. They are traded on exactly the same bars:
 
@@ -133,9 +144,9 @@ about your earlier calls.
 
 ## Fixed targets and stops
 
-`sma_cross` and `ema_cross` keep a trade until the signal turns around. To leave at a
-profit target or a stop loss instead, use `sma_cross_event`, `ema_cross_event` or
-`rsi_reversion` in `strategy_validate`:
+The three rules above hold a trade as long as their signal lasts. To leave at a profit target
+or a stop loss instead, use `sma_cross_event`, `ema_cross_event` or `rsi_reversion_event` in
+`strategy_validate`. They enter once, when the signal begins:
 
 ```bash
 mtdata-cli strategy_validate EURUSD --strategy ema_cross_event --barrier '{"horizon":12}'
@@ -170,23 +181,30 @@ and learns from as much history as a live forecast does. Set `horizon` or
 
 - **Bars.** `--lookback` counts the bars that are traded. The tools load extra bars before
   them, so that the indicators are ready at the first one. With `--start` the test runs from
-  that time to `--end`, or to the latest complete bar. One test can use at most 100,000 bars.
+  that time to `--end`, or to the latest complete bar. If your broker's history begins too late
+  for that, a warning says so. One test can use at most 100,000 bars.
 - **Who pays the spread.** Charts of most brokers show bid prices, at which you sell. A long
   trade therefore pays the spread when it opens and a short trade when it closes, and
   the tools read the spread at that moment.
 - **Exits inside a bar.** If one bar reaches both target and stop, the stop counts
-  (`same_bar_policy` in `barrier` changes that). If a bar opens beyond one of them, the trade
-  ends at that opening price.
+  (`same_bar_policy` in `barrier` changes that). If a bar opens beyond the stop, the trade
+  ends at that opening price, which is worse. If it opens beyond the target, the trade ends at
+  the target, although a real order might have got the better price.
 - **Yearly figures** such as `annual_return_pct` and `sharpe_ratio` need at least 30 trades,
   and the yearly return also a quarter of a year of data.
-- **Financing** uses today's rates for past nights, because brokers do not store old rates.
-- **Time limits.** A validation makes at most 500 forecasts for quick methods and 200 for
-  others. If that covers fewer bars than you asked for, all candidates use the shorter
-  period and a warning tells you.
+- **Financing** uses today's rates for past nights, because brokers do not store old rates. A
+  rate in points or money counts as the share of today's price that it is.
+- **Time limits.** A validation makes at most 500 forecasts for a quick method, 50 for a slow
+  one such as `sf_autoarima`, and 200 for others. They are spread over the whole period and
+  over the hours of the day. `spacing` in `effective_parameters` says how many bars lie from
+  one forecast to the next.
 - **Failed candidates.** `evaluation_status` is `failed` if a forecast or a price was
   missing and `insufficient_data` if there were too few trades. The other candidates are
   still judged. The call fails only if no candidate could be judged.
-- **Statistics.** Intervals and p-values come from Student's *t* test on the returns per
-  trade. `holm_adjusted_p_value` corrects for the number of candidates, and
-  `deflated_sharpe_probability` is the chance that the rule beats the best of as many
-  worthless ones.
+- **Statistics.** `p_value` is the chance that a worthless rule looks this good. It is raised
+  for the number of candidates (Holm's method), and left out for a rule that lost more than
+  chance explains. If fewer than five trades went the other way, the interval is missing, too,
+  because both would look certain and are not. A plain *t* test would be wrong here, because
+  results of trades are lopsided: it called worthless rules with many small gains and few large
+  losses `positive` in up to 7% of tests on random prices. So the interval and `p_value` allow
+  for that (they are those of the *probabilistic Sharpe ratio*), and 2 to 4% passed.
