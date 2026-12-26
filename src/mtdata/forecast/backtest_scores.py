@@ -142,9 +142,13 @@ def likely_luck(p_value: float) -> str:
 
 
 def recommend(quantity: str, ranked: Sequence[Mapping[str, Any]], test_points: int) -> Dict[str, Any]:
-    """Name the method to use, given the rows of the complete methods from best to worst."""
+    """Name the method to use, given the rows of all methods from best to worst.
+
+    One that missed test points had another task than the others, so it is only mentioned.
+    """
     benchmark = BENCHMARKS[quantity]
-    better = next((row for row in ranked if row.get("verdict") == "better"), None)
+    found = [row for row in ranked if row.get("verdict") == "better"]
+    better = next((row for row in found if row.get("status", "complete") == "complete"), None)
     if better is not None:
         return {
             "method": better["method"],
@@ -157,6 +161,13 @@ def recommend(quantity: str, ranked: Sequence[Mapping[str, Any]], test_points: i
         }
     if test_points < 2:
         explanation = "One test point cannot show whether a method is better than the benchmark. Use more steps."
+    elif found:
+        row, failed = found[0], found[0].get("failed_tests")
+        problem = f"{failed} of its {row['num_tests']} forecasts failed" if failed else "some of its forecasts ended early"
+        explanation = (
+            f"The errors of {row['method']} were {-row['error_vs_benchmark_pct']:g}% smaller than those of the benchmark, but "
+            f"{problem}, so it is not recommended. No other method was reliably better."
+        )
     elif quantity == "volatility":
         explanation = "No other method was reliably better than adaptive, the default."
     else:

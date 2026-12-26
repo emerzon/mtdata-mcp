@@ -270,6 +270,19 @@ def test_a_method_with_failures_gets_no_rank(monkeypatch):
     assert answer["warnings"] == ["2 of 5 forecasts of theta failed, so it has no rank. First problem: no convergence"]
 
 
+def test_one_failure_does_not_hide_that_a_method_was_better(monkeypatch):
+    market, calls = rising(monkeypatch), iter(range(100))
+
+    def once_not(**settings):
+        return {"error": "no convergence"} if next(calls) == 3 else forecast(**settings)
+
+    monkeypatch.setattr(backtest_engine, "forecast", once_not)
+    answer = market.test(methods=["drift"], steps=30)
+    assert (_rows(answer)["drift"]["status"], _rows(answer)["drift"]["verdict"]) == ("partial", "better")
+    assert answer["recommendation"]["beats_benchmark"] is False
+    assert "but 1 of its 30 forecasts failed, so it is not recommended" in answer["recommendation"]["explanation"]
+
+
 @pytest.mark.parametrize("bad", [
     {"error": "no convergence"}, {"forecast_price": [100.0, float("nan"), 100.0]}, {"forecast_price": []}, None,
     {"forecast_return": [0.0] * 3},

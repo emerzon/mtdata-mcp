@@ -155,9 +155,7 @@ def _answer(
     }
     reference = benchmark.summary(quantity)
     if answer["success"]:
-        answer["recommendation"] = recommend(
-            quantity, [row for row in ranked if row["status"] == "complete"], reference["successful_tests"],
-        )
+        answer["recommendation"] = recommend(quantity, ranked, reference["successful_tests"])
     else:
         method, result = next(iter(results.items()))
         answer["error"] = f"No method made a usable forecast. {method}: {result.get('error')}"

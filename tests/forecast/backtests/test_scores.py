@@ -145,6 +145,20 @@ def test_without_a_better_method_the_simplest_forecast_is_recommended(quantity, 
     assert "One test point" in recommend(quantity, [_row("theta")], 1)["explanation"]
 
 
+@pytest.mark.parametrize("missed, reason", [
+    ({"failed_tests": 1, "num_tests": 30}, "but 1 of its 30 forecasts failed, so it is not recommended"),
+    ({"failed_tests": 0, "num_tests": 30}, "but some of its forecasts ended early, so it is not recommended"),
+])
+def test_a_better_method_that_missed_test_points_is_mentioned_but_not_recommended(missed, reason):
+    """The answer said that no method was better, while the table called one of them better."""
+    partial = {**_row("drift", "better", change=-62.6), "status": "partial", **missed}
+    chosen = recommend("price", [{**_row("ses"), "status": "complete"}, partial], 30)
+    assert (chosen["method"], chosen["beats_benchmark"]) == ("naive", False)
+    assert chosen["explanation"].startswith(f"The errors of drift were 62.6% smaller than those of the benchmark, {reason}")
+    complete = {**_row("theta", "better", change=-3.0), "status": "complete"}
+    assert recommend("price", [complete, partial], 30)["method"] == "theta"
+
+
 def test_direction_accuracy_shows_how_little_a_few_calls_prove():
     few = directional_accuracy([True] * 4 + [False])
     assert few["avg_directional_accuracy"] == 0.8
