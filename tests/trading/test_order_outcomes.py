@@ -3,14 +3,10 @@
 import pytest
 
 from mtdata.shared.request_context import request_id_scope
-from tests.trading._broker import BUY, SELL, Broker, place
+from tests.trading._broker import BUY, SELL, Broker, messages, place
 
 LEVELS = {"stop_loss": 1.095, "take_profit": 1.11}
 WAITING = {"order_type": "BUY_LIMIT", "price": 1.09, "stop_loss": 1.085}
-
-
-def messages(answer, code):
-    return [row["message"] for row in answer.get("warnings", ()) if isinstance(row, dict) and row["code"] == code]
 
 
 def answered(broker, code):

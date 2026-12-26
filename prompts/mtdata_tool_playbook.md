@@ -230,7 +230,7 @@ is the baseline risk warning for leveraged short-horizon operation.
   `order_ticket`. After `order_send_ambiguous` the order may still be filled, too.
   After `protection_not_applied`, `protection_not_verified`,
   `position_levels_lost`, or `opened_instead_of_reduced`, make sure at once that
-  the position has its stop, or is closed.
+  the position or pending order has its stop, or is gone.
 - `trade_modify` shows the old and the new value of everything that changes. The
   warnings `stop_widened` and `stop_removed` mean that more can be lost than
   before. After a live change, `verification_status=pending` means accepted but

@@ -29,7 +29,7 @@ If you only skim one trading doc, make it this one. The `trade_*` tools send **r
 2. **Demo while learning** — no simulated mode except an MT5 demo.
 3. **Enable guardrails** on any account that can place orders ([Account guardrails](#account-guardrails)).
 4. **Exact tickets** for modify/close; treat `--close-all` as nuclear.
-5. **Protective levels** — every order needs a stop loss (`--require-stop-loss`, on by default); a take profit is optional. If your broker opens a position without the levels that you asked for, mtdata closes it again. That fail-safe cannot be switched off.
+5. **Protective levels** — every order needs a stop loss (`--require-stop-loss`, on by default); a take profit is optional. If your broker opens the position of a market order without the levels that you asked for, mtdata closes it again. A pending order that the broker stores without its stop is cancelled. That fail-safe cannot be switched off, but nobody looks when a pending order is filled later.
 6. **Confirm the account** — every preview and every live answer names it, for example `account: "demo, ICMarketsSC-Demo"` ([if it changes](#if-another-account-is-logged-in)). To tell two logins of one kind on one server apart, compare `account_context_id` in `trade_account_info`, a hash of login and server. It does not hide the login: anybody who knows the server can find the number by trying all of them. The number itself is only in the full detail.
 
 MT5 tickets and magic numbers are unsigned 64-bit identifiers. Ticket inputs
@@ -224,8 +224,8 @@ program has closed a part of the new position already, `position_volume` says ho
 is still open. The answer uses the names of your request:
 
 - `volume` is what was filled, or what is waiting, and `price` at which price.
-- `stop_loss` and `take_profit` of a filled order are those that the terminal shows. If the
-  broker has chosen others than you, the warning `broker_adjusted` names both.
+- `stop_loss` and `take_profit` are those that the terminal shows, also for an order that
+  waits. If the broker has chosen others than you, the warning `broker_adjusted` names both.
 - `risk_currency` is what a filled order can lose up to its stop, in the currency of your
   account.
 - A waiting order has `order_status=working` and its end in `expiration`.
@@ -240,7 +240,7 @@ If `success=false`, look at `error_code`, and at `remediation`, which names the 
 | `order_send_ambiguous` | MetaTrader gave no clear answer, and mtdata did not find the order. It may still be carried out, so look at your positions and orders before you send it again. |
 | `partially_filled` | Only a part was filled. `error` says whether the rest is cancelled or still waiting. Do not send the full volume again. |
 | `order_queued` | The broker has taken the order, but not filled it yet. `trade_get_pending` lists it, and `wait_event` with `order_filled` and its `order_ticket` waits for the fill. |
-| `protection_not_applied`, `protection_not_verified` | The position did not get its stop or target. `error` says whether mtdata has closed it again. |
+| `protection_not_applied`, `protection_not_verified` | The position did not get its stop or target, or a pending order not its stop. `error` says whether mtdata has closed or cancelled it again. |
 | `position_levels_lost` | The order added to a position on a netting account, and the position has lost its stop or target. Set them at once. |
 | `opened_instead_of_reduced` | On a netting account, the position that your order should make smaller was already smaller or gone when the order arrived, for example because its stop was hit. The order has opened a new position without a stop. Close it, or give it a stop. |
 | `price_moved_beyond_deviation` | The price moved further than you allow before the broker filled the order. Nothing was bought or sold. |

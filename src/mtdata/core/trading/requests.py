@@ -253,7 +253,7 @@ class TradePlaceRequest(BaseModel):
         default=True,
         description=(
             "Refuse an order without a stop_loss. Set it to false only for an order that really shall have none. "
-            "A position that is opened without the stop or target of its order is always closed again."
+            "If the broker leaves out the stop of an order, a position is always closed again, and a pending order cancelled."
         ),
     )
     idempotency_key: Optional[str] = Field(

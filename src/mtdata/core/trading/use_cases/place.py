@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import math
 import time
 import uuid
+from contextlib import suppress
 from functools import partial
 from typing import Any, Callable, Dict, List, Optional
 
-from mtdata.core.trading import comments, validation
+from mtdata.core.trading import closing, comments, validation
+from mtdata.core.trading.book import EndCall, find_open
+from mtdata.core.trading.execution import _modify_pending_order, _modify_position
+from mtdata.core.trading.gateway import create_trading_gateway
 from mtdata.core.trading.idempotency import TradeIdempotencyStoreProtocol
 from mtdata.core.trading.prepare import OrderPlan, level_distances, refusal
 from mtdata.core.trading.requests import TradePlaceRequest
@@ -109,7 +114,7 @@ def _place(
     elif request.dry_run:
         answer = _describe(plan_order(**order), request)
     elif pending:
-        answer = place_pending_order(**order, tag=mark)
+        answer = _compare_with_broker(place_pending_order(**order, tag=mark), gateway)
     else:
         answer = _close_if_unprotected(place_market_order(**order, tag=mark), request, close_positions)
     answer = _standardize_trade_operation_payload(
@@ -206,6 +211,65 @@ def _describe(plan: OrderPlan, request: TradePlaceRequest) -> Dict[str, Any]:
             applied_comment=comment,
         )
     return {name: value for name, value in preview.items() if value is not None}
+
+
+def _compare_with_broker(answer: Dict[str, Any], gateway: Any) -> Dict[str, Any]:
+    """Show the levels that the broker keeps for a pending order. It must not wait without the stop loss that it was to have."""
+    wanted = {name: answer[name] for name in ("stop_loss", "take_profit") if answer.get(name)}
+    if not answer.get("success") or not wanted:
+        return answer
+    mt5, ticket = create_trading_gateway(gateway), answer["ticket"]
+    kind, row = _find_placed(mt5, ticket)
+    if row is not None and "stop_loss" in wanted and not row.sl:
+        change = _modify_pending_order if kind == "orders" else _modify_position
+        why = change(ticket, **wanted, gateway=mt5).get("error") or ""
+        kind, row = _find_placed(mt5, ticket)
+        if row is None or not row.sl:
+            return _cancel_without_stop(answer, mt5, kind, row, why)
+    if row is None:
+        _add_warning(answer, "levels_not_checked", (
+            "The terminal does not show the order yet, so nobody knows whether the broker keeps its stop and target."
+        ))
+        return answer
+    if kind == "positions":
+        answer.update(order_status="filled", fill_status="filled", price=row.price_open)
+    kept = dict(zip(("stop_loss", "take_profit"), validation._position_protection_levels(row)))
+    answer.update(kept)
+    others = [
+        f"{name} {kept[name]} instead of {level}" if kept[name] else f"no {name} instead of {level}"
+        for name, level in wanted.items() if not math.isclose(kept[name] or 0.0, level)
+    ]
+    if others:
+        _add_warning(answer, "broker_adjusted", f"The broker has set {' and '.join(others)}.")
+    return answer
+
+
+def _find_placed(mt5: Any, ticket: int) -> tuple[Optional[str], Any]:
+    """The pending order, or its position if it was filled at once. None if the terminal shows neither within a second."""
+    with suppress(EndCall):  # It does not hand out its lists.
+        for wait in (0.0, 0.1, 0.3, 0.6):
+            time.sleep(wait)
+            for kind in ("orders", "positions"):
+                if row := find_open(mt5, kind, ticket, purpose="check the levels of the order"):
+                    return kind, row
+    return None, None
+
+
+def _cancel_without_stop(answer: Dict[str, Any], mt5: Any, kind: Optional[str], row: Any, why: str) -> Dict[str, Any]:
+    """Cancel an order that waits without its stop loss. One that cannot be read may have it by now."""
+    ticket, stop = answer["ticket"], answer["stop_loss"]
+    if kind == "orders" and closing.cancel_orders(mt5, [row], closing.Run())[0].result == "cancelled":
+        answer.update(order_status="cancelled", error=(
+            f"The broker did not keep the stop loss of this order, so mtdata has cancelled it. Nothing was bought or sold. {why}"
+        ).strip())
+    else:
+        answer.update(
+            error=f"The broker did not keep the stop loss {stop} of order {ticket}, and mtdata could not set it. {why}".strip(),
+            remediation=f"Set it at once with trade_modify --ticket {ticket} --stop-loss {stop} --dry-run false. "
+            "trade_get_pending and trade_get_open show whether it is waiting or filled.",
+        )
+    answer.update(success=False, error_code="protection_not_applied", stop_loss=None)
+    return answer
 
 
 def _close_if_unprotected(answer: Dict[str, Any], request: TradePlaceRequest, close_positions: Any) -> Dict[str, Any]:
