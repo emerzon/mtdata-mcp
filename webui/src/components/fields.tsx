@@ -1,5 +1,6 @@
 import { useId, useState, type ReactNode } from 'react'
 import type { ParamDef } from '../types'
+import { COMMISSION } from '../lib/forecastContracts'
 import { readText, valueText, type ValueRule } from '../lib/typedText'
 
 /** What an input or select needs to belong to its label and its error. */
@@ -83,6 +84,20 @@ export function NumberField({
         />
       )}
     </Field>
+  )
+}
+
+/** The server asks for it if the account has no past deals in the symbol to learn it from. */
+export function CommissionField({ text, onText }: { text: string; onText: (text: string) => void }) {
+  return (
+    <NumberField
+      label="Commission (bps per side)"
+      text={text}
+      rule={COMMISSION}
+      placeholder="Auto"
+      note="For opening, and again for closing: 1 is 0.01% of the value. Auto is the average of your past deals."
+      onText={onText}
+    />
   )
 }
 

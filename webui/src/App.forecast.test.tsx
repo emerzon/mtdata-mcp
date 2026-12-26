@@ -201,13 +201,18 @@ describe('a backtest', () => {
     const chip = (name: string) => within(screen.getByRole('group', { name: 'Methods to compare' })).getByRole('button', { name })
     await user.click(chip('holt'))
     await fill('Test points', '10')
+    await press('Advanced Options')
+    await fill('Commission (bps per side)', '0.35')
     await press('Run Backtest')
     await screen.findByRole('table')
     await user.click(screen.getByRole('tab', { name: 'Price' }))
     await user.click(screen.getByRole('tab', { name: 'Backtest' }))
     expect(screen.getByRole('table')).toBeTruthy()
+    expect(screen.getByText(/^ensemble, theta, ses, holt · 12 bars · commission 0.35 bps · computed/)).toBeTruthy()
     expect(chip('holt').getAttribute('aria-pressed')).toBe('true')
-    expect(sentTo(sent, 'backtest')).toMatchObject([{ methods: ['ensemble', 'theta', 'ses', 'holt'], steps: 10, horizon: 12 }])
+    expect(sentTo(sent, 'backtest')).toMatchObject([
+      { methods: ['ensemble', 'theta', 'ses', 'holt'], steps: 10, horizon: 12, commission_bps_per_side: 0.35 },
+    ])
   })
 })
 

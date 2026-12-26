@@ -167,6 +167,7 @@ sent then. If the server cannot tell yet, the message stays, and you can ask onc
 | A message on the chart | The rest of the chart can still work. The message says what is wrong, or since when there are no updates. The page tries again by itself. **×** puts messages away. |
 | “Market closed since …” | The chart shows the last prices until the market opens again. |
 | “No new quote since …” | The market should be open, but nobody trades, or it has a break. The line goes with the next price. If it stays, look whether MetaTrader 5 shows newer prices. |
+| “No commission is charged …” | mtdata learns it from your past deals in the symbol, and found none. Enter what your broker charges in **Idea**, or in **Backtest** under **Advanced Options**. |
 | “Live is off …” | You have switched the updates off, and this browser remembers that. Open **Lines** and switch **Live** on. |
 | “… cannot be shown” | Press **Try again**. If that does not help, a stored setting can be the cause: the message has a button that deletes all settings of this page, also your watchlist. |
 | API asks for a token | Set `WEBAPI_AUTH_TOKEN` in `.env`, restart `mtdata-webapi`, then enter the same value in **Auth**. |

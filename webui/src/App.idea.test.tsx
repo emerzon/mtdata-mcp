@@ -28,6 +28,18 @@ describe('typing into the Idea panel', () => {
     ]))
   })
 
+  it('takes the commission that the server asks for, and leaves it out if the field is empty', async () => {
+    const { fill, compose, requests } = await openIdea()
+    await compose()
+    expect(await screen.findByText(/commission_bps_per_side/)).toBeTruthy()
+    await fill('Commission (bps per side)', '0.35')
+    await compose()
+    await waitFor(() => expect(requests()).toHaveLength(2))
+    expect(requests()[0]).not.toHaveProperty('commission_bps_per_side')
+    expect(requests()[1]).toMatchObject({ commission_bps_per_side: 0.35 })
+    expect(await screen.findByText(/^12 bars · risk 0.5% · commission 0.35 bps · computed/)).toBeTruthy()
+  })
+
   it('says what is wrong with an empty risk instead of sending another one', async () => {
     const { user } = await openIdea()
     const field = screen.getByLabelText<HTMLInputElement>('Risk %')

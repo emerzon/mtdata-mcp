@@ -7,6 +7,8 @@ export const LOOKBACK: ParamDef = { name: 'lookback', type: 'integer', minimum: 
 export const STEPS: ParamDef = { name: 'steps', type: 'integer', minimum: 1, maximum: 200 }
 export const SPACING: ParamDef = { name: 'spacing', type: 'integer', minimum: 1, maximum: 10_000 }
 export const CI_ALPHA: ParamDef = { name: 'ci_alpha', type: 'number', required: true, minimum: 0, maximum: 0.5 }
+/** Blank means the average of the account's own past deals in the symbol. */
+export const COMMISSION: ParamDef = { name: 'commission_bps_per_side', type: 'number', minimum: 0 }
 
 /** Numbers and method parameters stand here as they were typed. */
 export type ForecastSettings = {

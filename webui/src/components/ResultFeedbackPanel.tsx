@@ -11,10 +11,10 @@ export function ErrorBox({ children }: { children: ReactNode }) {
 }
 
 /** What a result was asked for, and when: it stays while the form below or above it changes. */
-export function ResultHeading({ settings, at }: { settings: string; at: number }) {
+export function ResultHeading({ settings, commission, at }: { settings: string; commission?: number; at: number }) {
   return (
     <p className="text-xs text-slate-400">
-      {settings} · computed {formatMoment(at)}
+      {settings} · {commission !== undefined && `commission ${commission} bps · `}computed {formatMoment(at)}
     </p>
   )
 }

@@ -5,7 +5,7 @@ import { priceDecimals } from '../lib/decimals'
 import { ideaPlans, isRefused } from '../lib/geometryOverlays'
 import type { LayoutBreakpoint } from '../lib/layout'
 import type { TradeIdeaPayload, TradePlan } from '../types'
-import { Field, NumberField } from './fields'
+import { CommissionField, Field, NumberField } from './fields'
 import { ErrorBox, ResultHeading } from './ResultFeedbackPanel'
 import { WorkspacePanelShell } from './WorkspacePanelShell'
 
@@ -67,6 +67,10 @@ export function IdeaPanel({ open, onClose, workspace, layoutBreakpoint }: {
           />
         ))}
       </div>
+      <CommissionField
+        text={form.commission_bps_per_side}
+        onText={(text) => change({ commission_bps_per_side: text })}
+      />
 
       <button
         type="button"
@@ -80,7 +84,11 @@ export function IdeaPanel({ open, onClose, workspace, layoutBreakpoint }: {
       {idea.error && <ErrorBox>{idea.error}</ErrorBox>}
       {shown && (
         <div className="space-y-3">
-          <ResultHeading at={shown.at} settings={`${shown.body.horizon} bars · risk ${shown.body.risk_pct}%`} />
+          <ResultHeading
+            at={shown.at}
+            settings={`${shown.body.horizon} bars · risk ${shown.body.risk_pct}%`}
+            commission={shown.body.commission_bps_per_side}
+          />
           <IdeaResult idea={shown.answer} />
           <button type="button" className="text-xs text-sky-400 hover:text-sky-300" onClick={idea.clear}>
             Remove from the chart

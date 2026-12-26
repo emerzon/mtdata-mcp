@@ -287,6 +287,7 @@ export type BacktestBody = {
   methods?: string[]
   params_per_method?: Record<string, Record<string, unknown>>
   quantity?: 'price' | 'return' | 'volatility'
+  commission_bps_per_side?: number
   denoise?: DenoiseSpecUI
   params?: Record<string, unknown>
   detail?: 'compact' | 'full'
@@ -346,6 +347,7 @@ export type TradeIdeaBody = {
   take_profit_pct?: number
   stop_loss_pct?: number
   risk_pct?: number
+  commission_bps_per_side?: number
 }
 
 export type TradeIdeaPayload = TradePlan & {

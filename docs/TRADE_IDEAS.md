@@ -99,8 +99,8 @@ the stop, and then you lose more.
 
 **Costs** are the current spread, the average commission of your own past deals in the symbol, and
 0.2 basis points of slippage per fill (one basis point is 0.01%). Change them with
-`--commission-bps-per-side` and `--slippage-bps`. The size counts the commission, too, but no
-slippage. From 10% of the amount at risk on
+`--commission-bps-per-side` and `--slippage-bps`; in the Web UI, the field **Commission** sets the
+first. The size counts the commission, too, but no slippage. From 10% of the amount at risk on
 you get a warning. Above a third there is no order, because hardly any trade can pay that.
 
 **The horizon** counts whole bars from now on: 12 hourly bars are the next 12 trading hours. It ends

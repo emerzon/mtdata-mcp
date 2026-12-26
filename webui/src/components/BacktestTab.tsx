@@ -5,6 +5,7 @@ import type { ChartWorkspace } from '../features/chart-workspace/useChartWorkspa
 import type { useRun } from '../hooks/useRun'
 import { backtestResultFeedback, backtestVerdict, directionEvidence, type Evidence } from '../lib/compactForecast'
 import {
+  COMMISSION,
   HORIZON,
   SPACING,
   STEPS,
@@ -17,7 +18,7 @@ import { formatSignedPercent } from '../lib/format'
 import { readValues } from '../lib/typedText'
 import type { BacktestBody, BacktestResult, DenoiseSpecUI } from '../types'
 import { FilterSetting } from './DenoiseModal'
-import { AdvancedOptions, NumberField, ParameterInputs } from './fields'
+import { AdvancedOptions, CommissionField, NumberField, ParameterInputs } from './fields'
 import { ErrorBox, ResultFeedbackPanel, ResultHeading } from './ResultFeedbackPanel'
 
 export const BACKTEST_FORM = {
@@ -26,6 +27,7 @@ export const BACKTEST_FORM = {
   // Blank leaves the choice to the backtest.
   steps: '',
   spacing: '',
+  commission_bps_per_side: '',
   denoise: undefined as DenoiseSpecUI | undefined,
   sharedParams: {} as Record<string, unknown>,
   paramsByMethod: {} as Record<string, Record<string, unknown>>,
@@ -46,8 +48,9 @@ export function BacktestTab({ workspace, form, onForm, run }: {
 
   const { params, params_per_method, errors: paramErrors } =
     scopedBacktestParams(form.methods, methods, form.sharedParams, form.paramsByMethod)
+  const { horizon, steps, spacing, commission_bps_per_side } = form
   const { values, errors: numberErrors } = readValues(
-    { horizon: form.horizon, steps: form.steps, spacing: form.spacing }, [HORIZON, STEPS, SPACING]
+    { horizon, steps, spacing, commission_bps_per_side }, [HORIZON, STEPS, SPACING, COMMISSION]
   )
   const hasParamErrors = Object.keys(paramErrors).length > 0
   const canRun = Boolean(symbol && form.methods.length) && !run.isRunning && !hasParamErrors && !Object.keys(numberErrors).length
@@ -95,7 +98,11 @@ export function BacktestTab({ workspace, form, onForm, run }: {
         </div>
       </div>
 
-      <AdvancedOptions hasErrors={hasParamErrors}>
+      <AdvancedOptions hasErrors={hasParamErrors || COMMISSION.name in numberErrors}>
+        <CommissionField
+          text={commission_bps_per_side}
+          onText={(text) => change({ commission_bps_per_side: text })}
+        />
         <FilterSetting value={form.denoise} onChange={(denoise) => change({ denoise })} />
         {sharedDefinitions.length > 0 && (
           <>
@@ -132,7 +139,11 @@ export function BacktestTab({ workspace, form, onForm, run }: {
       {run.error && <ErrorBox>{run.error}</ErrorBox>}
       {shown && (
         <div className="space-y-2">
-          <ResultHeading at={shown.at} settings={`${shown.body.methods?.join(', ')} · ${shown.body.horizon} bars`} />
+          <ResultHeading
+            at={shown.at}
+            settings={`${shown.body.methods?.join(', ')} · ${shown.body.horizon} bars`}
+            commission={shown.body.commission_bps_per_side}
+          />
           <ResultFeedbackPanel feedback={backtestResultFeedback(shown.answer)} />
           <BacktestTable result={shown.answer} />
         </div>

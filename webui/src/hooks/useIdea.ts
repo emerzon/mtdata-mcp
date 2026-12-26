@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { composeTradeIdea } from '../api/client'
-import { HORIZON } from '../lib/forecastContracts'
+import { COMMISSION, HORIZON } from '../lib/forecastContracts'
 import { readValues } from '../lib/typedText'
 import type { ParamDef } from '../types'
 import { useRun } from './useRun'
@@ -12,6 +12,7 @@ export const IDEA_FIELDS = {
   risk_pct: { name: 'risk_pct', type: 'number', required: true, exclusiveMinimum: 0, maximum: 100 },
   stop_loss_pct: { name: 'stop_loss_pct', ...DISTANCE },
   take_profit_pct: { name: 'take_profit_pct', ...DISTANCE },
+  commission_bps_per_side: COMMISSION,
 } satisfies Record<string, ParamDef>
 
 const PRESET = {
@@ -21,6 +22,7 @@ const PRESET = {
   // Without them, one typical move over the horizon.
   stop_loss_pct: '',
   take_profit_pct: '',
+  commission_bps_per_side: '',
 }
 
 /** The form for a trade idea, and the last idea for this chart. */
