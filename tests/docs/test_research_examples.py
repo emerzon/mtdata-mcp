@@ -158,7 +158,7 @@ def test_worked_forecast_with_the_last_price_in_its_range_has_no_direction():
     from mtdata.forecast.use_cases.compact import _annotate_forecast_generate_quality
 
     text = _read("docs/SAMPLE-TRADE.md")
-    last, end = _sample_number(text, "last observed price"), _sample_number(text, "terminal step")
+    last, end = _sample_number(text, "`current_price`"), _sample_number(text, "terminal step")
     lower, upper = map(float, re.search(r"90% range from (\d\.\d+) to (\d\.\d+)", text).groups())
     payload = _annotate_forecast_generate_quality({
         "last_price": last, "forecast_price": [last, end], "ci_status": "available", "ci_alpha": 0.1,
