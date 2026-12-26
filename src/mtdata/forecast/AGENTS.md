@@ -55,10 +55,10 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 | `monte_carlo.py` | 892 | Monte Carlo price simulation |
 | `backtest.py` | 236 | Forecast backtest: request and answer. Trading rules are tested in `analytics/strategy_backtest.py` |
 | `backtest_engine.py` | 511 | Settings, history and repeated forecasts at past points in time, for the backtest and for tuning |
-| `backtest_anchors.py` | 206 | Which past points in time are tested |
+| `backtest_anchors.py` | 206 | Which past points in time are tested, and how far apart they lie, so that they cover all hours of a day |
 | `backtest_runs.py` | 240 | One forecast per method and test point, with the prices that followed |
 | `backtest_scores.py` | 198 | Errors, comparison with the benchmark, verdicts, recommendation |
-| `backtest_trades.py` | 133 | The trades that the forecasts would have led to, at real costs |
+| `backtest_trades.py` | 133 | The trades that the forecasts would have led to, at real costs. What they prove is judged in `analytics/trade_performance.py`, for the strategy tools alike |
 | `backtest_report.py` | 108 | Table of methods and units |
 | `tune.py` | 333 | Search for better settings: finds them at earlier test points, checks them at later ones |
 | `tuning_space.py` | 380 | Settings to try per method, own search spaces, search algorithms (Optuna) |

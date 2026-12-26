@@ -325,20 +325,22 @@ def _statistics(priced: PricedTrades, df: pd.DataFrame, first: int, edges: np.nd
     }
 
 
-def _judge(rows: Sequence[Dict[str, Any]], priced: Sequence[PricedTrades], request: StrategyValidateRequest, costs_complete: bool) -> None:
+def _judge(
+    rows: Sequence[Dict[str, Any]], priced: Sequence[PricedTrades], request: StrategyValidateRequest, costs_complete: bool,
+) -> None:
     """Add a verdict to each candidate. A gain only counts after all costs, and if most periods share it."""
     verdicts = judge_trades(*(batch.net_returns for batch in priced), alpha=request.significance_alpha)
     for row, found in zip(rows, verdicts, strict=True):
-        evidence = {name: found.pop(name) for name in ("classification", "explanation")}
-        profitable = round(row["positive_fold_share"] * request.n_splits)
-        problem = None
+        evidence, problem = {name: found.pop(name) for name in ("classification", "explanation")}, None
         if not costs_complete:
-            problem = "but not every cost is known. The warnings say what is missing."
+            problem = "not every cost is known. The warnings say what is missing."
         elif row["positive_fold_share"] < request.min_positive_fold_share:
-            problem = f"but only {profitable} of {request.n_splits} periods made money. A real edge should show up in most of them."
-        if evidence["classification"] == "positive" and problem:
+            profitable = round(row["positive_fold_share"] * request.n_splits)
+            problem = f"only {profitable} of {request.n_splits} periods made money. A real edge should show up in most of them."
+        if problem and evidence["classification"] == "positive":
             evidence = {
-                "classification": "inconclusive", "explanation": f"The average trade gained more than chance explains, {problem}",
+                "classification": "inconclusive",
+                "explanation": f"The average trade gained more than chance explains, but {problem}",
             }
         row.update(evidence=evidence, **found)
 
