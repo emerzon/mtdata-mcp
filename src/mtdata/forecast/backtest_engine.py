@@ -281,6 +281,11 @@ def _load_history(setup: BacktestSetup, training: int) -> History:
             bars, first = history_with_warmup(fetch, count, training, start=setup.start, end=setup.end)
             _note_the_start(bars, first < training)
             note_late_start(bars, setup.start, setup.timeframe)
+            if setup.start and first < fewest:
+                note = (
+                    f"The first {fewest - first} bars of the period are only learned from, because the broker has no earlier bars."
+                )
+                bars.attrs["warnings"] = [*bars.attrs.get("warnings", ()), note]
     except (NoHistory, RuntimeError) as exc:
         raise BacktestRefused({"error": str(exc), "error_code": "history_unavailable"}) from exc
 

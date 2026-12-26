@@ -403,6 +403,14 @@ def test_a_period_that_begins_before_the_first_bar_is_named(monkeypatch):
     assert [found[0] for found in notes("2020-05-01")] == [note] * 3
     # Markets close for some days around New Year.
     assert not [text for found in notes("2023-12-24") for text in found if "first bar" in text]
+    # Without bars before the period, its first ones are needed to begin with, and all rules are tested later.
+    ends = "because the broker has no earlier bars."
+    assert [found[0] for found in notes("2024-01-01")] == [
+        f"The first 20 bars of the period only prepare the signals, {ends}",
+        f"The first 50 bars of the period only start the indicators, {ends}",
+        f"The first 50 bars of the period are only learned from, {ends}",
+    ]
+    assert not [text for found in notes("2024-01-10") for text in found if ends in text]
 
 
 def test_without_a_known_spread_there_is_no_result():

@@ -131,7 +131,8 @@ There is no stop loss in these trades. To test targets and stops, use
 | forecast how far the price moves, not where | [`--quantity volatility`](#volatility) |
 
 `--start` is the first bar to forecast. The methods learn from the bars before it, and the
-test points are spread over the whole period.
+test points are spread over the whole period. If your broker has too few bars before it, the
+test begins later, and a warning says so.
 
 ### What is chosen for you
 

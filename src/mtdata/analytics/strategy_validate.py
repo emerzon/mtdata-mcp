@@ -512,7 +512,7 @@ def validate_strategies(request: StrategyValidateRequest, gateway: Any) -> Dict[
     for (row, _), batch in zip(traded, priced):
         row.update(_statistics(batch, df, first_signal + 1, edges))
     _judge([row for row, _ in traded], priced, request, costs.complete(*priced))
-    return _report(request, df, results, costs, priced, first_signal)
+    return _report(request, df, results, costs, priced, first_signal, warmup)
 
 
 # The columns of the short answer, the verdict first. Rows that could not be judged have others, which say why.
@@ -539,6 +539,7 @@ def _report(
     costs: TradeCostModel,
     priced: Sequence[PricedTrades],
     first_signal: int,
+    warmup: int,
 ) -> Dict[str, Any]:
     counts = {
         status: sum(row["evaluation_status"] == status for row in results)
@@ -549,6 +550,11 @@ def _report(
     if evaluated < request.lookback and request.start is None:
         notes.append(
             f"Only {evaluated} of the {request.lookback} requested bars were tested, because the broker has no earlier bars."
+        )
+    elif request.start is not None and first_signal >= warmup:
+        notes.append(
+            f"The first {first_signal + 1 - warmup} bars of the period only prepare the signals, because the broker has no "
+            "earlier bars."
         )
     for row in results:
         if row["evaluation_status"] == "failed":
