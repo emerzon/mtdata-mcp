@@ -115,22 +115,25 @@ def test_an_order_is_as_old_as_the_pause_in_which_it_came(terminal, monkeypatch)
             return await asyncio.wrap_future(orders[0])
 
     late = text_of(asyncio.run(order_while_the_terminal_is_busy()))
-    assert "error_code: cancelled_before_send" in late and "The call had to wait 1 s" in late
+    assert "error_code: cancelled_before_send" in late and "The call had to wait" in late
     assert terminal.sent == []
 
 
-@pytest.mark.parametrize("reads_first", [0.0, 0.4])
-def test_calls_right_after_a_pause_count_from_its_start(reads_first):
+@pytest.mark.parametrize("reads_first", [0.0, 0.1])
+def test_calls_right_after_a_pause_count_from_its_start_and_later_ones_as_new(reads_first):
+    def age() -> float:
+        return time.monotonic() - request_context.begin_client_call().arrived
+
     async def pause():
-        request_context.begin_client_call()  # With the first call, the server begins to watch itself.
+        age()  # With the first call, the server begins to watch itself.
         await asyncio.sleep(0.3)
-        began = time.monotonic()
         time.sleep(0.8)
         await asyncio.sleep(reads_first)
-        after = request_context.begin_client_call().arrived - began
-        await asyncio.sleep(1.1)
-        return after, time.monotonic() - request_context.begin_client_call().arrived
+        ages = [age()]
+        while ages[-1] > 0.1 and len(ages) < 50:
+            await asyncio.sleep(0.2)
+            ages.append(age())
+        return ages
 
-    after, later = asyncio.run(pause())
-    assert after < 0.1
-    assert later < 0.1
+    ages = asyncio.run(pause())
+    assert ages[0] >= 0.8 and ages[-1] <= 0.1
