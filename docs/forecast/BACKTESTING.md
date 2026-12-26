@@ -58,9 +58,9 @@ Theta looks good here: smaller errors, 64% right directions and a profit. But it
 |--------|---------|
 | `error_vs_benchmark_pct` | How much larger the errors were than those of the simplest possible forecast: the price stays at the last close. Negative is better. |
 | `verdict` | `better` or `worse` than the simplest forecast, or `no_clear_difference` if the test cannot tell |
-| `p_value` | The chance of such a lead if the method were no better. It is raised for the number of methods you tried, because one of many always looks good. |
+| `p_value` | The chance of such a lead if the method were no better. It is raised for the number of methods you tried, because one of many always looks good. A `worse` method has none. |
 | `avg_directional_accuracy` | Share of forecasts that got the direction right. Guessing gets half of them right. |
-| `directional_accuracy_low_95`, `…_high_95` | The range that this many forecasts leave open. If it includes 0.5, guessing explains the result. |
+| `directional_accuracy_low_95`, `…_high_95` | The range that this many forecasts leave open. If it includes 0.5, guessing explains the result. If you test many methods, one of them lies above 0.5 by luck: with eight that only guess, in every fourth test. |
 | `avg_return_per_trade_pct` | Average result of trading each forecast, [after costs](#would-trading-on-it-have-paid) |
 | `avg_rmse`, `avg_mae` | The errors themselves, in the unit of the price |
 | `successful_tests`, `status` | Methods that missed a test point are `partial` and get no rank, because the others had a harder task |
@@ -102,6 +102,8 @@ how to change them. `cost_model` in the answer lists what was charged.
 - `positive`: it gained more than chance explains.
 - `negative`: it lost more than chance explains.
 - `inconclusive`: it could be luck, or there were fewer than 30 trades.
+
+The more methods you test at once, the clearer a result has to be.
 
 Many forecasts expect only a tiny move, and trading them costs more than they can earn. To
 trade only forecasts of more than 0.1%, add `--trade-threshold 0.001`.

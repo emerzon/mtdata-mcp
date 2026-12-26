@@ -116,22 +116,24 @@ def compare_losses(
 def judge(comparisons: Mapping[str, Dict[str, Any]]) -> None:
     """Say which methods are better or worse than the benchmark.
 
-    With many methods one is likely to look good by luck. The p-values are
-    raised for the number of methods that were tried.
+    With many methods one is likely to look good or bad by luck. The p-values are
+    raised for the number of methods that were tried. They tell how likely chance is
+    to make a method look so good, so one that is worse has none.
     """
     tested = [row for row in comparisons.values() if row["p_value"] is not None]
-    adjusted = holm_adjusted([row["p_value"] for row in tested])
+    lucky = holm_adjusted([row["p_value"] for row in tested])
+    unlucky = holm_adjusted([1.0 - row["p_value"] for row in tested])
     for row in comparisons.values():
         row["verdict"] = "no_clear_difference"
-    for row, p_value in zip(tested, adjusted, strict=True):
+    for row, good_luck, bad_luck in zip(tested, lucky, unlucky, strict=True):
         change = row["error_vs_benchmark_pct"]
+        row["p_value"] = round(good_luck, 4)
         if change is not None:
-            if p_value <= SIGNIFICANCE and change <= -SMALLEST_GAIN_PCT:
+            if good_luck <= SIGNIFICANCE and change <= -SMALLEST_GAIN_PCT:
                 row["verdict"] = "better"
-            elif row["p_value"] >= 1.0 - SIGNIFICANCE and change >= SMALLEST_GAIN_PCT:
-                row["verdict"] = "worse"
+            elif bad_luck <= SIGNIFICANCE and change >= SMALLEST_GAIN_PCT:
+                row.update(verdict="worse", p_value=None)
             row["error_vs_benchmark_pct"] = round(change, 2)
-        row["p_value"] = round(p_value, 4)
 
 
 def likely_luck(p_value: float) -> str:

@@ -88,7 +88,8 @@ def test_a_method_is_better_only_if_the_gain_is_real_and_worth_having():
     assert _verdicts(lucky=(-8.0, 0.2))["lucky"]["verdict"] == "no_clear_difference"
     assert _verdicts(tiny=(-0.5, 0.001))["tiny"]["verdict"] == "no_clear_difference"
     assert _verdicts(unknown=(-8.0, None))["unknown"]["verdict"] == "no_clear_difference"
-    assert _verdicts(bad=(8.0, 0.999))["bad"]["verdict"] == "worse"
+    # The chance of looking so good would be close to 1, which reads like no evidence at all.
+    assert _verdicts(bad=(8.0, 0.999))["bad"] == {"error_vs_benchmark_pct": 8.0, "p_value": None, "verdict": "worse"}
     assert _verdicts(unsure=(8.0, 0.7))["unsure"]["verdict"] == "no_clear_difference"
 
 
@@ -97,24 +98,30 @@ def test_many_tried_methods_need_stronger_evidence():
     rows = _verdicts(one=(-5.0, 0.03), two=(1.0, 0.6), three=(2.0, 0.7))
     assert rows["one"]["verdict"] == "no_clear_difference"
     assert rows["one"]["p_value"] == pytest.approx(0.09)
+    # That holds for bad results, too.
+    assert _verdicts(one=(5.0, 0.97))["one"]["verdict"] == "worse"
+    rows = _verdicts(one=(5.0, 0.97), two=(1.0, 0.6), three=(2.0, 0.7))
+    assert rows["one"]["verdict"] == "no_clear_difference"
 
 
-def test_equally_good_methods_are_rarely_called_better(monkeypatch):
+def test_equally_good_methods_are_rarely_called_better_or_worse(monkeypatch):
     # The correction for several methods starts a garbage collection every time.
     monkeypatch.setattr("gc.collect", lambda *_args: 0)
     rng = np.random.default_rng(5)
-    calls = 0
+    calls = {"better": 0, "worse": 0}
     for _ in range(400):
         # Errors with fat tails, as prices have them. The methods differ only by luck.
         common = np.abs(rng.standard_t(4, 50))
         reference = _losses(common + 0.3 * np.abs(rng.standard_t(4, 50)))
         comparisons = {
             method: compare_losses(_losses(common + 0.3 * np.abs(rng.standard_t(4, 50))), reference, root=True)
-            for method in ("a", "b", "c")
+            for method in "abcdefgh"
         }
         judge(comparisons)
-        calls += any(row["verdict"] == "better" for row in comparisons.values())
-    assert calls / 400 <= 0.05
+        for verdict in calls:
+            calls[verdict] += any(row["verdict"] == verdict for row in comparisons.values())
+    # Of these eight methods, one was called worse in 19% of the tests.
+    assert max(calls.values()) / 400 <= 0.05
 
 
 def _row(method, verdict="no_clear_difference", change=-5.0, p_value=0.01):

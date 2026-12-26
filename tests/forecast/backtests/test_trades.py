@@ -108,6 +108,20 @@ def test_yearly_figures_use_the_whole_tested_period():
     assert metrics["trades_per_year"] == pytest.approx(56 / metrics["evaluation_years"])
 
 
+def test_many_methods_that_guess_rarely_look_good_or_bad(monkeypatch):
+    """Judged alone, one of eight methods was called positive in 19% of such tests, and one negative in 17%."""
+    monkeypatch.setattr("gc.collect", lambda *_args: 0)  # The correction starts it every time.
+    found = {"positive": 0, "negative": 0}
+    for seed in range(150):
+        rng = np.random.default_rng(seed)
+        bars = bars_from(100 * np.exp(np.cumsum(rng.normal(0, 0.002, 602))))
+        guesses = {f"m{number}": {anchor: rng.choice((-1.0, 1.0)) for anchor in range(0, 600, 12)} for number in range(8)}
+        results = _trade(guesses, bars, horizon=12, last_bar=600).by_method.values()
+        for verdict in found:
+            found[verdict] += any(result["evidence"]["classification"] == verdict for result in results)
+    assert max(found.values()) / 150 <= 0.04
+
+
 def test_the_rule_is_described_in_plain_words():
     assert trade_rule(12, 0.0) == (
         "Buy at the next bar's open if the forecast ends above the last close, sell if it ends below, "

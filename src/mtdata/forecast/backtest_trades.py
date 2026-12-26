@@ -105,14 +105,15 @@ def trade_forecasts(
         return results
     results.cost_model, results.cost_quality = model.describe(*priced), model.quality(*priced)
     results.warnings.extend(model.warnings(*priced))
-    for method, batch in zip(traded, priced, strict=True):
+    verdicts = judge_trades(*(batch.net_returns for batch in priced))
+    for method, batch, evidence in zip(traded, priced, verdicts, strict=True):
         equity = batch.equity_at_closes(closes[:last_bar + 1], first_bar)
         results.by_method[method] = {
             "metrics_available": True,
             "metrics": performance_metrics(
                 batch.net_returns, equity, timeframe, symbol=symbol, observed_times=times[first_bar:last_bar + 1],
             ),
-            "evidence": judge_trades(batch.net_returns)[0],
+            "evidence": evidence,
         }
         results.by_test[method] = {
             trade.entry_idx - 1: {
