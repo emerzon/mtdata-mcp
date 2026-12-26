@@ -472,14 +472,9 @@ class TestRuntimeHelpers:
         assert ann == {} or ann is None or isinstance(ann, dict)
 
 
-# ── get_tool_registry / get_tool_functions ────────────────────────────────
+# ── get_tool_functions ───────────────────────────────────────────────────
 
 class TestToolRegistries:
-
-    def test_get_tool_registry_returns_dict(self):
-        from mtdata.core._mcp_tools import get_tool_registry
-        result = get_tool_registry()
-        assert isinstance(result, dict)
 
     def test_get_tool_functions_returns_dict(self):
         from mtdata.core._mcp_tools import get_tool_functions
@@ -487,16 +482,10 @@ class TestToolRegistries:
         assert isinstance(result, dict)
 
     def test_registries_are_copies(self):
-        from mtdata.core._mcp_tools import (
-            _TOOL_REGISTRY,
-            get_tool_functions,
-            get_tool_registry,
-        )
-        r1 = get_tool_registry()
-        r2 = get_tool_functions()
+        from mtdata.core._mcp_tools import _TOOL_REGISTRY, get_tool_functions
+        result = get_tool_functions()
         # Mutating returned dict should not affect internal state
-        r1["__test__"] = True
-        r2["__test__"] = True
+        result["__test__"] = True
         assert "__test__" not in _TOOL_REGISTRY
 
     def test_registry_views_stay_aligned_across_function_and_object_projections(self):
@@ -512,14 +501,14 @@ class TestToolRegistries:
             tools._TOOL_OBJECT_REGISTRY[key] = tool_obj
 
             assert tools.get_tool_functions()[key] is func
-            assert tools.get_tool_registry()[key] is tool_obj
+            assert tools._TOOL_OBJECT_REGISTRY[key] is tool_obj
 
             tools._TOOL_REGISTRY.pop(key, None)
             assert key not in tools.get_tool_functions()
-            assert tools.get_tool_registry()[key] is tool_obj
+            assert tools._TOOL_OBJECT_REGISTRY[key] is tool_obj
 
             tools._TOOL_OBJECT_REGISTRY.pop(key, None)
-            assert key not in tools.get_tool_registry()
+            assert key not in tools._TOOL_OBJECT_REGISTRY
         finally:
             tools._TOOL_REGISTRY.pop(key, None)
             tools._TOOL_OBJECT_REGISTRY.pop(key, None)

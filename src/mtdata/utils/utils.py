@@ -2,11 +2,8 @@ import math
 import re
 from calendar import monthrange
 from datetime import date, datetime, time, timedelta, timezone
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
-import numpy as np
-import pandas as pd
 
 from .coercion import coerce_cli_scalar
 from .time import as_utc, format_datetime_utc, lies_in_the_future, present
@@ -200,63 +197,6 @@ def parse_kv_or_json(obj: Any) -> Dict[str, Any]:
             )
         return out
     return {}
-
-
-def to_float_np(
-    values: Any,
-    *,
-    coerce: bool = True,
-    drop_na: bool = False,
-    finite_only: bool = False,
-    return_mask: bool = False,
-) -> "np.ndarray | Tuple[np.ndarray, 'np.ndarray']":
-    """Convert a pandas Series/array-like to a float NumPy array.
-
-    - coerce=True uses `pd.to_numeric(errors='coerce')` to convert invalids to NaN.
-    - drop_na=True removes NaN entries from the returned array (mask applied).
-    - finite_only=True removes non-finite entries (NaN, inf, -inf).
-    - return_mask=True returns (array, mask) where mask marks kept elements.
-
-    Notes: When both drop_na and finite_only are False, the original length is preserved.
-    """
-    try:
-        ser = pd.Series(values)
-
-        arr = (
-            pd.to_numeric(ser, errors="coerce").astype(float).to_numpy()
-            if coerce
-            else ser.astype(float).to_numpy()
-        )
-
-        mask = None
-        if drop_na or finite_only:
-            if finite_only:
-                mask = np.isfinite(arr)
-            else:
-                mask = ~pd.isna(arr)
-            arr = arr[mask]
-        if return_mask:
-            if mask is None:
-                mask = np.ones(arr.shape, dtype=bool)
-            return arr, mask
-        return arr
-    except Exception:
-        # Fallbacks
-        try:
-            arr = np.asarray(values, dtype=float)
-            if drop_na or finite_only:
-                m = np.isfinite(arr) if finite_only else ~pd.isna(arr)
-                arr = arr[m]
-                if return_mask:
-                    return arr, m
-            elif return_mask:
-                return arr, np.ones(arr.shape, dtype=bool)
-            return arr
-        except Exception:
-            empty = np.asarray([], dtype=float)
-            if return_mask:
-                return empty, np.asarray([], dtype=bool)
-            return empty
 
 
 def _ask_dateparser(text: str, now: datetime, **settings: Any) -> Any:

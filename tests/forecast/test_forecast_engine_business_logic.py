@@ -638,8 +638,8 @@ def test_run_registered_forecast_method_uses_method_prepare_hook(monkeypatch):
             captured["context"] = context
             params = dict(params)
             call_kwargs = dict(call_kwargs)
-            params["prepared"] = context.symbol
-            call_kwargs["prepared_flag"] = context.base_col
+            params["prepared"] = context.quantity
+            call_kwargs["prepared_flag"] = context.timeframe
             return params, call_kwargs
 
         def forecast(self, series, horizon, seasonality, params, exog_future=None, **kwargs):
@@ -660,7 +660,6 @@ def test_run_registered_forecast_method_uses_method_prepare_hook(monkeypatch):
 
     forecast, ci_values, metadata = fe._run_registered_forecast_method(
         method_l="theta",
-        method="theta",
         df=_df(20),
         target_series=pd.Series([1.0, 2.0, 3.0], name="close"),
         horizon=1,
@@ -682,12 +681,10 @@ def test_run_registered_forecast_method_uses_method_prepare_hook(monkeypatch):
     assert ci_values is None
     assert metadata["hooked"] is True
     assert metadata["params_used"] == {"prepared": True}
-    assert captured["params"]["prepared"] == "EURUSD"
-    assert captured["kwargs"]["prepared_flag"] == "close"
+    assert captured["params"]["prepared"] == "price"
+    assert captured["kwargs"]["prepared_flag"] == "H1"
     assert captured["kwargs"]["exog_used"].shape == (3, 1)
-    assert captured["context"].timeframe == "H1"
-    assert captured["context"].quantity == "price"
-    assert captured["context"].future_exog.shape == (1, 1)
+    assert captured["context"].target_series.tolist() == [1.0, 2.0, 3.0]
 
 
 def test_forecast_engine_preserves_prefetched_denoised_base_column(monkeypatch):

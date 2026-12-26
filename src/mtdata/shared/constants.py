@@ -52,7 +52,6 @@ MAX_HISTORY_BARS = 100_000
 # What one read may cover: those bars and room for a warm-up, or for closed hours within a period.
 MAX_BARS_PER_READ = MAX_HISTORY_BARS * 3 // 2
 
-DEFAULT_TIMEFRAME = "H1"
 # The average of three simple methods. On prices of 15 markets, its errors were 0.1% larger
 # than those of repeating the last price at 12 bars and 0.2% at 48 bars. Those of theta,
 # one of the three, were 0.4% and 1.0% larger.

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from mtdata.bootstrap.tools import bootstrap_tools, mcp
-from mtdata.core._mcp_tools import get_tool_registry, registered_tool_catalog
+from mtdata.core._mcp_tools import get_tool_functions, registered_tool_catalog
 from mtdata.core.cli.api import _invoke_cli_tool_function
 from mtdata.core.cli.contract import add_command_line_forms
 from mtdata.core.tools import tools_list
@@ -366,7 +366,7 @@ def test_tools_list_cli_inventory_matches_built_command_parsers():
     bootstrap_tools()
     full = _full_catalog()
     rows = {row["name"]: row for row in full["tools"]}
-    registry = get_tool_registry()
+    registry = get_tool_functions()
 
     for name in (
         "forecast_generate",

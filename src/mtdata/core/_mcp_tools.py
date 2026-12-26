@@ -1600,12 +1600,5 @@ def install_tool_registry(mcp_obj: Any) -> None:
         pass
 
 
-def get_tool_registry() -> Dict[str, Any]:
-    tool_objects = _project_tool_registry("tool_object")
-    if tool_objects:
-        return tool_objects
-    return _project_tool_registry("function")
-
-
 def get_tool_functions() -> Dict[str, Any]:
     return _project_tool_registry("function")

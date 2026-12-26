@@ -44,9 +44,8 @@ def _member_forecast(
                 series, history["time"].loc[series.index], context.coming, method=name, params=params, seasonality=learned.seasonality,
                 timeframe=context.timeframe, target=context.target_info,
             )
-            params, settings = member.prepare_forecast_call(params, settings, replace(
-                context, method=name, seasonality=learned.seasonality, target_series=series, history_df=history,
-            ))
+            context = replace(context, target_series=series, history_df=history)
+            params, settings = member.prepare_forecast_call(params, settings, context)
         result = member.forecast(learned.values, horizon, learned.seasonality, params, **settings)
         path = finite_forecast_array(learned.restore(result).forecast, (horizon,))
     except Exception as exc:

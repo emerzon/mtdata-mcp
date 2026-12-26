@@ -125,7 +125,6 @@ class WebApiRuntimeSettings:
     cors_origins: tuple[str, ...] = ("http://127.0.0.1:5173", "http://localhost:5173")
     webui_directory: str = "webui/dist"
     auth_token: Optional[str] = None
-    allow_remote: bool = False
 
 
 def _path_from_env(name: str, default: str) -> str:
@@ -179,10 +178,9 @@ def _with_any_port(*names: str) -> tuple[str, ...]:
 
 
 def load_web_api_runtime_settings() -> WebApiRuntimeSettings:
-    allow_remote = get_bool_env("WEBAPI_ALLOW_REMOTE", False)
     host = _require_explicit_remote_bind(
         (os.getenv("WEBAPI_HOST", "127.0.0.1").strip() or "127.0.0.1"),
-        allow_remote=allow_remote,
+        allow_remote=get_bool_env("WEBAPI_ALLOW_REMOTE", False),
         host_env="WEBAPI_HOST",
         allow_remote_env="WEBAPI_ALLOW_REMOTE",
     )
@@ -199,5 +197,4 @@ def load_web_api_runtime_settings() -> WebApiRuntimeSettings:
         cors_origins=cors_origins,
         webui_directory=(os.getenv("WEBUI_DIST_DIR", "webui/dist").strip() or "webui/dist"),
         auth_token=auth_token,
-        allow_remote=allow_remote,
     )

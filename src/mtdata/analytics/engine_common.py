@@ -128,11 +128,6 @@ def _analysis_window_metadata(
 
 
 
-def _finite(series: pd.Series) -> pd.Series:
-    return pd.to_numeric(series, errors="coerce").replace([np.inf, -np.inf], np.nan)
-
-
-
 def _percentiles(values: Iterable[float]) -> Dict[str, Optional[float]]:
     arr = np.asarray(list(values), dtype=float)
     arr = arr[np.isfinite(arr)]
