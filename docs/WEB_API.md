@@ -110,7 +110,7 @@ set. They show nothing of your account.
 
 | Address | What it shows |
 |---------|---------------|
-| `/`, `/health` | That the server runs. |
+| `/`, `/health` | That the server runs, and which version. |
 | `/ready` | Whether it reaches MetaTrader. |
 | `/app/` | The chart workspace. Its requests for data need the token. |
 | `/docs`, `/redoc`, `/openapi.json` | All routes with their parameters. |
@@ -155,7 +155,15 @@ After a 400 or 422, read `error` and change the request. Repeating it as it is r
 Basic health check. Returns JSON, not the SPA.
 
 #### `GET /health`
-Same liveness payload as `/`.
+The same answer as `/`:
+
+```json
+{"service": "mtdata-webui", "status": "ok", "version": "0.1.0", "webui_commit": "689649514c7f981140458c05568a056e62a2afe0"}
+```
+
+`webui_commit` is the last commit that changed `webui/` in the checkout, read when the server started. The chart page
+compares it with the one that it was built from, and says so if they differ. Without a checkout or without git the
+field is missing.
 
 #### `GET /ready`
 Readiness probe. Returns HTTP 200 when the terminal runs and is connected to the broker, and HTTP 503 otherwise. Also available at `GET /api/ready` and `GET /api/v1/ready`.
@@ -210,6 +218,7 @@ Fetch OHLCV candles for a symbol.
   - Response `timestamp_format` describes the actual row representation as
     `iso_utc`, `iso_offset`, or `epoch_seconds`; see
     [OUTPUT.md](OUTPUT.md#market-data-timestamps).
+  - `price_precision` is the number of decimals of a price.
   - Compact responses expose `server_utc_offset_seconds` when available.
     `detail=full` includes the full runtime timezone tree under
     `meta.runtime.timezone`. The legacy `used` compatibility field is not emitted.

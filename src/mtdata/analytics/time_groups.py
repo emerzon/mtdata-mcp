@@ -133,7 +133,7 @@ def _figures(bars: pd.DataFrame, moves: pd.Series) -> dict[str, Any]:
         "avg_range_pct": bars["range_pct"].mean(),
         # Not the average: brokers can have impossible volumes, such as 3.5e16 in 138 old daily bars of an index.
         "median_volume": bars["volume"].median() if "volume" in bars else None,
-        "avg_spread_pct": bars["spread_pct"].mean() if "spread_pct" in bars else None,
+        "avg_lowest_spread_pct": bars["spread_pct"].mean() if "spread_pct" in bars else None,
         "bars": len(bars),
     }
     return {name: value for name, value in figures.items() if value is not None and math.isfinite(value)}

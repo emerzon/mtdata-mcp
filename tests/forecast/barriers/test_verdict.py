@@ -33,6 +33,8 @@ def test_only_a_trend_from_the_user_leads_to_a_trade():
     open_costs = _judge(trend_basis="given", missing_costs=["commission", "slippage"])
     assert open_costs.recommendation == "review"
     assert "commission and slippage are not included" in open_costs.reason
+    learned = _judge(trend_basis="given", assumed_costs=["slippage"])
+    assert learned.recommendation == "review" and "but slippage is assumed. Set what you really pay." in learned.reason
     assert _judge(trend_basis="given", prob_open=0.7).recommendation == "review"
 
 
@@ -91,15 +93,16 @@ def test_both_tools_judge_the_same_pair_alike(market):
     last = float(frame.close.iloc[-1])
     market(frame, bid=last, ask=last)
     one = {"tp_min": 0.8, "tp_max": 0.8, "sl_min": 0.6, "sl_max": 0.6, "tp_steps": 1, "sl_steps": 1}
+    verdicts = {}
     for given in ({}, {"mu": 2.0}, {"drift_mode": "zero"}):
-        pair = forecast_barrier_hit_probabilities("BTCUSD", tp_pct=0.8, sl_pct=0.6, params=given)
-        search = forecast_barrier_optimize("BTCUSD", params={**one, **FREE, **given})
-        assert search["best"]["ev"] == pytest.approx(pair["ev_pct"])
-        assert search["best"]["ev_without_trend"] == pytest.approx(pair["ev_without_trend_pct"])
-        assert search["trend"] == pytest.approx(pair["trend"])
-        if given != {"mu": 2.0}:
+        for costs in ({}, {"commission_bps": 0, "slippage_bps": 0}):
+            pair = forecast_barrier_hit_probabilities("BTCUSD", tp_pct=0.8, sl_pct=0.6, params=given, **costs)
+            search = forecast_barrier_optimize("BTCUSD", params={**one, **costs, **given})
+            assert search["best"]["ev"] == pytest.approx(pair["ev_pct"])
+            assert search["best"]["ev_without_trend"] == pytest.approx(pair["ev_without_trend_pct"])
+            assert search["trend"] == pytest.approx(pair["trend"])
             assert search["status_reason"] == pair["verdict"]
             assert search["recommendation"] == pair["recommendation"]
-        else:
-            # Only the search was told that there are no commission and slippage.
-            assert (search["recommendation"], pair["recommendation"]) == ("trade", "review")
+            verdicts[(*given, *costs)] = pair["recommendation"]
+    # Costs that nobody named are only assumed, and so nothing is recommended with them.
+    assert (verdicts["mu",], verdicts["mu", "commission_bps", "slippage_bps"]) == ("review", "trade")

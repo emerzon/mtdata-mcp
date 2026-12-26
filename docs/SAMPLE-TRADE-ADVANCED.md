@@ -167,7 +167,8 @@ mtdata-cli labels_triple_barrier EURUSD --timeframe H1 --lookback 5000 --horizon
 - Stops & targets:
   - TP/SL from optimizer; time stop at horizon if neither is hit.
   - Optional partial TP at 0.5×TP; move stop to breakeven.
-- Costs: pass commission and slippage to the search. The spread is in the odds already.
+- Costs: the spread is in the odds already. If you do not pass commission and slippage, the search takes the average
+  commission of your own past deals in the symbol and 0.2 basis points of slippage per fill.
 - If you convert a plan into a live order, start with `trade_place --dry-run true` and review the CLI trade controls (`--require-stop-loss`, `--magic`, `--expiration`) before removing the preview. The unprotected-position close fail-safe is always enabled.
 
 ---

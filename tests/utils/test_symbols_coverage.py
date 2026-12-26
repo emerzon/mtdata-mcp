@@ -1123,7 +1123,7 @@ class TestSymbolsDescribe:
         assert details["quote_status"] == "unavailable"
         assert details["data_stale"] is True
         assert "time" not in details
-        assert "price_change_pct" not in details
+        assert "day_change_pct" not in details
 
 
     @patch(f"{_MT5}.symbol_info")
@@ -1330,11 +1330,10 @@ class TestSymbolsDescribe:
         assert "n_fields" not in sd
         assert "n_sequence_fields" not in sd
 
-    @patch("mtdata.core.symbols.catalog._resolve_client_tz", return_value=None)
     @patch("mtdata.core.symbols.time.time", return_value=1700000301.0)
     @patch(f"{_MT5}.symbol_info")
-    def test_default_describe_uses_compact_detail(self, mock_info, mock_time, mock_tz):
-        del mock_time, mock_tz
+    def test_default_describe_uses_compact_detail(self, mock_info, mock_time):
+        del mock_time
         info = MagicMock()
         info.__dir__ = lambda self: ["name", "time", "digits", "point"]
         info.name = "EURUSD"
@@ -1359,7 +1358,6 @@ class TestSymbolsDescribe:
         assert "quote_age_seconds" not in sd
         assert "time_epoch" not in sd
 
-    @patch("mtdata.core.symbols.catalog._resolve_client_tz", return_value=None)
     @patch("mtdata.core.symbols.time.time", return_value=1_700_000_100.0)
     @patch(f"{_MT5}.copy_ticks_range")
     @patch(f"{_MT5}.symbol_info_tick")
@@ -1370,9 +1368,8 @@ class TestSymbolsDescribe:
         mock_tick,
         mock_copy_ticks,
         mock_time,
-        mock_tz,
     ):
-        del mock_time, mock_tz
+        del mock_time
         info = MagicMock()
         info.__dir__ = lambda self: [
             "name",
@@ -1421,7 +1418,7 @@ class TestSymbolsDescribe:
         assert details["spread_pips"] == 0.9
         assert details["spread_valid"] is True
         assert details["spread_quality"] == "two_sided"
-        assert details["price_change_pct"] == -8.333333
+        assert details["day_change_pct"] == -8.333333
         assert details["price_change_basis"] == (
             "previous_trading_day_close_to_refreshed_quote"
         )
@@ -1432,13 +1429,12 @@ class TestSymbolsDescribe:
             (details["price_change_current_price"] - details["price_change_reference_price"])
             / abs(details["price_change_reference_price"])
         ) * 100.0
-        assert details["price_change_pct"] == pytest.approx(recomputed, abs=1e-6)
+        assert details["day_change_pct"] == pytest.approx(recomputed, abs=1e-6)
         assert details["price_change_period"] == {
             "start": "previous_trading_day_close",
             "end": "current_quote",
         }
 
-    @patch("mtdata.core.symbols.catalog._resolve_client_tz", return_value=None)
     @patch("mtdata.core.symbols.time.time", return_value=1_700_000_100.0)
     @patch(f"{_MT5}.copy_ticks_range", return_value=[])
     @patch(f"{_MT5}.symbol_info_tick")
@@ -1449,9 +1445,8 @@ class TestSymbolsDescribe:
         mock_tick,
         mock_copy_ticks,
         mock_time,
-        mock_tz,
     ):
-        del mock_copy_ticks, mock_time, mock_tz
+        del mock_copy_ticks, mock_time
         info = MagicMock()
         info.__dir__ = lambda self: ["name", "time", "digits", "point"]
         info.name = "EURUSD"
@@ -1607,8 +1602,8 @@ class TestSymbolsDescribe:
         assert sd["askhigh"] == 4778.01
         assert sd["session_open"] == 4750.13
         assert sd["session_close"] == 4760.87
-        assert sd["price_change_pct"] == -0.7924
-        assert sd["price_change_pct_unit"] == "percent (1.0 = 1%)"
+        assert sd["day_change_pct"] == -0.7924
+        assert sd["day_change_pct_unit"] == "percent (1.0 = 1%)"
         assert sd["price_change_basis"] == "broker_reported_price_change"
         assert sd["price_change_period"] == {
             "start": "previous_trading_day_close",

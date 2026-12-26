@@ -45,7 +45,7 @@ Large modules use subdirectories for organization:
 | Directory | Contains | Original File |
 |-----------|----------|---------------|
 | `tests/core/cli/` | The command line. `_program.py` runs the whole program in this process, from its entry point on, also with a batch from stdin | `test_cli_coverage.py` (6,006 lines) |
-| `tests/core/web_api/` | Routes of the Web API that call the real tools on a made-up broker (`_broker.py`) | made-up rows in `test_web_api_geometry.py` and others |
+| `tests/core/web_api/` | Routes of the Web API that call the real tools on a made-up broker (`_broker.py`). `test_page_answers.py` keeps their answers in `webui/src/test/answers.json` for the tests of the page: if one gets other fields, it writes the file anew and fails once | made-up rows in `test_web_api_geometry.py` and others |
 | `tests/core/regime/` | `regime_detect` on markets whose volatility is known for every bar (`_market.py`). `market.ask("hmm", ...)` is a request, `market.until(bar)` the same market at an earlier time | `test_regime_core_coverage.py` (1,594 lines) and twelve more |
 | `tests/core/market_scan/` | `market_scan`, `symbols_top_markets` and `market_radar` on the made-up market of the candle tests (`_market.py`), with prices, quotes and spreads that a test sets | `test_symbols_market_scan_coverage.py` (2,866 lines) and `test_market_scan_completeness.py` |
 | `tests/core/series/` | Tools for the statistics of a series on markets with known effects. In `_market.py`, `trade(...)` gives a symbol a random walk, and a test adds a drift, a larger size or a wider spread at some time of the day. Checks that effects are found, and that none are invented | `tests/utils/test_temporal_pure.py` (1,414 lines), `test_labels_coverage.py` (1,056 lines) and nine more |
@@ -62,7 +62,7 @@ Large modules use subdirectories for organization:
 | `tests/services/candles/` | Candle requests through the public tool on a made-up market with weekends, nights, pauses and a moving clock (`_market.py`). `market.ask(...)` is a request, `market.reads` what the terminal had to load | new; checks properties, such as "the pages add up to the period" |
 | `tests/services/coverage/` | 6 focused data-service test files | `test_data_service_coverage.py` (2,992 lines) |
 | `tests/utils/denoise/` | The filters. `test_properties.py` asks every filter for the same properties: a constant and a straight line stay, units do not matter, causal ones know no later bars. `test_filters.py` compares single ones with definitions and libraries | `test_denoise_*.py` in `tests/utils/` |
-| `tests/forecast/barriers/` | Focused barrier test files on made-up prices. The `market` fixture sets the bars and the quote that every barrier tool sees | `test_forecast_barriers.py` (2,723 lines) |
+| `tests/forecast/barriers/` | Focused barrier test files on made-up prices. The `market` fixture sets the bars, the quote, and the usual commission that every barrier tool sees | `test_forecast_barriers.py` (2,723 lines) |
 | `tests/forecast/volatility/` | 12 focused volatility test files on simulated markets of known volatility | `test_volatility_coverage.py` (2,643 lines) |
 | `tests/forecast/methods/` | What single methods answer through the public forecast on made-up bars (`_bars.py`). `ask` gives the answer and `forecast` the path. `test_every_method.py` runs all of them on the same histories | |
 | `tests/forecast/backtests/` | 9 focused forecast backtest files on made-up markets (`_market.py`) | `test_backtest_extended.py` and seven more |
@@ -72,7 +72,7 @@ Large modules use subdirectories for organization:
 | `tests/levels/` | Tests of pivots, support/resistance, confluence and volume profiles on a made-up terminal behind the real loader (`_terminal.py`) | `test_support_resistance_pure.py`, `test_confluence_levels_tool.py` and four more |
 | `tests/analytics/execution/` | `trade_execution_quality` on the made-up broker of the trading tests, with quotes and fills at given seconds (`_desk.py`) | `test_execution_observations.py` and parts of `tests/core/test_analytics_business_logic.py` |
 | `tests/analytics/strategies/` | 9 focused strategy test files on a made-up broker (`_broker.py`) that serves bars, quotes and deals | `test_strategy_backtest_business_logic.py` and six more |
-| `tests/docs/` | Guides and prompts against the program. `test_forecast_guides.py` runs every `forecast_generate` that the guides show, and `test_tuning_guide.py` every command of the tuning guide. `test_prompts.py` runs every call in `prompts/` on the made-up broker and looks up every option and field that they name. If one of them fails after a change of a tool, correct the text | |
+| `tests/docs/` | Guides and prompts against the program. `test_forecast_guides.py` runs every `forecast_generate` that the guides show, and `test_tuning_guide.py` every command of the tuning guide. `test_prompts.py` runs every call in `prompts/` on the made-up broker and looks up every option and field that they name. `test_upgrading.py` checks each row of `UPGRADING.md`: names in its columns Gone and Before must not work any more, all others must. If one of them fails after a change of a tool, correct the text | |
 
 ## CONFTEST FIXTURES
 

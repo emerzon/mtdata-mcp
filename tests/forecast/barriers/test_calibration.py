@@ -148,6 +148,18 @@ def test_estimators_distinguish_recent_shock_from_normal_noise():
         _calibrate(returns, drift_mode="zero", mu=0.5)
 
 
+@pytest.mark.parametrize("last_hour, expected", [(11, 0.004), (23, 0.001)])
+def test_a_yearly_volatility_is_scaled_to_the_coming_hours(last_hour, expected):
+    """volatility_annualized of forecast_volatility_estimate, passed on as sigma, was used as it was for busy and for calm
+    hours. Before New York opens, neither of two levels one usual move away was reached in 79% of the cases, not in 37%."""
+    times = START + 3600 * np.arange(24 * 400 + last_hour + 1)
+    returns = np.random.default_rng(3).normal(0, np.where((times[1:] % 86_400) // 3600 >= 12, 0.004, 0.001))
+    average = math.sqrt((0.004**2 + 0.001**2) / 2)
+    yearly = average * math.sqrt(8_760)
+    assert _calibrate(returns, times, sigma=yearly).sigma == pytest.approx(expected, rel=0.1)
+    assert _calibrate(returns, sigma=yearly).sigma == pytest.approx(average)
+
+
 def test_an_adaptive_trend_keeps_more_of_a_clear_one():
     noise = np.random.default_rng(5).normal(0, 0.001, 1000)
     noise -= noise.mean()

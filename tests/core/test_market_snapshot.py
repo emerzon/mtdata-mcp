@@ -29,7 +29,7 @@ def _raw_market_snapshot(**kwargs):
 def test_market_snapshot_help_discloses_builtin_section_methods():
     doc = snapshot_mod.market_snapshot.__doc__ or ""
 
-    assert "regime (opt-in): HMM only" in doc
+    assert "regime (opt-in): ``regime_detect`` with its defaults" in doc
     assert "forecast (opt-in): the default method" in doc
     assert "horizon`` applies here only" in doc
     assert "selectable analysis sections" in doc
@@ -719,7 +719,7 @@ def test_market_snapshot_compact_defaults_to_lean_snapshot(monkeypatch):
 def test_market_snapshot_compact_keeps_requested_regime_and_forecast(monkeypatch):
     def fake_call_section(name, symbol, timeframe, horizon, detail):
         if name == "regime":
-            return {"success": True, "current_regime": {"label": "calm"}, "states_last": True, "note": "..."}
+            return {"success": True, "current_regime": {"label": "calm"}, "trend": {"direction": "up"}, "method": "rule_based"}
         if name == "forecast":
             return {
                 "success": True,
@@ -738,7 +738,7 @@ def test_market_snapshot_compact_keeps_requested_regime_and_forecast(monkeypatch
         symbol="EURUSD", sections="regime,forecast", detail="compact"
     )
 
-    assert result["snapshot"]["regime"] == {"current_regime": {"label": "calm"}, "states_last": True}
+    assert result["snapshot"]["regime"] == {"current_regime": {"label": "calm"}, "trend": {"direction": "up"}}
     assert result["snapshot"]["forecast"] == {
         "method": "theta",
         "forecast": [1.1, 1.2],

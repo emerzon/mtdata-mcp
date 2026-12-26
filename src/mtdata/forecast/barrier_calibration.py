@@ -27,7 +27,12 @@ from ..utils.time_of_day import next_openings, usual_sizes
 from .barrier_constants import GBM_VOLATILITY_KEYS
 from .common import annualization_context
 from .monte_carlo import fit_garch_model
-from .volatility_models import decay_weights, history_bars, recency_weights
+from .volatility_models import (
+    decay_weights,
+    history_bars,
+    recency_weights,
+    usual_variances,
+)
 
 GBM_METHODS = frozenset({"mc_gbm", "mc_gbm_bb"})
 DEFAULT_DRIFT_SHRINKAGE = 0.75
@@ -126,6 +131,17 @@ class BarHistory:
             seconds, opens = TIMEFRAME_SECONDS[self.timeframe], self.openings(horizon)
             usual = usual_sizes(self._sizes, self.times[:-1], self.times[1:], horizon, seconds, opens)
         return usual or (np.ones(len(self.returns)), np.ones(horizon))
+
+    def liveliness(self, horizon: int) -> float:
+        """How far the price usually moves in the coming bars compared with an average one, by the time of day.
+
+        This is how forecast_volatility_estimate gets from volatility_annualized to its forecast.
+        """
+        if self.times is None:
+            return 1.0
+        seconds = TIMEFRAME_SECONDS[self.timeframe]
+        usual = usual_variances(self.returns, self.times, horizon, seconds, opens=self.openings(horizon))
+        return math.sqrt(np.mean(usual.ahead))
 
     def volatility(self, horizon: int, decay: Optional[float] = None) -> float:
         """Volatility per bar expected over the next ``horizon`` bars.
@@ -261,6 +277,8 @@ def path_inputs(method: str, params: dict[str, Any], history: BarHistory, *, hor
     elif drift != "manual":
         price_drift = _kept_trend(drift, history, params)
     sigma = given.get("sigma")
+    if sigma:
+        sigma *= history.liveliness(horizon)
     if gbm and volatility == "adaptive":
         sigma = history.volatility(horizon, decay if "ewma_lambda" in params else None)
     elif gbm and volatility != "manual":

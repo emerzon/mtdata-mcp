@@ -190,6 +190,17 @@ def test_bars_of_different_hours_are_told(market, detail):
     assert same_hour["bar_rank_comparable"] is True and same_hour["bar_as_of"] == "2026-12-22T22:00:00Z"
 
 
+@pytest.mark.parametrize("timeframe, opened, closed", [
+    ("H1", "2026-12-22T22:00:00Z", "2026-12-22T23:00:00Z"), ("D1", "2026-12-21T22:00:00Z", "2026-12-22T22:00:00Z"),
+])
+def test_the_data_of_a_scan_reach_until_its_last_bar_closed(market, timeframe, opened, closed):
+    """data_as_of was the time at which that bar opened, so scans looked a day older than the candles of the same bar."""
+    here = market("2026-12-22 23:30", timeframe)
+    for ask in (here.scan, here.radar):
+        answer = ask(symbols="EURUSD,BTCUSD", timeframe=timeframe, detail="full")
+        assert (answer["bar_as_of"], answer["data_as_of"]) == (opened, closed)
+
+
 def test_every_ranking_has_a_short_name_or_needs_none():
     declared = inspect.signature(inspect.unwrap(market_scan)).parameters["rank_by"].annotation
     choices = set(str(declared).replace("'", " ").replace(",", " ").split())

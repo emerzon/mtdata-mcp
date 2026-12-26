@@ -137,8 +137,16 @@ forward. Crypto trades in these hours, which lie on a Sunday.
 |----------|---------|---------|
 | `MT5_SERVER_TZ` | found in the bars | The clock of the broker's server, summer time included. Also decides where trading days, weeks, and H4 bars begin. |
 | `MT5_TIME_OFFSET_MINUTES` | `0` | A fixed offset from UTC. A non-zero value overrides `MT5_SERVER_TZ`. |
-| `CLIENT_TZ` / `MT5_CLIENT_TZ` | timezone of the PC | Timezone for `--timestamp-format iso`, local texts, and [ends of orders](TRADING_SAFETY.md#when-a-pending-order-ends) without a zone; `CLIENT_TZ` wins if both are set. |
+| `CLIENT_TZ` / `MT5_CLIENT_TZ` | not set | Your own timezone; `CLIENT_TZ` wins if both are set. See below. |
 | `MTDATA_BROKER_TIME_CHECK` | `false` | Checks quotes and bars once more and reports the result in the diagnostics. |
+
+With `CLIENT_TZ`, `temporal_analyze` counts the hours of your day. The periods of
+`pivot_compute_points` and `confluence_levels`, and the time of the quote in
+`symbols_describe` and `market_ticker --detail full`, are then local, with their offset,
+such as `-06:00`. The [end of an order](TRADING_SAFETY.md#when-a-pending-order-ends) without a
+zone counts on this clock, too. Without `CLIENT_TZ`, all of them are UTC. Only
+`--timestamp-format iso`, which asks for local times, and ends of orders on the command line
+then take the timezone of the PC.
 
 An unknown timezone name stops the start with an error. A running server does not
 notice a new time zone in `.env`; restart it.
@@ -257,8 +265,7 @@ metadata alongside saved results.
 ## If times look wrong
 
 1. Look at the end of a time: `Z` means UTC. An offset such as `+02:00` means
-   that you asked for local times (`--timestamp-format iso`). Set `CLIENT_TZ=UTC`
-   if you do not want that.
+   that you asked for local times, with `CLIENT_TZ` or `--timestamp-format iso`.
 2. Read the `warnings`. They name a missing broker clock, a wrong PC clock, and a
    terminal without a connection to the broker.
 3. Run the same request with `--detail full` and look at `clock_basis` and
@@ -287,8 +294,10 @@ uses the eventual close of an unfinished week or month.
 
 Diagnostic `analysis_window.period_end` is the close of the last completed
 input bar and matches `data_as_of`. The source row's earlier MT5 open timestamp
-is retained separately as `last_bar_open`. When a forming bar is explicitly
-included, `period_end_basis=forming_bar_snapshot` identifies the snapshot bound.
+is retained separately as `last_bar_open`, and in scans as `bar_as_of`. When a forming bar
+is explicitly included, `period_end_basis=forming_bar_snapshot` identifies the snapshot
+bound. `period_end` of the [correlation and cointegration tools](CAUSAL_DISCOVERY.md) is
+the same close, or the present time with `--include-incomplete true`.
 
 W1/MN1 forecast timestamps preserve the observed broker period anchor, even
 when it falls on a weekend. These keys identify calendar bars, not the first

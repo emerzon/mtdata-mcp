@@ -788,6 +788,17 @@ _ENTRY = (
     "Assumed fill, such as {\"price\":1.1,\"spread\":0.0001}, or pending order, such as "
     "{\"type\":\"buy_limit\",\"price\":1.1,\"expiry_bars\":3}."
 )
+# These tools recommend a trade only with costs that the user has named. So they have to know whether somebody has.
+AssumedSlippageBps = Annotated[
+    Optional[FiniteFloat],
+    Field(ge=0.0, description=(
+        f"Slippage in basis points per fill, charged on entry and exit. Omit it to assume {DEFAULT_SLIPPAGE_BPS:g}."
+    )),
+]
+_FROM_NOW_ON = (
+    "Bars from now on, or from as_of or the fill of a waiting order. Each counts in full: 12 H1 bars are the next 12 trading "
+    "hours, also if the running bar is nearly over."
+)
 # Said about the denoise setting that the barrier tools once had.
 _REAL_PRICES = "real prices. Smoothed ones move less, so TP and SL would look harder to reach than they are"
 _SAME_BAR_POLICY = (
@@ -801,7 +812,7 @@ class ForecastBarrierProbRequest(_PublicForecastRequest):
 
     symbol: str
     timeframe: TimeframeLiteral = "H1"
-    horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON)
+    horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON, description=_FROM_NOW_ON)
     as_of: Optional[str] = None
     start: Optional[str] = None
     end: Optional[str] = None
@@ -819,8 +830,14 @@ class ForecastBarrierProbRequest(_PublicForecastRequest):
     )
     sigma: Optional[FiniteFloat] = Field(
         None, gt=0.0,
-        description="Your own annual volatility as a fraction, 0.1 for 10%. Default: recent volatility at the coming hours.",
+        description=(
+            "Your own yearly volatility as a fraction, 0.1 for 10%, such as volatility_annualized of "
+            "forecast_volatility_estimate. It stands for an average bar and is scaled to the coming hours. Default: recent "
+            "volatility, scaled in the same way."
+        ),
     )
+    slippage_bps: AssumedSlippageBps = None
+    commission_bps_per_side: CommissionBps = None
     detail: DetailLiteral = "compact"
 
     @model_validator(mode="before")
@@ -831,8 +848,10 @@ class ForecastBarrierProbRequest(_PublicForecastRequest):
 
     @model_validator(mode="after")
     def _validate_barrier_kind(self) -> "ForecastBarrierProbRequest":
-        if self.entry and isinstance(self.barrier, SinglePriceBarrierSpec):
-            raise ValueError("entry requires a TP/SL pair.")
+        if isinstance(self.barrier, SinglePriceBarrierSpec):
+            for name in ("entry", "slippage_bps", "commission_bps_per_side"):
+                if getattr(self, name) is not None:
+                    raise ValueError(f"{name} requires a TP/SL pair.")
         requested = str(self.method or "").strip().lower() or None
         if requested in (None, "auto"):
             return self
@@ -916,7 +935,7 @@ class ForecastBarrierOptimizeRequest(_PublicForecastRequest):
     symbol: str
     entry: Optional[BarrierEntry] = Field(None, description=_ENTRY)
     timeframe: TimeframeLiteral = "H1"
-    horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON)
+    horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON, description=_FROM_NOW_ON)
     as_of: Optional[str] = None
     start: Optional[str] = None
     end: Optional[str] = None
@@ -935,7 +954,7 @@ class ForecastBarrierOptimizeRequest(_PublicForecastRequest):
             "Search settings such as tp_min=20, tp_max=80, sl_min=20, sl_max=80 in the unit of mode "
             "(percent, ticks or pips). Without limits, distances follow the symbol's volatility over the horizon. "
             "Also tp_steps and sl_steps, limits for a pair such as rr_min or max_prob_no_hit, optimizer=optuna, and "
-            "settings of the method."
+            "settings of the method. Costs in here, such as spread_pips, count for the round trip."
         ),
     )
     objective: Literal[
@@ -962,12 +981,8 @@ class ForecastBarrierOptimizeRequest(_PublicForecastRequest):
     spread_bps: Optional[FiniteFloat] = Field(
         None, ge=0.0, description="Round-trip spread in basis points (1 bp = 0.01%). Default: the current spread.",
     )
-    slippage_bps: Optional[FiniteFloat] = Field(
-        None, ge=0.0, description="Slippage in basis points per fill, charged on entry and exit. Default: not included.",
-    )
-    commission_bps_per_side: Optional[FiniteFloat] = Field(
-        None, ge=0.0, description="Commission in basis points per fill, charged on entry and exit. Default: not included.",
-    )
+    slippage_bps: AssumedSlippageBps = None
+    commission_bps_per_side: CommissionBps = None
     detail: DetailLiteral = "compact"
 
     @property
@@ -1028,7 +1043,9 @@ def volatility_lookback(lookback: Any, nested: Any) -> int | None:
 class ForecastVolatilityEstimateRequest(_PublicForecastRequest):
     symbol: str
     timeframe: TimeframeLiteral = "H1"
-    horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON)
+    horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON, description=(
+        "Bars to cover from the last complete one on. The first is the running bar, and all of it counts, also what is over."
+    ))
     method: str = Field(
         DEFAULT_VOLATILITY_METHOD,
         description=(

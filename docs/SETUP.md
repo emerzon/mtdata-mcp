@@ -328,7 +328,7 @@ Frontend package scripts (from `webui/`):
 |--------|---------|
 | `npm run build` | Production SPA → `webui/dist/` (`base` `/app/`) |
 | `npm run typecheck` | TypeScript check (`tsc --noEmit`) |
-| `npm test` | Unit tests for pure client logic |
+| `npm test` | Tests of helpers, panels and the whole page, without a server |
 | `npm run dev` | Vite dev server on `:5173` (proxies `/api` → `:8000`) |
 
 Web UI / API configuration:

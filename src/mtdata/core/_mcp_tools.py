@@ -683,8 +683,8 @@ _DECLARED_OUTPUT_PATHS = {
     "patterns_detect": frozenset(
         f"patterns.{field}" for field in (
             "mode", "timeframe", "name", "direction", "status", "start_date", "end_date", "age_bars", "start_price",
-            "end_price", "level_price", "trigger_price", "support", "resistance", "distance_atr", "target_price",
-            "target_distance_atr", "invalidation_price", "invalidation_distance_atr", "source_engines",
+            "end_price", "level_price", "trigger_price", "support", "resistance", "distance_bar_ranges", "target_price",
+            "target_distance_bar_ranges", "invalidation_price", "invalidation_distance_bar_ranges", "source_engines",
             "native_scale_factors", "volume_profile_level", "breakout_date", "confirmation_date", "target_price_2",
             "zone_low", "zone_high", "ratios", "expected_ratios", "points", "volume_profile_confluence", "details",
         )

@@ -613,6 +613,12 @@ SCHEMA_CONTRACT_CASES = [
         {"model_id": "m/s/h", "dry_run": False},
     ),
     (
+        "model-cleanup-deletes-from-the-start",
+        "forecast_models_cleanup",
+        {"dry_run": False, "offset": 0},
+        {"dry_run": False, "offset": 10},
+    ),
+    (
         "options-heston-parameter-bundle",
         "options_barrier_price",
         {

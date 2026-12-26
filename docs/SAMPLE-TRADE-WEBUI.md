@@ -39,20 +39,20 @@ that is an order.
 
 1. Switch timeframe to `D1` for a moment if you want to *see* the daily
    candles, then switch back to `H1` for the working chart.
-2. Turn on the **pivot** overlay (classic is the default).
-3. Optionally turn on **support/resistance**.
+2. Open **Levels** and switch on **Pivots** (classic is the default).
+3. Optionally switch on **Support / Resistance**.
 
-Pivots are formula levels from the last completed bar (traditionally
-yesterday’s high, low, and close). Price sitting just under the first
-resistance and above the pivot is a common “test this level” picture — not a
-signal by itself.
+Pivots are formula levels. On an hourly chart they come from yesterday’s high,
+low, and close, so the lines are called **Day PP**, **Day R1** and so on. Price
+sitting just under the first resistance and above the pivot is a common “test
+this level” picture — not a signal by itself.
 
 ---
 
 ## 4. How far might price travel?
 
 Open **Forecast** → **Volatility**. Keep method `adaptive` and horizon `12` on H1
-(about half a day). Run it.
+(about half a day), and press **From Now**.
 
 The number is a typical swing size, not a promise. Use it so targets and stops
 are not wildly smaller or larger than normal movement.
@@ -61,11 +61,13 @@ are not wildly smaller or larger than normal movement.
 
 ## 5. A simple price forecast
 
-**Forecast** → **Price**. Method `theta`, horizon `12`, quantity `price`. Run it.
-A forecast line overlays the chart.
+**Forecast** → **Price**. Keep method `ensemble`, horizon `12` and quantity
+`price`, and press **Full Forecast**. A forecast line overlays the chart.
 
-Theta is a fast baseline. Treat the path as “one plausible sketch” and look at
-the range around it: nine out of ten prices [end inside](forecast/UNCERTAINTY.md).
+The ensemble is the average of three simple methods, theta among them. The CLI
+guide takes theta alone, so its numbers differ a little. Treat the path as “one
+plausible sketch” and look at the range around it: nine out of ten prices
+[end inside](forecast/UNCERTAINTY.md).
 
 ---
 

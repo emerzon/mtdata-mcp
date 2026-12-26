@@ -20,7 +20,7 @@ def test_extract_report_pattern_rows_takes_the_rows_of_a_short_answer() -> None:
 def test_compact_report_pattern_row_says_where_a_wave_ended() -> None:
     wave = {"name": "Impulse", "direction": "down", "status": "confirmed", "end_date": "2026-12-04T12:00Z", "end_price": 1.07}
 
-    assert compact_report_pattern_row({**wave, "age_bars": 69, "distance_atr": None}) == wave
+    assert compact_report_pattern_row({**wave, "age_bars": 69, "distance_bar_ranges": None}) == wave
 
 
 @pytest.mark.parametrize(
@@ -30,7 +30,7 @@ def test_compact_report_pattern_row_says_where_a_chart_pattern_breaks(prices) ->
     """Lines and channels, the most common shapes, had no price at all."""
     row = {"name": "Rectangle", "direction": "neutral", "status": "forming", "end_date": "2026-12-22T12:00Z", **prices}
 
-    assert compact_report_pattern_row({**row, "target_price": 1.06, "distance_atr": 0.4}) == row
+    assert compact_report_pattern_row({**row, "target_price": 1.06, "distance_bar_ranges": 0.4}) == row
 
 
 def test_summarize_confluence_payload_keeps_nearest_levels() -> None:

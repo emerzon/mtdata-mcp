@@ -49,6 +49,18 @@ from .tail_risk import empirical_loss_tail, tail_average
 _MIN_RETURNS = 100
 
 
+def _from_a_closed_market(mark: Dict[str, Any]) -> bool:
+    """Whether a quote is the last one before the market closed. Nobody can get a newer one until it opens.
+
+    That holds without a broker, too, as on many weekends. The answer warns about the lost connection anyway.
+    """
+    conflict = mark.get("quote_source_conflict")
+    return (
+        mark.get("market_status") == "closed" and not mark.get("timestamp_in_future") and mark.get("spread_valid") is True
+        and not (isinstance(conflict, dict) and conflict.get("material") is not False)
+    )
+
+
 def _portfolio_mark_context(gateway: Any, positions: List[Dict[str, Any]]) -> Dict[str, Any]:
     contexts: List[Dict[str, Any]] = []
     valid_times: List[float] = []
@@ -103,6 +115,8 @@ def _portfolio_mark_context(gateway: Any, positions: List[Dict[str, Any]]) -> Di
             ask=ask,
             quote_source_conflict=freshness.get("quote_source_conflict"),
         )
+        if _from_a_closed_market(freshness):
+            freshness.pop("warning", None)  # The closure explains the age, and the answer names it once.
         contexts.append(freshness)
     if not contexts:
         return {
@@ -425,11 +439,12 @@ def decompose_portfolio_risk(  # noqa: C901
         proposed_validated["mark_price"] = mark[proposed_validated["mark_price_basis"]]
         proposed_validated["quote_time"] = mark["quote_time"]
     model_context.update(mark_context)
-    unusable_mark_symbols = {
-        str(item.get("symbol") or "")
-        for item in mark_context.get("mark_freshness", [])
-        if item.get("usable_for_live_trading") is not True
-    }
+    closed_marks = [item for item in marks.values() if _from_a_closed_market(item)]
+    unusable_marks = [
+        item for item in marks.values()
+        if item.get("usable_for_live_trading") is not True and not _from_a_closed_market(item)
+    ]
+    unusable_mark_symbols = {item["symbol"] for item in unusable_marks}
     mark_omissions = [
         {
             "symbol": str(item.get("symbol") or ""),
@@ -447,8 +462,7 @@ def decompose_portfolio_risk(  # noqa: C901
             "data_age_seconds": item.get("data_age_seconds"),
             "quote_source": item.get("quote_source"),
         }
-        for item in mark_context.get("mark_freshness", [])
-        if item.get("usable_for_live_trading") is not True
+        for item in unusable_marks
     ]
     if mark_omissions and not request.allow_partial:
         return _portfolio_error(
@@ -900,6 +914,7 @@ def decompose_portfolio_risk(  # noqa: C901
     return {
         "success": True,
         **({"partial_failure": True} if mark_omissions or failures or history_failures else {}),
+        **({"market_status": "closed", "market_status_reason": closed_marks[0]["market_status_reason"]} if closed_marks else {}),
         "holding_periods": [text for text, _ in periods],
         "risk": risk_rows,
         "proposed_trade": proposed_context,

@@ -409,6 +409,10 @@ reserved for an actual difference between two percentages, such as a change in
 win rate from 52% to 55% (`3 percentage points`). Decimal-return fields without
 the `_pct` suffix use fractions, where `0.01` means `1%`.
 
+One tool can answer in several units, so it names them once: in
+`forecast_barrier_optimize`, `distance_unit` (`pct`, `pips` or `ticks`) is the unit of
+`tp`, `sl`, `ev` and all costs. With `pct`, an `ev` of `-0.01` is a loss of 0.01%, not of 1%.
+
 ---
 
 ## Error envelope

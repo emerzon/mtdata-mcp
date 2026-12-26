@@ -15,9 +15,9 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `diagnostics.py` | — | Health checks for price history. The statistics are in `analytics/cycles.py`, `bar_outliers.py` and `volatility_cones.py`, and in `utils/stationarity.py` |
 | `denoise.py` | — | Denoising catalog tools |
 | `trading/` | — | Trading tool entry points |
-| `patterns.py` | 134 | Pattern detection tools |
+| `patterns.py` | 135 | Pattern detection tools |
 | `regime/` | — | `regime_detect`: `api.py` (the tool, and which bars it reads), `settings.py` (what each method may be told, default histories), `answers.py` (what each method says). The measures are in `analytics/market_state.py`, `volatility_phases.py` and `volatility_changes.py` |
-| `temporal.py` | 483 | Compares hours, sessions, weekdays and months. The statistics are in `analytics/time_groups.py` |
+| `temporal.py` | 480 | Compares hours, sessions, weekdays and months. The statistics are in `analytics/time_groups.py` |
 | `causal/` | — | Relations between symbols: one file for each tool, `requests.py`, and in `common.py` what all four do: choose the symbols, load their bars since a common start, and say what is missing. The statistics are in `analytics/comovement.py` and `analytics/cointegration.py`, the bars come through `analytics/shared_history.py` |
 | `calendar.py` | — | Provider-agnostic economic/earnings calendar |
 | `equity_profile.py` | — | US-issuer dossier |
@@ -30,7 +30,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `market_status.py` | — | Market/session status tools |
 | `options.py`, `options_use_cases.py` | — | Options tools and checks of their input; which contracts to show and how good the quotes are |
 | `symbols/` | — | Symbol listing/search/scan tools; `analytics/market_scan.py` reads and ranks the symbols |
-| `labels.py` | 334 | What came first after each past bar. The trades are in `analytics/barrier_labels.py` |
+| `labels.py` | 343 | What came first after each past bar. The trades are in `analytics/barrier_labels.py` |
 | `pivot.py` | 655 | Pivot, support/resistance and confluence tools |
 | `volume_profile.py` | — | Volume profile tools |
 | `level_inputs.py` | — | What the level tools share: live price, bars, checks and errors |

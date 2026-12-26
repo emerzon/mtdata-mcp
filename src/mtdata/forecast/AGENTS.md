@@ -17,7 +17,7 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 | `forecast_methods.py` | 208 | Method dispatch helpers |
 | `forecast.py` | 185 | High-level forecast convenience functions |
 | `use_cases/` | — | Forecast use-case orchestration (`compact`, `generate`, `barriers`, `barrier_answers`, `sktime_index`) |
-| `requests.py` | 1073 | Forecast request models |
+| `requests.py` | 1090 | Forecast request models |
 
 ### Method Registry
 
@@ -31,15 +31,15 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 
 | File | Lines | Purpose |
 |------|-------|---------|
-| `barriers_probabilities.py` | 284 | The odds and result of one TP/SL pair, and the odds of one price level |
-| `barriers_optimization.py` | 702 | Search for a TP/SL pair, and checks of the best one |
-| `barriers_shared.py` | 470 | Bars, quotes (`load_market`), names and seeds that both share |
+| `barriers_probabilities.py` | 292 | The odds and result of one TP/SL pair, and the odds of one price level |
+| `barriers_optimization.py` | 701 | Search for a TP/SL pair, and checks of the best one |
+| `barriers_shared.py` | 497 | Bars, quotes (`load_market`), costs (`Market.charged`), names and seeds that both share |
 | `barrier_model.py` | — | What a method learned from a history, ready to score pairs. Every tool uses it |
 | `barrier_analytic.py` | — | Exact odds and results of the default method |
 | `barrier_paths.py`, `barrier_bridge.py` | — | Simulated prices for the other methods, and touches between two closes |
 | `barrier_calibration.py` | — | Trend and volatility per bar from a history, by time of day |
 | `barrier_outcomes.py` | — | Numbers that pairs are ranked by |
-| `barrier_costs.py`, `barrier_verdict.py` | — | Costs of a round trip, and whether a pair deserves a look |
+| `barrier_costs.py`, `barrier_verdict.py` | — | Costs of a round trip, and whether a pair deserves a look. Commission and slippage that the user does not name come from `../analytics/trade_costs.py`, as in backtests and trade ideas |
 | `barrier_settings.py`, `barrier_grid.py` | — | Settings of the search, and the distances that it tries |
 | `barrier_robustness.py`, `barrier_stability.py`, `barrier_entries.py` | — | Other assumptions, other stretches of history, orders that wait |
 | `barrier_backtest.py`, `barrier_metrics.py`, `barrier_selection.py` | — | Odds compared with past prices, and the choice of a model by that |

@@ -81,7 +81,7 @@ The log names the settings file, the address for clients, and the host names und
 Then, from another terminal:
 
 ```powershell
-# The Web API runs (returns {"service":"mtdata-webui","status":"ok"})
+# The Web API runs ("status":"ok"), and in which version
 curl http://127.0.0.1:8001/health
 
 # The Web API reaches MetaTrader (HTTP 200, or 503 if not)
@@ -167,7 +167,7 @@ Remove later with `nssm stop mtdata-mcp` then `nssm remove mtdata-mcp confirm`.
 
 | Service | Check | Healthy response |
 |---------|-------|------------------|
-| `mtdata-webapi` | `GET http://<host>:<port>/health` | `{"service":"mtdata-webui","status":"ok"}` |
+| `mtdata-webapi` | `GET http://<host>:<port>/health` | `200` with `"status": "ok"`, and the version |
 | `mtdata-webapi` | `GET http://<host>:<port>/ready` | `200` when the terminal runs and is connected to the broker; `503` otherwise |
 | MCP server | `GET http://<host>:<port>/live` | `200` while the MCP process can serve HTTP requests |
 | MCP server | `GET http://<host>:<port>/ready` | `200` when the terminal runs and is connected to the broker; `503` otherwise |
@@ -236,6 +236,9 @@ name or IP address of this computer (`192.168.1.10:*`), and a token of at least
 1. Stop the task/service (`Stop-ScheduledTask` or `nssm stop`).
 2. Pull changes and reinstall if dependencies changed (`pip install -e .` or `pip install -r requirements.txt`).
 3. Start it again. mtdata loads tools and settings fresh on each start.
+
+Is your version from 15 December 2026 or older? Then read [Move from an older version](UPGRADING.md)
+first: some settings, parameters, and fields of answers are different now.
 
 ---
 

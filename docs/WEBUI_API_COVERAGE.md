@@ -13,18 +13,18 @@ Root probes (`/`, `/health`, `/ready`) are listed when the UI surfaces them.
 | `/ready` (app root) | GET | intentional-omit | — | Same readiness as `/api/v1/ready`; UI uses versioned path only. |
 | `/` | GET | intentional-omit | — | JSON health for ops; SPA is at `/app`. |
 | `/app`, `/app/` | GET | used (host) | FastAPI static mount | Production SPA shell; not a client fetch. |
-| `/api/v1/health` | GET | intentional-omit | — | Ops liveness; UI connection chip uses `/ready` only. |
-| `/api/v1/ready` | GET | used | `ConnectionStatus` → `readyCheck()` | Connection chip: 200 connected, 503 MT5 not ready. |
+| `/api/v1/health` | GET | used | `VersionNotice` | One line above the toolbar if page and server come from different versions. |
+| `/api/v1/ready` | GET | used | `ConnectionStatus` | Connection chip: 200 connected, 503 MT5 not ready, with the reason in the tooltip. |
 | `/api/v1/timeframes` | GET | used | `TimeframeSelector` | |
 | `/api/v1/instruments` | GET | used | `SymbolSelector` | |
-| `/api/v1/history` | GET | used | `useChartWorkspace` / history paging | Denoise, optional `indicators`, volume via `ohlcv=ohlcv`, live incomplete candles. |
+| `/api/v1/history` | GET | used | `useBars` | The newest 1,000 bars, older pages, and live updates. With the filter, `indicators`, and volume via `ohlcv=ohlcv`. |
 | `/api/v1/tick` | GET | used | `useChartWorkspace` live quotes | Bid/ask/last price lines. |
-| `/api/v1/pivots` | GET | used | Overlay controls + `usePivotLevels` | Method selectable (classic/fibonacci/…). |
-| `/api/v1/support-resistance` | GET | used | Overlay controls + `useSupportResistance` | Lookback, min touches, max levels, tolerance. |
+| `/api/v1/pivots` | GET | used | Levels → Pivots | `timeframe` is the period: the last day for intraday charts, the last week for D1, the last month above, or the user's choice. Method selectable (classic/fibonacci/…). |
+| `/api/v1/support-resistance` | GET | used | Levels → Support / Resistance | Lookback, min touches, max levels, tolerance, each only if the user enters one. |
 | `/api/v1/confluence` | GET | used | Levels → Confluence | Compact zones for chart price lines. |
 | `/api/v1/volume-profile` | GET | used | Levels → Volume profile | POC / VAH / VAL. |
 | `/api/v1/exposure` | GET | used | Levels → Open exposure | Read-only positions and pending for the chart symbol. |
-| `/api/v1/radar` | GET | used | Watchlist radar | Batched watchlist quotes; cap 20. |
+| `/api/v1/radar` | GET | used | Watchlist radar | Batched watchlist quotes with daily changes; cap 20. |
 | `/api/v1/session-strip` | GET | used | Watchlist session strip | Account, exposure count, market status. |
 | `/api/v1/news` | GET | used | Watchlist session strip | The two headlines at the top and the next release, read again every 10 minutes. |
 | `/api/v1/denoise/methods` | GET | used | `DenoiseModal` | |
@@ -36,9 +36,9 @@ Root probes (`/`, `/health`, `/ready`) are listed when the UI surfaces them.
 | `/api/v1/forecast/price` | POST | used | Forecast price tab | |
 | `/api/v1/forecast/volatility` | POST | used | Volatility tab | |
 | `/api/v1/backtest` | POST | used | Backtest tab | |
-| `/api/v1/trade-ideas` | POST | used | Idea panel | Preview-only compose; draws TP/SL/entry on the chart. |
+| `/api/v1/trade-ideas` | POST | used | Idea panel | Preview-only compose; draws entry, target and stop on the chart, in grey for refused ideas. |
 | `/api/v1/tools` | GET | used | Tools runner catalog | Compact paginated MCP tool index + surface meta |
-| `/api/v1/tools/{name}` | GET | used | Tools runner detail | Parameter field descriptors |
+| `/api/v1/tools/{name}` | GET | used | Tools runner detail | The form is made from `input_schema` |
 | `/api/v1/tools/{name}/invoke` | POST | used | Tools runner run | Tools that change something need the token, and a live run also `dry_run=false` and `confirm=true` |
 
 Full MCP tool → UI surface matrix: [WEBUI_TOOL_COVERAGE.md](WEBUI_TOOL_COVERAGE.md).

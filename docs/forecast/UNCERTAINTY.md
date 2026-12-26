@@ -175,7 +175,7 @@ mtdata-cli labels_triple_barrier EURUSD --timeframe H1
 ```
 
 ```
-verdict: "The average trade brought -0.019% after the spread (95% range -0.036% to -0.0026%). Without a direction, it would be -0.0013%, so the price moved against these trades in this period."
+verdict: "The average trade brought -0.019% after the lowest spread of each bar (95% range -0.036% to -0.0026%). Real costs are higher. Without a direction, it would be -0.0013%, so the price moved against these trades in this period."
 summary:
   labels: 2000
   independent_outcomes: 285

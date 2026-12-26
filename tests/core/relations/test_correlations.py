@@ -24,7 +24,7 @@ def test_it_compares_the_moves_of_the_last_closed_bars(market, moves):
     assert row["correlation"] == pytest.approx(np.corrcoef(moves["A"][-200:], moves["B"][-200:])[0, 1], abs=1e-4)
     assert row["ci_familywise_low"] < row["correlation"] < row["ci_familywise_high"]
     context = answer["context"]
-    assert (context["period_start"], context["period_end"]) == ("2026-12-10T07:00Z", "2026-12-22T14:00Z")
+    assert (context["period_start"], context["period_end"]) == ("2026-12-10T07:00Z", "2026-12-22T15:00Z")
     assert context["interval"] == "95% confidence that the interval holds the true correlation"
     assert "warnings" not in answer and "data_quality" not in answer
 
@@ -191,9 +191,9 @@ def test_a_bar_that_is_still_forming_counts_only_if_asked_for(market, moves):
     answer = correlations("A", "B", include_incomplete=True)
     assert answer["items"][0]["correlation"] > 0.95
     assert answer["context"]["forming_candle_status"] == "included"
-    assert answer["context"]["period_end"] == "2026-12-22T15:00Z"
+    assert answer["context"]["period_end"] == "2026-12-22T15:30Z"  # now, in the middle of the bar
 
 
 def test_the_clock_of_the_broker_does_not_shift_the_period(market, moves):
     market("2026-07-07 15:30:20").draw(moves)
-    assert correlations("A", "B")["context"]["period_end"] == "2026-07-07T14:00Z"
+    assert correlations("A", "B")["context"]["period_end"] == "2026-07-07T15:00Z"

@@ -90,7 +90,7 @@ these changes:
 |-------|---------|
 | `price_change_pct` | The last completed bar: its close compared with the close before. `bar_as_of` is when that bar opened |
 | `usual_change_pct` | The average size of the 100 changes before that one. It tells you what is much for this symbol; `--rank-by move_vs_usual` ranks by the change in relation to it |
-| `live_price_change_pct` | The running bar so far: the current bid compared with the last completed close. On `D1` that is the change of today |
+| `live_price_change_pct` | The running bar so far: the current bid compared with the last completed close. On `D1` that is the change of today, which `symbols_describe` calls `day_change_pct` |
 | `gap_pct` | How far the current trading day (`gap_date`) opened from the close of the day before, whatever the timeframe. Only in scans for gaps |
 
 After a break, the last completed bar can be old although nothing is missing: on a
@@ -160,10 +160,16 @@ have to call five tools:
 mtdata-cli market_snapshot EURUSD --timeframe H1 --json
 
 # Also attach optional regime + forecast sections
-mtdata-cli market_snapshot EURUSD --timeframe H1 --sections all --horizon 8 --json
+mtdata-cli market_snapshot EURUSD --timeframe H1 --sections all --json
 ```
 
 Still read-only. It does not place an order.
+
+- `regime` is what [`regime_detect`](forecast/REGIMES.md) says without any settings: how
+  large the moves are now compared with the bars before, and whether the price trends.
+- `forecast` is the default [forecast](FORECAST.md) for the next 12 bars, or as many as
+  you ask for with `--horizon`.
+- If a part has a caveat, it is listed in `warnings`, and `scope` names the part.
 
 ---
 

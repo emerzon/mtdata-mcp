@@ -846,7 +846,8 @@ def volatility_term_structure(
     """Compare how much a market moved in its last bars with how much it usually moves over so many bars.
 
     percentile_rank says how many earlier windows were calmer, and cone what calm and wild windows had. Below D1, both
-    allow for the time of day: a calm night is nothing special. For stops and targets, use expected_move_pct.
+    allow for the time of day: a calm night is nothing special. This tool only looks back. For stops and targets, take
+    expected_move from forecast_volatility_estimate.
     """
 
     def _run() -> Dict[str, Any]:
@@ -957,7 +958,7 @@ def volatility_term_structure(
             rows.append(
                 {
                     "horizon_bars": horizon,
-                    "expected_move_pct": round_significant(100 * row["volatility"] * math.sqrt(horizon), 3),
+                    "recent_move_pct": round_significant(100 * row["volatility"] * math.sqrt(horizon), 3),
                     "current_volatility": round_significant(row["volatility"] * factor, 4),
                     "current_volatility_basis": (
                         "latest_bar_abs_log_return" if horizon == 1 else f"rolling_rms_{horizon}_bar"
@@ -984,7 +985,6 @@ def volatility_term_structure(
                 code="insufficient_data", operation="volatility_term_structure",
                 details={"unavailable_horizons": unavailable_horizons},
             )
-        typical = rows[len(rows) // 2]
         out: Dict[str, Any] = {
             "success": True,
             "symbol": symbol,
@@ -994,13 +994,14 @@ def volatility_term_structure(
             "comparable_to_options_iv": False,
             "unit": "annualized_decimal_volatility" if annualize else "per_bar_decimal_volatility",
             "unit_note": (
-                f"Volatility is a fraction of the price {'per year' if annualize else 'per bar'}: 0.01 means 1%. For stops "
-                f"and targets, use expected_move_pct: the usual move over {typical['horizon_bars']} bars is about "
-                f"{typical['expected_move_pct']:g}%, if the market stays as lively as in the last {typical['horizon_bars']}."
+                f"Volatility is a fraction of the price {'per year' if annualize else 'per bar'}: 0.01 means 1%. "
+                "recent_move_pct is how far the price usually goes in so many bars at the pace of the last ones. The next "
+                "ones can be far livelier or calmer: for stops and targets, ask forecast_volatility_estimate."
             ),
+            "compared_with": f"the last {len(frame):,} bars",
             **({"time_of_day_adjusted": True} if usual is not None else {}),
             "units": {
-                "expected_move_pct": "percent of the price over the horizon",
+                "recent_move_pct": "percent of the price over the horizon",
                 "current_volatility": "decimal_return_fraction",
                 "per_bar_volatility": "per_bar_decimal_return_fraction",
                 "cone": "decimal_return_fraction",

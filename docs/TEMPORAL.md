@@ -36,11 +36,11 @@ The first answer looks like this, with 3 of its 24 rows:
   "quietest": "21:00",
   "groups": [
     {"group": "04:00", "days": 60, "avg_return_pct": 0.00169, "up_days_pct": 41.4, "volatility_pct": 0.0431,
-     "avg_range_pct": 0.0711, "median_volume": 1160, "avg_spread_pct": 0.0},
+     "avg_range_pct": 0.0711, "median_volume": 1160, "avg_lowest_spread_pct": 0.0},
     {"group": "13:00", "days": 60, "avg_return_pct": -0.033, "up_days_pct": 46.7, "volatility_pct": 0.135,
-     "avg_range_pct": 0.19, "median_volume": 3770, "avg_spread_pct": 0.0},
+     "avg_range_pct": 0.19, "median_volume": 3770, "avg_lowest_spread_pct": 0.0},
     {"group": "22:00", "days": 49, "avg_return_pct": -0.0134, "up_days_pct": 22.9, "volatility_pct": 0.0318,
-     "avg_range_pct": 0.0675, "median_volume": 254, "avg_spread_pct": 0.0146, "wide_spread": true}
+     "avg_range_pct": 0.0675, "median_volume": 254, "avg_lowest_spread_pct": 0.0146, "wide_spread": true}
   ],
   "timezone": "Europe/London"
 }
@@ -127,7 +127,7 @@ midnight.
 | `volatility_pct` | Usual size of these moves (standard deviation) |
 | `avg_range_pct` | Average distance from low to high of its *bars*, in percent |
 | `median_volume` | Usual volume of its bars: half of them have more. Mostly the number of price changes, see `volume_source` |
-| `avg_spread_pct` | Average of the lowest spread of each bar. You usually pay more |
+| `avg_lowest_spread_pct` | Average of the lowest spread of each bar. You usually pay more |
 | `wide_spread` | The spread is far wider than usual then, or right before or after |
 
 `--detail standard` and `full` add `median_return_pct`, `bars`, `p_value` and, for months, `years`. They also have
@@ -159,8 +159,8 @@ New York are open, because stocks open at 09:30.
 `--session-calendar auto` chooses by the name of the symbol and its place in the broker's list. Months are those of the
 trading day.
 
-Hours follow `--timezone`. Without it, they follow `CLIENT_TZ` from your settings, or else the clock of the computer
-that runs mtdata. `timezone_source` in the longer answers says which one it was.
+Hours follow `--timezone`. Without it, they follow `CLIENT_TZ` from your settings, or else UTC. `timezone_source` in the
+longer answers says which one it was.
 
 ## The window
 
@@ -190,7 +190,7 @@ should.
 | `--timeframe` | `H1` | Length of the bars |
 | `--group-by` | by the timeframe | `hour`, `session`, `dow`, `month` or `all` |
 | `--lookback`, `--start`, `--end` | see above | The window |
-| `--timezone` | `CLIENT_TZ`, else the computer's | Clock for hours, sessions and `--time-range` |
+| `--timezone` | `CLIENT_TZ`, else UTC | Clock for hours, sessions and `--time-range` |
 | `--day-of-week`, `--month`, `--time-range` | (none) | Filters |
 | `--session-calendar` | `auto` | `fx`, `equity` or `continuous_24_7` |
 | `--return-mode` | `pct` | `log` gives logarithmic returns |

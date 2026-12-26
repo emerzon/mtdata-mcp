@@ -4,6 +4,7 @@
  */
 
 import type { ChartOverlay, DenoiseSpecUI, HistoryBar, HistoryResponse } from '../types'
+import { isRecord } from './storage'
 
 export const CHART_INDICATOR_IDS = ['ema20', 'ema50', 'rsi14', 'macd', 'volume'] as const
 export type ChartIndicatorId = (typeof CHART_INDICATOR_IDS)[number]
@@ -41,13 +42,13 @@ const COLUMN_LABELS: Record<string, string> = {
   macd_12_26_9: 'MACD',
 }
 
-export function normalizeChartIndicators(
-  partial?: Partial<ChartIndicatorSelection> | null
-): ChartIndicatorSelection {
+/** Read a stored selection, whatever stands there. */
+export function normalizeChartIndicators(stored?: unknown): ChartIndicatorSelection {
   const next = { ...DEFAULT_CHART_INDICATORS }
-  if (!partial || typeof partial !== 'object') return next
+  if (!isRecord(stored)) return next
   for (const id of CHART_INDICATOR_IDS) {
-    if (typeof partial[id] === 'boolean') next[id] = partial[id]
+    const value = stored[id]
+    if (typeof value === 'boolean') next[id] = value
   }
   return next
 }

@@ -8,6 +8,7 @@ import re
 from collections import namedtuple
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pytest
@@ -230,6 +231,20 @@ def test_clocks_are_written_like_all_times_wherever_the_computer_is(monkeypatch,
     assert [clock for clock in clocks if not re.fullmatch(r"[\d-]{10}T\d\d:\d\d:\d\d" + re.escape(ending), clock)] == []
 
 
+@pytest.mark.parametrize(
+    "name", ["confluence_levels", "market_ticker", "pivot_compute_points", "symbols_describe", "temporal_analyze"],
+)
+def test_times_are_utc_unless_the_user_sets_a_time_zone(monkeypatch, name):
+    """These tools took the clock of the PC, so their hours and periods did not fit those of all other tools."""
+    monkeypatch.setattr(mt5_config, "client_tz_name", None)
+    monkeypatch.setattr("mtdata.bootstrap.settings._detect_local_client_tz", lambda: ZoneInfo("America/Chicago"))
+
+    for detail in ("compact", "full"):
+        assert not re.search(r"\d\d:\d\d-0[56]:00", json.dumps(json_answer(name, symbol=SYMBOL, detail=detail)))
+    monkeypatch.setattr(mt5_config, "client_tz_name", "America/Chicago")
+    assert re.search(r"\d\d:\d\d-0[56]:00", json.dumps(json_answer(name, symbol=SYMBOL, detail="full")))
+
+
 def test_no_tool_is_forgotten():
     tools = {tool.name for tool in mcp._tool_manager.list_tools()}
 
@@ -370,6 +385,15 @@ def test_a_quote_older_than_a_minute_has_one_warning_and_the_same_code_in_every_
 
     assert [warning["code"] for warning in warnings] == codes
     assert not any("is live" in warning["message"] for warning in warnings)
+
+
+def test_the_change_of_today_has_a_name_of_its_own():
+    """symbols_describe called it price_change_pct, the name that scans use for the last complete bar. On daily bars that
+    is yesterday, so one tool showed a rise and the other a fall."""
+    described = json_answer("symbols_describe", symbol=SYMBOL)["details"]
+
+    assert "day_change_pct" in described and "price_change_pct" not in described
+    assert "price_change_pct" in json_answer("market_scan", symbols=SYMBOL, timeframe="D1")["data"][0]
 
 
 def test_a_session_warns_once_about_an_old_quote(terminal):

@@ -29,6 +29,7 @@ current_regime:
   label: calm
   volatility_pct: 0.058
   percentile: 26
+  compared_with: "the 500 bars before, at any time of day"
 trend:
   direction: none
   move_pct: -0.725
@@ -43,7 +44,7 @@ source.provider: mt5
 |-------|---------|------|
 | `label` | `calm`, `normal` or `volatile`: the lowest, middle or highest third of the time before | calm |
 | `volatility_pct` | How far the price typically moves in one bar, measured over the last 20 bars, in percent | 0.058%, or about 7 [pips](../GLOSSARY.md#pip) |
-| `percentile` | How many percent of the stretches of 20 bars among the 500 bars before were calmer | 26 |
+| `percentile` | How many percent of the stretches of 20 bars among the 500 bars before (`compared_with`) were calmer | 26 |
 | `trend.move_pct` | How far the price went in the last 160 bars, in percent | down 0.7% |
 | `trend.score` | That move compared with the typical distance of random steps of the same sizes | 0.8 times as far |
 | `trend.by_chance_pct` | How often random steps go at least as far | 41% |
@@ -213,7 +214,10 @@ formed from the same returns.
 
 ### Good to know
 
-- Below H1, the label of the default method also follows the hours of the day: many nights are calm.
+- Below H1, the label of the default method also follows the hours of the day: many nights are calm, and the busy hours
+  volatile. For the size of a position that is right, because in busy hours a stop is hit sooner. Is this night calmer than
+  other nights? Ask [`volatility_term_structure`](../TIME_SERIES_DIAGNOSTICS.md#is-the-market-livelier-than-usual). It
+  compares the same 20 bars with a longer history and with what is usual at each hour, so its rank can be quite different.
 - With `--denoise`, the answer describes the smoothed prices, whose volatility is lower. `rule_based` refuses filters,
   because a smoothed price looks like a trend even if there is none.
 - If a filter fails, the answer is an error, not one for the raw prices. If it changes nothing, a warning says so.

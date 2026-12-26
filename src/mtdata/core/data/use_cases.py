@@ -497,10 +497,14 @@ def _attach_forming_indicator_warning(
     if not isinstance(last, dict) or last.get("bar_state") != "forming":
         return
     payload["indicators_include_forming_bar"] = True
-    warning = (
-        "Indicator values on the latest row include the current forming bar "
-        "and can change before that bar closes."
-    )
+    warning = {
+        "code": "indicators_include_forming_bar",
+        "scope": "candles",
+        "message": (
+            "Indicator values on the latest row include the current forming bar "
+            "and can change before that bar closes."
+        ),
+    }
     existing = payload.get("warnings")
     if isinstance(existing, list):
         if warning not in existing:

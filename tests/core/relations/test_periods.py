@@ -23,7 +23,7 @@ def test_a_period_with_more_bars_than_the_window_says_so(pair, tool):
     pair.reads.clear()
     answer = tool("EURUSD", "GBPUSD", start="2026-02-01", end="2026-12-01")
     assert answer["success"] is True
-    assert answer["context"]["period_end"] == "2026-12-01T23:00Z"
+    assert answer["context"]["period_end"] == "2026-12-02T00:00Z"
     assert "Only the bars since 2026-11-03T" in messages(answer)
     assert "although the period begins at 2026-02-01T00:00Z. Raise window_bars to use more of them." in messages(answer)
     assert max(bars for _kind, bars in pair.reads) < 600
@@ -33,7 +33,7 @@ def test_a_period_with_more_bars_than_the_window_says_so(pair, tool):
 def test_a_period_that_fits_is_used_as_a_whole(pair, tool):
     answer = tool("EURUSD", "GBPUSD", start="2026-11-10", end="2026-11-20")
     context = answer["context"]
-    assert (context["period_start"][:10], context["period_end"]) == ("2026-11-10", "2026-11-20T21:00Z")
+    assert (context["period_start"][:10], context["period_end"]) == ("2026-11-10", "2026-11-20T22:00Z")
     assert "warnings" not in answer
     longer = tool("EURUSD", "GBPUSD", start="2026-02-01", end="2026-12-01", window_bars=6_000)
     assert longer["context"]["period_start"][:10] == "2026-02-01" and "warnings" not in longer
@@ -41,12 +41,12 @@ def test_a_period_that_fits_is_used_as_a_whole(pair, tool):
 
 def test_a_start_alone_means_until_now(pair):
     answer = correlations("EURUSD", "GBPUSD", start="2026-12-14")
-    assert answer["context"]["period_end"] == "2026-12-22T14:00Z" and answer["items"][0]["samples"] == 158
+    assert answer["context"]["period_end"] == "2026-12-22T15:00Z" and answer["items"][0]["samples"] == 158
 
 
 def test_an_end_alone_means_the_bars_before_it(pair):
     answer = correlations("EURUSD", "GBPUSD", end="2026-06-01T12:00Z")
-    assert answer["context"]["period_end"] == "2026-06-01T11:00Z" and answer["items"][0]["samples"] == 500
+    assert answer["context"]["period_end"] == "2026-06-01T12:00Z" and answer["items"][0]["samples"] == 500
 
 
 @pytest.mark.parametrize("tool", TOOLS)
@@ -99,7 +99,7 @@ def test_too_short_a_period_says_what_is_needed(pair):
 def test_the_final_price_of_a_bar_is_not_used_for_a_time_when_it_was_still_forming(pair):
     """Nobody knew it then."""
     end = "2026-06-01T12:30Z"
-    assert correlations("EURUSD", "GBPUSD", end=end)["context"]["period_end"] == "2026-06-01T11:00Z"
+    assert correlations("EURUSD", "GBPUSD", end=end)["context"]["period_end"] == "2026-06-01T12:00Z"
     answer = correlations("EURUSD", "GBPUSD", end=end, include_incomplete=True)
     assert answer["error_code"] == "historical_partial_candle_unavailable"
     assert "include_incomplete=false" in answer["remediation"]
@@ -111,21 +111,21 @@ def test_days_begin_at_the_midnight_of_the_broker(market):
     market().draw(dict(zip(("EURUSD", "GBPUSD"), moves)), "D1")
     answer = correlations("EURUSD", "GBPUSD", timeframe="D1", start="2026-06-01", end="2026-11-30", min_overlap=20)
     context = answer["context"]
-    assert (context["period_start"], context["period_end"]) == ("2026-06-01T21:00Z", "2026-11-29T22:00Z")
+    assert (context["period_start"], context["period_end"]) == ("2026-06-01T21:00Z", "2026-11-30T22:00Z")
 
 
 def test_bars_that_mt5_is_still_loading_are_awaited(pair):
     """With one stale symbol, its pairs ended hours earlier, and the answer spoke of holidays."""
     pair.lag(1, "2026-12-21 10:00")
     answer = correlations("EURUSD", "GBPUSD")
-    assert answer["context"]["period_end"] == "2026-12-22T14:00Z" and "warnings" not in answer
+    assert answer["context"]["period_end"] == "2026-12-22T15:00Z" and "warnings" not in answer
 
 
 def test_bars_that_never_arrive_are_named(pair):
     bars = pair.bars["GBPUSD", CODES["H1"]]
     pair.bars["GBPUSD", CODES["H1"]] = bars[bars["time"] < pair.raw(utc("2026-12-22 08:00"))]
     answer = correlations("EURUSD", "GBPUSD")
-    assert answer["context"]["period_end"] == "2026-12-22T07:00Z"
+    assert answer["context"]["period_end"] == "2026-12-22T08:00Z"
     assert "MT5 has quotes for GBPUSD up to" in messages(answer)
 
 

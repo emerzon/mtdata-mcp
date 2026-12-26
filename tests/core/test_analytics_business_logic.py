@@ -314,14 +314,15 @@ def test_microstructure_compact_output_omits_research_events() -> None:
     )
 
     assert result["summary"]["feed_tier"] == "trade_volume"
-    assert result["summary"]["spread"]["unit"] == "fx_pips"
-    assert result["summary"]["spread"]["latest"] == pytest.approx(1.0)
-    assert result["summary"]["spread"]["recent_5m_median"] == pytest.approx(1.0)
-    assert result["summary"]["spread"]["window_median"] == pytest.approx(1.0)
-    assert result["summary"]["spread"]["window_p95"] == pytest.approx(1.0)
-    assert result["summary"]["spread"]["regime"] == "near_window_median"
-    assert result["summary"]["spread"]["basis"] == "historical_tick_window_distribution"
-    assert result["summary"]["spread"]["source"] == "mt5.copy_ticks_range"
+    # In the short answer, spread was in pips here and in points there, and in units of the price in the longer one.
+    assert "spread" not in result["summary"] and "unit" not in result["summary"]["spread_pips"]
+    assert result["summary"]["spread_pips"]["latest"] == pytest.approx(1.0)
+    assert result["summary"]["spread_pips"]["recent_5m_median"] == pytest.approx(1.0)
+    assert result["summary"]["spread_pips"]["window_median"] == pytest.approx(1.0)
+    assert result["summary"]["spread_pips"]["window_p95"] == pytest.approx(1.0)
+    assert result["summary"]["spread_pips"]["regime"] == "near_window_median"
+    assert result["summary"]["spread_pips"]["basis"] == "historical_tick_window_distribution"
+    assert result["summary"]["spread_pips"]["source"] == "mt5.copy_ticks_range"
     assert result["window"]["source"] == "minutes_back"
     assert result["window"]["requested"] == {"minutes_back": 60}
     assert result["observed_window"]["start"].endswith("Z")
@@ -367,7 +368,7 @@ def test_microstructure_spread_distribution_excludes_non_executable_snapshots() 
         gateway,
     )
 
-    assert result["summary"]["spread"]["window_median"] == pytest.approx(0.8)
+    assert result["summary"]["spread_pips"]["window_median"] == pytest.approx(0.8)
     assert result["data_quality"]["quote_coverage"] == 0.5
     assert result["data_quality"]["invalid_partial_quote_ticks"] == 30
 
@@ -421,7 +422,7 @@ def test_microstructure_compact_distinguishes_latest_from_window_spread() -> Non
         gateway,
     )
 
-    spread = result["summary"]["spread"]
+    spread = result["summary"]["spread_pips"]
     assert spread["window_median"] == pytest.approx(1.0)
     assert spread["latest"] == pytest.approx(5.0)
     assert spread["recent_5m_median"] == pytest.approx(5.0)
@@ -663,7 +664,7 @@ def test_microstructure_reconciles_latest_crossed_update_with_live_quote() -> No
         gateway,
     )
 
-    spread = result["summary"]["spread"]
+    spread = result["summary"]["spread_pips"]
     assert spread["latest"] == pytest.approx(2.0)
     assert spread["spread_valid"] is True
     assert spread["spread_quality"] == "two_sided"
@@ -691,7 +692,7 @@ def test_microstructure_counts_a_live_quote_without_a_spread() -> None:
         gateway,
     )
 
-    spread = result["summary"]["spread"]
+    spread = result["summary"]["spread_pips"]
     assert spread["latest"] == 0.0
     assert spread["spread_valid"] is True
     assert spread["regime"] == "tighter_than_window"

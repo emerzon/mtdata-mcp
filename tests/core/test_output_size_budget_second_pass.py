@@ -223,8 +223,8 @@ def test_compact_portfolio_risk_keeps_unmodeled_proposal_status() -> None:
                 "summary": {
                     "tick_rate": 12.5,
                     "tick_rate_basis": "retained_valid_ticks_per_second",
-                    "spread": {
-                        "median_pips": 0.8,
+                    "spread_pips": {
+                        "window_median": 0.8,
                         "basis": "two_sided_quotes",
                         "raw_update_as_of": "2026-08-29T12:00:00Z",
                         "raw_update_quality": "ok",
@@ -272,7 +272,7 @@ def test_compact_analysis_diagnostics_keep_results(
     if tool_name == "market_microstructure_analyze":
         assert compact[result_key] == {
             "tick_rate": 12.5,
-            "spread": {"median_pips": 0.8},
+            "spread_pips": {"window_median": 0.8},
         }
         assert compact["warnings"] == [{"message": "Real trade volume is insufficient."}]
         assert "note" not in compact

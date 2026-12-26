@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { HistoryBar } from '../types'
-import { chartQueryActivity, mergeHistoryBars } from './historyBars'
+import { joinBars, mergeHistoryBars } from './historyBars'
 
 function bar(time: number, close = time): HistoryBar {
   return { time, open: close, high: close, low: close, close }
@@ -36,17 +36,18 @@ describe('mergeHistoryBars', () => {
   })
 })
 
-describe('chartQueryActivity', () => {
-  it('keeps history active but stops live history and tick polling when Live is off', () => {
-    expect(chartQueryActivity('EURUSD', false)).toEqual({
-      history: true,
-      liveHistory: false,
-      tick: false,
-    })
-    expect(chartQueryActivity('EURUSD', true)).toEqual({
-      history: true,
-      liveHistory: true,
-      tick: true,
-    })
+describe('joinBars', () => {
+  it('lets the finished bar of a later answer replace the unfinished one', () => {
+    expect(joinBars([bar(13), bar(14, 14.5)], [bar(12), bar(13), bar(14)])).toEqual([bar(12), bar(13), bar(14)])
+  })
+
+  it('keeps bars that a later window no longer has', () => {
+    expect(joinBars([bar(1), bar(2), bar(3)], [bar(3), bar(4)])?.map((item) => item.time)).toEqual([1, 2, 3, 4])
+  })
+
+  it('says so if bars are missing in between', () => {
+    expect(joinBars([bar(1), bar(2)], [bar(4), bar(5)])).toBeNull()
+    expect(joinBars([], [bar(4), bar(5)])).toHaveLength(2)
+    expect(joinBars([bar(1)], [])).toEqual([bar(1)])
   })
 })

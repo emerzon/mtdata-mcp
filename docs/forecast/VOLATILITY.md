@@ -22,7 +22,7 @@ mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 12
 ```
 
 `--horizon` counts bars of the chosen timeframe. The first one is the bar that is
-forming now.
+forming now, and all of it counts, also the part that is over.
 
 ---
 
@@ -236,9 +236,10 @@ If it was not made for bars shorter than a day, the answer says `time_of_day_adj
 ### Yearly numbers
 
 `volatility_annualized` is the volatility of an average bar × √`bars_per_year`.
-It does not depend on the hour at which you ask. `standard` and `full` answers show the
-scaling. They also include `volatility_horizon_annualized`, which scales the coming bars
-instead, so it is lower before a quiet night.
+It does not depend on the hour at which you ask. The [barrier tools](../BARRIER_FUNCTIONS.md#trend-and-volatility)
+take it as `sigma`, and allow for the coming hours themselves. `standard` and `full` answers
+show the scaling. They also include `volatility_horizon_annualized`, which scales the coming
+bars instead, so it is lower before a quiet night. Do not pass that one on as `sigma`.
 
 `annualization_basis` names the calendar behind `bars_per_year`: 365 days for crypto and
 all others that have bars on Saturdays and Sundays, 260 weekdays for forex, and 252

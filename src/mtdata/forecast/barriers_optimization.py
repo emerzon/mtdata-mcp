@@ -21,7 +21,6 @@ from .barrier_constants import (
     DEFAULT_ENSEMBLE_METHODS,
     barrier_simulation_param_keys,
 )
-from .barrier_costs import with_given_costs
 from .barrier_entries import BarrierEntry, entry_report
 from .barrier_grid import Geometry, candidate_pairs
 from .barrier_model import BarrierModel, learn
@@ -175,7 +174,7 @@ class _Search:
         return judge(
             ev=row["ev"], ev_error=row["ev_se"], cost=self.cost if loss is None else loss, prob_tp=row["prob_tp_first"],
             prob_open=row["prob_no_hit"], trend_basis=model.inputs.trend_basis, t_value=model.past_trend.t_value,
-            unit=self.geometry.mode, missing_costs=self.geometry.costs.missing,
+            unit=self.geometry.mode, missing_costs=self.geometry.costs.missing, assumed_costs=self.geometry.costs.assumed,
         )
 
     def choice(self, ranked: pd.DataFrame, model: BarrierModel) -> Tuple[int, List[int]]:
@@ -426,11 +425,10 @@ def _next_steps(status: str, search: _Search) -> List[str]:
             "log return, in --params.",
         ],
     }.get(status, [])
-    if search.geometry.costs.missing:
-        steps.append(
-            "Pass --spread-bps, --commission-bps-per-side and --slippage-bps to include all costs, 0 for those that "
-            "you do not pay."
-        )
+    costs = search.geometry.costs
+    options = {"spread": "--spread-bps", "commission": "--commission-bps-per-side", "slippage": "--slippage-bps"}
+    if unsure := [option for name, option in options.items() if name in (*costs.missing, *costs.assumed)]:
+        steps.append(f"Set {', '.join(unsure)} to what you really pay, 0 for nothing.")
     return steps
 
 
@@ -541,7 +539,8 @@ def forecast_barrier_optimize(  # noqa: C901
         if mode == "pips" and not market.pip_size:
             return {"error": "Pip size unavailable for this symbol; mode=pips needs a forex pair. Use mode=pct or ticks."}
         long = direction == "long"
-        costs = with_given_costs(market.costs, given, long=long, pip_size=market.pip_size)
+        costs, notes = market.charged(given, long=long)
+        warnings += notes
         geometry = Geometry(costs, long, mode, market.tick_size, market.pip_size)
         experience = market.frame
         # Extra bars for a comparison of models must not change the answer itself.

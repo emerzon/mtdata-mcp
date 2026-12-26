@@ -8,6 +8,8 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from ..analytics.trade_costs import commission_unknown, learned_commission_bps
+from ..shared.constants import DEFAULT_SLIPPAGE_BPS
 from ..utils.barriers import get_pip_size as _get_pip_size
 from ..utils.barriers import get_tick_size as _get_tick_size
 from ..utils.coercion import coerce_finite_float
@@ -28,7 +30,7 @@ from ..utils.quote import (
 from ..utils.time import _format_time_minimal
 from .barrier_calibration import BarHistory
 from .barrier_constants import AUTO_BARRIER_METHOD, BARRIER_MONTE_CARLO_METHODS
-from .barrier_costs import TradeCosts, quoted_costs
+from .barrier_costs import TradeCosts, quoted_costs, with_given_costs
 from .barrier_entries import BarrierEntry, assumed_quotes
 from .barrier_model import BarrierModel
 from .barrier_paths import normalize_seed
@@ -341,6 +343,14 @@ def _live_reference_time_context(symbol: str, *, now_epoch: Optional[float] = No
     return out
 
 
+def _learned_commission(symbol: str) -> Optional[float]:
+    """What this account has paid per fill in the symbol, in basis points. None if it has never traded it."""
+    from ..utils.mt5 import _symbol_ready_guard, mt5
+
+    with _symbol_ready_guard(symbol):  # MetaTrader may not know what a hidden symbol is worth before its first quote.
+        return learned_commission_bps(mt5.account_info(), symbol, mt5.symbol_info(symbol), mt5)
+
+
 def _symbol_price_precision(symbol: str) -> Optional[int]:
     try:
         from ..utils.mt5 import get_symbol_info_cached
@@ -377,6 +387,23 @@ class Market:
 
     def last(self, bars: int) -> "Market":
         return replace(self, frame=self.frame.iloc[-bars:].reset_index(drop=True))
+
+    def charged(self, given: Dict[str, Any], *, long: bool) -> Tuple[TradeCosts, List[str]]:
+        """All costs of a trade, and a warning if one is unknown. ``given`` are those that the user has named.
+
+        The others are the same as in backtests and trade ideas: what this account has paid so far, and a usual slippage.
+        """
+        costs = with_given_costs(self.costs, given, long=long, pip_size=self.pip_size)
+        usual, warnings = {}, []
+        if costs.commission is None:
+            per_fill = _learned_commission(self.symbol)
+            if per_fill is None:
+                warnings.append(commission_unknown(self.symbol))
+            else:
+                usual["commission"] = 2 * per_fill / 100
+        if costs.slippage is None:
+            usual["slippage"] = 2 * DEFAULT_SLIPPAGE_BPS / 100
+        return replace(costs, **usual, assumed=tuple(usual)), warnings
 
     @property
     def history(self) -> BarHistory:

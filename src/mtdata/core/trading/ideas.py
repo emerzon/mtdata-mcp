@@ -256,19 +256,17 @@ def _plan_sides(
     idea: _Idea, sides: Iterable[str], quote: Dict[str, float], spread_source: str,
 ) -> Dict[str, "SidePlan"]:
     """Stop, target and costs of each side. Costs that hardly any trade can pay speak against an order."""
-    from ...analytics.trade_costs import account_commission_bps
+    from ...analytics.trade_costs import commission_unknown, learned_commission_bps
     from ...analytics.trade_plan import SidePlan
 
     request = idea.request
     commission, source = request.commission_bps_per_side, "explicit"
     if commission is None:
-        commission, source = account_commission_bps(request.symbol, idea.info, idea.mt5), "account_deals"
+        commission = learned_commission_bps(idea.mt5.account_info(), request.symbol, idea.info, idea.mt5)
+        source = "account_deals"
     if commission is None:
         commission, source = 0.0, "none_found"
-        idea.warn("commission_unavailable", (
-            f"No commission is counted, because this account has no past deals in {request.symbol} to learn it from. Set "
-            "commission_bps_per_side if your broker charges one."
-        ))
+        idea.warn("commission_unavailable", commission_unknown(request.symbol))
     typical = 100.0 * idea.outlook.typical_move
     target_pct, stop_pct = request.take_profit_pct or typical, request.stop_loss_pct or typical
     plans = {}
@@ -447,7 +445,11 @@ def _check_order(idea: _Idea, row: Dict[str, Any]) -> None:
 
 
 def _add_forecast(idea: _Idea) -> None:
-    """Add the forecast of the default method. It is information, and the plan does not depend on it."""
+    """Add the forecast of the default method. It is information, and the plan does not depend on it.
+
+    Its first bar is the rest of the running one. The range is therefore that of the plan, which counts whole bars from now
+    on: late in a day, the other one would reach less than half as far as the stop whose odds stand next to it.
+    """
     from ...forecast.requests import ForecastGenerateRequest
     from ..forecast import forecast_generate
 
@@ -458,12 +460,15 @@ def _add_forecast(idea: _Idea) -> None:
         ))
         if answer.get("error"):
             raise ValueError(answer["error"])
-        last = answer["forecast"][-1]
-        idea.shown["forecast"] = {
-            "method": answer["method"], "price": last["value"],
-            **{name: last[name] for name in ("lower_price", "upper_price") if name in last},
-        }
-        idea.details["forecast_points"] = answer["forecast"]
+        price, digits = answer["forecast"][-1]["value"], validation._safe_int_attr(idea.info, "digits", 5)
+        idea.shown["forecast"] = {"method": answer["method"], "price": price, **{
+            name: round(price * math.exp(sign * idea.outlook.usual_range), digits)
+            for name, sign in (("lower_price", -1), ("upper_price", 1))
+        }}
+        idea.details["forecast_points"] = [
+            {name: value for name, value in row.items() if name not in ("lower_price", "upper_price")}
+            for row in answer["forecast"]
+        ]
     except MT5ConnectionError:
         raise
     except Exception as exc:

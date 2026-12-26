@@ -18,6 +18,16 @@ def test_the_default_says_how_volatile_the_market_is_now(size, label):
     assert now["percentile"] == (0 if label == "calm" else 100)
 
 
+@pytest.mark.parametrize(("timeframe", "bars", "compared_with"), [
+    ("H1", 900, "the 500 bars before, at any time of day"), ("D1", 900, "the 500 bars before"),
+    ("D1", 300, "the 280 bars before"),
+])
+def test_the_answer_names_what_the_market_is_compared_with(timeframe, bars, compared_with):
+    """volatility_term_structure ranks the same 20 bars otherwise, and neither answer said why."""
+    now = Market(steps((bars, 1e-3)), timeframe=timeframe).ask()["current_regime"]
+    assert now["compared_with"] == compared_with
+
+
 def test_an_ordinary_stretch_is_normal():
     labels = [Market(steps((620, 1e-3)), seed=seed).ask()["current_regime"]["label"] for seed in range(30)]
     assert {labels.count(name) >= 4 for name in ("calm", "normal", "volatile")} == {True}

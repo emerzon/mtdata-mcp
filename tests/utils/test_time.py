@@ -75,6 +75,9 @@ def test_client_local_formatters_share_resolved_timezone(monkeypatch) -> None:
     client_tz = timezone(timedelta(hours=5, minutes=30))
     monkeypatch.setattr(time_utils, "_resolve_client_tz", lambda: client_tz)
 
+    # The zone of the PC alone is no wish for local times.
+    assert time_utils._use_client_tz() is False
+    monkeypatch.setattr("mtdata.bootstrap.settings.mt5_config.client_tz_name", "Asia/Kolkata")
     assert time_utils._use_client_tz() is True
     assert time_utils._format_time_minimal_local(0) == "1970-01-01T05:30+05:30"
 

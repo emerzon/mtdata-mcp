@@ -44,7 +44,7 @@ The first answer looks like this:
   "context": {
     "timeframe": "H1",
     "period_start": "2026-11-23T06:00Z",
-    "period_end": "2026-12-22T01:00Z",
+    "period_end": "2026-12-22T02:00Z",
     "method": "pearson",
     "transform": "log_return",
     "interval": "95% confidence that all 3 intervals hold the true correlation"

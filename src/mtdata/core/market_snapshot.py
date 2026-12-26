@@ -36,7 +36,7 @@ from .tool_calling import call_tool_sync_structured
 logger = logging.getLogger(__name__)
 
 _DEFAULT_SECTIONS = ("quote", "status", "levels", "patterns")
-_DEFAULT_FORECAST_HORIZON = 8
+_DEFAULT_FORECAST_HORIZON = 12  # as in the other tools that look ahead
 _SNAPSHOT_PATTERN_BARS = 3
 _VALID_SECTIONS = frozenset(
     {
@@ -617,7 +617,7 @@ def _snapshot_summary_payload(sections: Dict[str, Any]) -> Dict[str, Any]:  # no
         if isinstance(rows, list) and rows:
             out["patterns"] = rows
     if isinstance(regime, dict):
-        compact_regime = {key: regime[key] for key in ("current_regime", "states_last") if key in regime}
+        compact_regime = {key: regime[key] for key in ("current_regime", "trend") if key in regime}
         if compact_regime:
             out["regime"] = compact_regime
     if isinstance(forecast, dict):
@@ -646,6 +646,22 @@ def _snapshot_summary_payload(sections: Dict[str, Any]) -> Dict[str, Any]:  # no
         if compact_forecast:
             out["forecast"] = compact_forecast
     return out
+
+
+def _section_warnings(sections: Dict[str, Any], known: list[Any]) -> list[Dict[str, Any]]:
+    """What the sections warn about and the answer does not say yet, each once, with its sections as the scope."""
+    # A code is enough: by now, the text about a wrong PC clock can name a second more.
+    said = {warning.get(name) for warning in known for name in ("code", "message")} - {None}
+    found: Dict[str, Dict[str, Any]] = {}
+    for name, section in sections.items():
+        for warning in section.get("warnings") or []:
+            row = dict(warning) if isinstance(warning, dict) else {"message": str(warning)}
+            names = found.setdefault(str(row.get("message")), {**row, "scope": []})["scope"]
+            if name not in names:
+                names.append(name)
+    return [
+        {**row, "scope": ",".join(row["scope"])} for text, row in found.items() if not said & {text, row.get("code")}
+    ]
 
 
 def _embedded_section_payload(name: str, payload: Any) -> Any:
@@ -712,7 +728,6 @@ def _call_section(name: str, symbol: str, timeframe: str, horizon: int, detail: 
                 regime_detect,
                 symbol=symbol,
                 timeframe=timeframe,
-                method="hmm",
                 detail="compact",
             )
         if name == "forecast":
@@ -753,7 +768,7 @@ def market_snapshot(
     - levels: support/resistance with that tool's defaults, from completed
       bars (``input_bar_policy=closed_bars_only``)
     - patterns: candlestick mode only, detail=compact, lookback=3, top_k=3
-    - regime (opt-in): HMM only, detail=compact (calm or volatile phase, and since when)
+    - regime (opt-in): ``regime_detect`` with its defaults: how large the moves are now, and whether the price trends
     - forecast (opt-in): the default method, detail=standard; ``horizon`` applies here only
 
     Top-level ``detail`` mainly shapes the assembled snapshot envelope: compact
@@ -871,8 +886,13 @@ def market_snapshot(
         if isinstance(quote_payload, dict):
             if isinstance(quote_payload.get("source"), dict):
                 payload["source"] = dict(quote_payload["source"])
+        warnings = list(payload.get("warnings") or [])
         if quote_warning is not None:
-            payload["warnings"] = [quote_warning]
+            warnings.append(quote_warning)
+        if detail_mode in {"summary", "compact"}:  # otherwise each section shows its own
+            warnings += _section_warnings(usable_sections, warnings)
+        if warnings:
+            payload["warnings"] = warnings
         if detail_mode in {"summary", "compact"}:
             payload["sections_summarized"] = list(selected)
             summary_payload = _snapshot_summary_payload(usable_sections)

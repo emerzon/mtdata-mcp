@@ -308,10 +308,7 @@ class TradeCostModel:
                 "the same average spread. Set spread_bps to use your own figure."
             )
         if self.commission_source == "none_found":
-            notes.append(
-                "No commission is charged, because this account has no past deals in "
-                f"{self.symbol} to learn it from. Set commission_bps_per_side if your broker charges one."
-            )
+            notes.append(commission_unknown(self.symbol))
         if not self.complete(*batches):
             notes.append(
                 "The broker's overnight rates are unavailable, so trades held overnight "
@@ -364,21 +361,34 @@ def account_commission_bps(symbol: str, info: Any, source: Any) -> Optional[floa
 _learned_commissions: Dict[Tuple[Any, Any, str], Tuple[float, float]] = {}
 
 
+def learned_commission_bps(account: Any, symbol: str, info: Any, source: Any) -> Optional[float]:
+    """The same, but what was learned counts for an hour, because it takes a while to read the deals of a year."""
+    key = getattr(account, "login", None), getattr(account, "server", None), symbol
+    bps, learned_at = _learned_commissions.get(key, (None, 0.0))
+    if bps is None or time.monotonic() - learned_at > 3_600:
+        bps = account_commission_bps(symbol, info, source)
+        if bps is not None:
+            _learned_commissions[key] = bps, time.monotonic()
+    return bps
+
+
+def commission_unknown(symbol: str) -> str:
+    """What to say if nothing could be learned, mostly because there are no such deals."""
+    return (
+        f"No commission is charged, because none could be learned from past deals in {symbol} on this account. Set "
+        "commission_bps_per_side to what your broker charges, or to 0 if that is nothing."
+    )
+
+
 def round_trip_commission(
     account: Any, symbol: str, info: Any, price: float, source: Any, bps: Optional[float] = None,
 ) -> Optional[float]:
     """Commission and fees for opening and closing one lot, or None if the account has no past deals in the symbol.
 
-    ``bps`` per fill replaces those of the past deals. What was learned from these counts for an hour, because it takes a
-    while to read the deals of a year.
+    ``bps`` per fill replaces those of the past deals.
     """
-    key = getattr(account, "login", None), getattr(account, "server", None), symbol
-    given = bps is not None
-    bps, learned_at = (bps, 0.0) if given else _learned_commissions.get(key, (None, 0.0))
-    if not given and (bps is None or time.monotonic() - learned_at > 3_600):
-        bps = account_commission_bps(symbol, info, source)
-        if bps is not None:
-            _learned_commissions[key] = bps, time.monotonic()
+    if bps is None:
+        bps = learned_commission_bps(account, symbol, info, source)
     value = account_currency_notional(volume=1.0, price=price, symbol_info=info)
     return None if bps is None or value is None else 2 * bps / 10_000 * value
 

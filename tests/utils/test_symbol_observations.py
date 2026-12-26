@@ -37,7 +37,7 @@ def test_symbol_changes_use_observed_prices_and_keep_the_submission_blocker(deta
     ):
         create.return_value.symbol_info.return_value = info
         details = unwrap(catalog.symbols_describe)("EURUSD", detail=detail)["details"]
-    assert details["price_change_pct"] == pytest.approx(100 * (1.104 - 1.102) / 1.102, abs=1e-6)
+    assert details["day_change_pct"] == pytest.approx(100 * (1.104 - 1.102) / 1.102, abs=1e-6)
     assert details["price_change_current_price"] == 1.104
     assert details["price_change_reference_price"] == 1.102
     assert details["send_path_tick_fresh"] is False
@@ -151,9 +151,9 @@ def test_invalid_metadata_clock_never_supplies_quote_or_change(invalid):
     info = _symbol("GBPUSD", time=invalid, price_change=1.5, price_change_pct=2.5, session_close=1.0)
     details = _describe(info)
     assert details["quote_status"] == "unavailable" and details["usable_for_live_trading"] is False
-    assert not {"time_epoch", "time", "price_change_pct"}.intersection(details)
+    assert not {"time_epoch", "time", "day_change_pct"}.intersection(details)
     recovered = _describe(info, tick={"time": 1700000000, "bid": 1.02, "ask": 1.03})
-    assert recovered["time_epoch"] == 1700000000 and recovered["price_change_pct"] == 2
+    assert recovered["time_epoch"] == 1700000000 and recovered["day_change_pct"] == 2
 
 
 @pytest.mark.parametrize("reported", [None, False, float("inf")])
@@ -161,13 +161,13 @@ def test_previous_close_is_not_reused_as_a_current_session_price(reported):
     info = _symbol("GBPUSD", session_close=1.2, session_open=1.3, price_change_pct=reported)
     details = _describe(info)
     assert details["session_open"] == 1.3 and details["session_close"] == 1.2
-    assert "price_change_pct" not in details and "price_change_basis" not in details
+    assert "day_change_pct" not in details and "price_change_basis" not in details
 
 
 def test_broker_percentage_is_independent_of_a_later_quote_without_a_baseline():
     info = _symbol("GBPUSD", time=1700000000, price_change_pct=0.)
     details = _describe(info, tick={"time": 1700000030, "bid": 1.3, "ask": 1.31})
-    assert details["price_change_pct"] == 0 and details["bid"] == 1.3
+    assert details["day_change_pct"] == 0 and details["bid"] == 1.3
     assert details["price_change_basis"] == "broker_reported_price_change"
     assert "price_change_current_price" not in details
 

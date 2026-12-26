@@ -35,8 +35,8 @@ def test_a_spread_of_zero_counts(analyze):
     assert answer["data_quality"]["quote_coverage"] == 1.0
     assert answer["data_quality"]["locked_quote_ticks"] == 2_160
 
-    short = analyze(points, detail="compact")["summary"]["spread"]
-    assert (short["unit"], short["window_mean"], short["window_median"], short["window_p95"]) == ("fx_pips", 0.05, 0.0, 0.2)
+    short = analyze(points, detail="compact")["summary"]["spread_pips"]
+    assert (short["window_mean"], short["window_median"], short["window_p95"]) == (0.05, 0.0, 0.2)
     assert (short["latest"], short["regime"]) == (0.0, "near_window_median")
 
 
