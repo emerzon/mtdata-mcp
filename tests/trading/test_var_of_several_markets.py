@@ -3,6 +3,7 @@
 import pytest
 
 import mtdata.core.analytics  # noqa: F401  # Registers portfolio_risk_decompose.
+from mtdata.analytics.portfolio_risk import _from_a_closed_market
 from tests._terminal import DAY, utc
 from tests.core._terminal import json_answer
 from tests.trading._prices import (
@@ -171,6 +172,14 @@ def test_a_crossed_quote_and_an_old_one_of_an_open_market_are_still_refused(brok
     refused = json_answer("portfolio_risk_decompose", timeframe="H1", lookback=300)
     assert refused["error_code"] == "portfolio_mark_unusable"
     assert [failure["symbol"] for failure in refused["failures"]] == ["EURUSD"]
+
+
+@pytest.mark.parametrize(("quote", "counts"), [
+    ({}, True), ({"market_status": None}, False), ({"spread_valid": False}, False), ({"timestamp_in_future": True}, False),
+    ({"quote_source_conflict": {"material": True}}, False), ({"quote_source_conflict": {"material": False}}, True),
+])
+def test_only_a_sound_quote_stands_for_a_closed_market(quote, counts):
+    assert _from_a_closed_market({"market_status": "closed", "spread_valid": True, **quote}) is counts
 
 
 def test_markets_that_are_never_open_together_need_daily_bars(broker):
