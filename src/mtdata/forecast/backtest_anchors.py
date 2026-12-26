@@ -162,12 +162,13 @@ def rolling_anchors(
     """
     room = last - first
     wanted = steps or default_steps
+    spread = fill and spacing is None
     if spacing is None:
-        widest = room // (wanted - 1) if fill and wanted > 1 else 0
-        spacing = automatic_spacing(horizon, bars_per_day, widest) if steps is None or not fill else max(horizon, widest)
+        widest = room // (wanted - 1) if spread and wanted > 1 else 0
+        spacing = max(horizon, widest) if spread and steps else automatic_spacing(horizon, bars_per_day, widest)
     fitting = room // spacing + 1 if room >= 0 else 0
     if steps is None:
-        wanted = fitting if fill else min(wanted, fitting)
+        wanted = fitting if spread else min(wanted, fitting)
     if not 0 < wanted <= fitting:
         missing = -room if steps is None else (wanted - 1) * spacing - room
         raise BacktestRefused({

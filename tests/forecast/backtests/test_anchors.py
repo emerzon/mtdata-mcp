@@ -92,6 +92,8 @@ def test_given_numbers_are_kept():
     assert _rolling(0, 1_000, steps=3, spacing=100) == ([800, 900, 1_000], 100)
     assert _rolling(0, 1_000, steps=1) == ([1_000], 12)
     assert _rolling(0, 1_000, steps=2, fill=True) == ([0, 1_000], 1_000)
+    # Within a long period, a given distance does not add tests. A slow method would take hours for them.
+    assert _rolling(0, 10_000, spacing=100, fill=True) == (list(range(5_100, 10_001, 100)), 100)
 
 
 @pytest.mark.parametrize("settings, missing", [
