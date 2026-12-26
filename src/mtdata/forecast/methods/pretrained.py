@@ -84,7 +84,8 @@ class PretrainedMethod(ForecastMethod):
         the login of the user, in a form from which the password can be guessed.
         """
         name = str(params.get("model_name") or self.MODEL).strip()
-        if name.replace("/", "\\").startswith("\\\\") or "://" in name:
+        # Windows reads \??\UNC\server\share as a network path, too. No file and no model has a question mark in its name.
+        if name.replace("/", "\\").startswith("\\\\") or "://" in name or "?" in name:
             raise ValueError(f"model_name must be a model on Hugging Face, such as {self.MODEL}, or a folder on this computer.")
         return name
 
