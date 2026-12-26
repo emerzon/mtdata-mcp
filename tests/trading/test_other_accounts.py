@@ -181,6 +181,18 @@ def test_no_call_takes_the_terminal_away_from_somebody_who_trades_by_hand(broker
     assert place(**ORDER)["success"] is True and logins == [1]
 
 
+@pytest.mark.parametrize("online", [True, False])
+def test_a_login_that_fails_is_not_repeated_in_the_same_call(broker, configured, monkeypatch, online):
+    """If the terminal showed no account and had no broker, one call logged in 300 times, for up to half a minute each."""
+    configured("secret")
+    logins, broker.connected = [], online
+    monkeypatch.setattr(broker, "initialize", lambda **_account: logins.append(1))
+    monkeypatch.setattr(broker, "account_info", lambda: None)
+    assert trade_get_open(__cli_raw=True)["success"] is False and not logins
+    broker.wait(11)
+    assert trade_get_open(__cli_raw=True)["success"] is False and len(logins) == 1
+
+
 def test_a_terminal_that_was_closed_or_logged_out_gets_its_account_back(broker, configured, monkeypatch):
     """A computer without anybody in front of it has to go on managing its positions."""
     logins = configured("secret")

@@ -1514,7 +1514,7 @@ class MT5Connection:
     def _initialize_failed(self) -> bool:
         """Go on with what the terminal has stored if it answers and only its broker cannot be reached."""
         self.is_connected()
-        if self.broker_lost_at is None:
+        if self.broker_lost_at is None or self._logged_out_since is not None:  # Without an account, it has nothing.
             self.last_error = _MT5_CONNECTION_FAILURE_MESSAGE
             return False
         self._next_attempt = time.monotonic() + _BROKER_RETRY_SECONDS
