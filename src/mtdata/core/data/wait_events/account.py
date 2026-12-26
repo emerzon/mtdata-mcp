@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
 from mtdata.utils.coercion import round_significant
-from mtdata.utils.mt5 import Account, AccountChange, known_account
+from mtdata.utils.mt5 import Account, AccountChange, MT5ConnectionError, known_account
 from mtdata.utils.mt5_enums import (
     deal_entry_action,
     decode_mt5_enum_label,
@@ -237,7 +237,10 @@ class AccountNews:
 
     def _ask(self, kind: str, *window: datetime, **number: int) -> List[Any]:
         names = {"deals": "history_deals_get", "past_orders": "history_orders_get"}
-        rows = getattr(self._gateway, names.get(kind, f"{kind}_get"))(*window, **number)
+        try:
+            rows = getattr(self._gateway, names.get(kind, f"{kind}_get"))(*window, **number)
+        except MT5ConnectionError as exc:  # The settings name another account than the one that is logged in now.
+            raise OtherAccount(str(exc)) from None
         if rows is None:
             raise NoAnswer(f"MetaTrader did not return the {kind.replace('_', ' ')}.")
         return list(rows)

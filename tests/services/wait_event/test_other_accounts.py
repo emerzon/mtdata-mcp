@@ -4,6 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from mtdata.bootstrap.settings import mt5_config
+
 TOUCH = {"type": "price_touch_level", "level": 1.0850, "price_source": "bid"}
 
 
@@ -35,7 +37,22 @@ def test_a_position_of_the_first_account_does_not_count_as_closed(broker, watche
     ) and "event" not in answer
 
 
-def test_a_wait_for_a_price_goes_on(broker):
+@pytest.fixture
+def pinned(broker, monkeypatch):
+    """The settings name the first account, but no password, so that mtdata cannot read another one."""
+    monkeypatch.setattr(mt5_config, "_login_value", broker.account.login)
+    monkeypatch.setattr(mt5_config, "server", broker.account.server)
+
+
+def test_a_wait_on_the_only_account_ends_like_that_as_well(broker, pinned):
+    """It went on for 10 seconds, and then said that MetaTrader does not answer."""
+    log_in(broker, 5, login=2, server="Broker-Live", trade_mode=2)
+    answer = broker.watch("position_closed")
+    assert (answer["success"], answer["error_code"], broker.passed) == (False, "account_changed", 5.0)
+    assert answer["error"].startswith("The terminal is on a real account at Broker-Live, and not on the account that MT5_LOGIN")
+
+
+def test_a_wait_for_a_price_goes_on(broker, pinned):
     log_in(broker, 5, login=2, server="Broker-Live", trade_mode=2)
     assert broker.watch(TOUCH)["status"] == "matched"
 
