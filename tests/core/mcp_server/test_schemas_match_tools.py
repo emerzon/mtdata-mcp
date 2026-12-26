@@ -5,7 +5,6 @@ from __future__ import annotations
 import inspect
 import itertools
 import json
-import random
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator
 
@@ -83,12 +82,15 @@ def _values(name: str, node: dict[str, Any], definitions: dict[str, Any]) -> Ite
 
 
 def test_request_models_accept_what_their_schemas_allow():
-    """Every value alone, and every pair of parameters. A new rule or default in one place only shows up here."""
+    """Every value alone, and every pair of values. A new rule or default in one place only shows up here.
+
+    The pairs were once drawn by chance. So a new parameter of one tool could turn this test red for another one.
+    """
     # A schema cannot compare two numbers.
     relations = (
         "spacing must be greater", "fast_period must be less", "oversold must be less", "a window_bars of at least",
     )
-    choose, count, refused = random.Random(1), 0, []
+    accepted, refused = 0, []
     for tool, schema in SCHEMAS.items():
         model = request_model_of(inspect.unwrap(get_tool_functions()[tool]))
         if model is None:
@@ -100,19 +102,20 @@ def test_request_models_accept_what_their_schemas_allow():
         }
         needed = {name: pool[name][0] for name in schema.get("required", ())}
         alone = ({name: value} for name in pool for value in pool[name])
-        pairs = ({name: choose.choice(pool[name]) for name in pair} for pair in itertools.combinations(pool, 2))
+        pairs = (
+            {first: one, second: other} for first, second in itertools.combinations(pool, 2)
+            for one, other in itertools.product(pool[first], pool[second])
+        )
         for chosen in itertools.chain(alone, pairs):
             arguments = {**needed, **chosen}
-            if not validator.is_valid(arguments):
-                continue
-            count += 1
             try:
                 model.model_validate(arguments)
-            except ValueError as exc:
-                if not any(relation in str(exc) for relation in relations):
+                accepted += 1
+            except ValueError as exc:  # Only now ask the schema, because that takes much longer.
+                if not any(relation in str(exc) for relation in relations) and validator.is_valid(arguments):
                     refused.append((tool, arguments, str(exc).splitlines()[2]))
     assert refused == []
-    assert count > 3_000
+    assert accepted > 40_000
 
 
 def _refused_defaults(schema: dict[str, Any], choice: dict[str, Any]) -> set[str]:

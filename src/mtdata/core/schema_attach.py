@@ -1273,6 +1273,16 @@ def _patch_forecast_models_delete_schema(schema: Dict[str, Any]) -> None:
     )
 
 
+def _patch_forecast_models_cleanup_schema(schema: Dict[str, Any]) -> None:
+    _append_schema_rules(
+        schema,
+        {
+            "if": _explicit_value("dry_run", False),
+            "then": {"properties": {"offset": {"const": 0}}},
+        },
+    )
+
+
 def _patch_options_barrier_price_schema(schema: Dict[str, Any]) -> None:
     params, _required = _schema_params(schema)
     for field_name in (
@@ -1336,6 +1346,7 @@ _TOOL_SCHEMA_PATCHERS: Dict[str, tuple[_SchemaPatcher, ...]] = {
     "correlation_matrix": (_patch_selector_schema,),
     "cross_correlation": (_patch_cross_correlation_schema,),
     "forecast_generate": (_patch_forecast_generate_schema, _patch_dimred_schema),
+    "forecast_models_cleanup": (_patch_forecast_models_cleanup_schema,),
     "forecast_models_delete": (_patch_forecast_models_delete_schema,),
     "forecast_optimize_hints": (_patch_nonblank_method_items, _patch_dimred_schema),
     "forecast_conformal_intervals": (_patch_as_of_range_schema,),
