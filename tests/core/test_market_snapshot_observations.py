@@ -161,6 +161,21 @@ def test_snapshot_passes_the_warnings_of_its_sections_on(monkeypatch):
     assert len(standard["warnings"]) == 1 and standard["regime"]["warnings"] == ["3 bars are missing."]
 
 
+def test_a_warning_about_the_terminal_is_given_once(monkeypatch):
+    """Every section measures the error of the PC clock again. A second more made another text of it, and so a second warning."""
+    def slow(seconds):
+        return {"code": "pc_clock_wrong", "message": f"The PC clock is {seconds} s slow."}
+
+    monkeypatch.setattr("mtdata.utils.mt5.terminal_warnings", lambda: [slow(46)])
+    sections = {
+        "levels": {"supports": [], "warnings": [slow(45)]},
+        "regime": {"current_regime": {"label": "calm"}, "warnings": [slow(46), "3 bars are missing."]},
+    }
+    assert _compose(monkeypatch, sections)["warnings"] == [
+        slow(46), {"message": "3 bars are missing.", "scope": "regime"},
+    ]
+
+
 def test_nearest_levels_reconsider_all_prices_against_final_quote(monkeypatch):
     levels = {
         "current_price": 100,

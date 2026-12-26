@@ -650,7 +650,8 @@ def _snapshot_summary_payload(sections: Dict[str, Any]) -> Dict[str, Any]:  # no
 
 def _section_warnings(sections: Dict[str, Any], known: list[Any]) -> list[Dict[str, Any]]:
     """What the sections warn about and the answer does not say yet, each once, with its sections as the scope."""
-    said = {warning.get("message") for warning in known}
+    # A code is enough: by now, the text about a wrong PC clock can name a second more.
+    said = {warning.get(name) for warning in known for name in ("code", "message")} - {None}
     found: Dict[str, Dict[str, Any]] = {}
     for name, section in sections.items():
         for warning in section.get("warnings") or []:
@@ -658,7 +659,9 @@ def _section_warnings(sections: Dict[str, Any], known: list[Any]) -> list[Dict[s
             names = found.setdefault(str(row.get("message")), {**row, "scope": []})["scope"]
             if name not in names:
                 names.append(name)
-    return [{**row, "scope": ",".join(row["scope"])} for text, row in found.items() if text not in said]
+    return [
+        {**row, "scope": ",".join(row["scope"])} for text, row in found.items() if not said & {text, row.get("code")}
+    ]
 
 
 def _embedded_section_payload(name: str, payload: Any) -> Any:
