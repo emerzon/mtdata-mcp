@@ -594,7 +594,7 @@ account, mtdata then refuses everything that reads or changes it, and never logs
 
 ## Account guardrails
 
-Guardrails are optional pre-trade controls that reject risky orders **before** they reach MT5. Each limit counts as soon as its variable is set; there is nothing else to switch on. `trade_account_info` lists the limits that count in `guardrail_rules`. If that list is empty, nothing is limited. They apply on demo accounts by default; set `MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO=true` only when you intentionally want demo to skip those caps. The kill switch counts there all the same.
+Guardrails are optional pre-trade controls that reject risky orders **before** they reach MT5. Each limit counts as soon as its variable is set; there is nothing else to switch on. `trade_account_info` lists the limits that count in `guardrail_rules`, for example `max_risk_pct_of_equity` for `MTDATA_TRADE_MAX_RISK_PCT_OF_EQUITY`. If that list is empty, nothing is limited. They apply on demo accounts by default; set `MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO=true` only when you intentionally want demo to skip those caps. The kill switch counts there all the same.
 
 Guardrails span several layers:
 
