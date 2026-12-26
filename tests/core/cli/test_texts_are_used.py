@@ -10,6 +10,8 @@ import pytest
 from mtdata.core._mcp_instance import mcp
 from mtdata.core.cli.api import discover_tools
 from mtdata.core.param_help import COMMAND_LINE_FORMS, COMMAND_PARAM_HELP_OVERRIDES
+from mtdata.core.schema_attach import get_public_tool_schemas
+from mtdata.core.tool_texts import as_arguments
 from mtdata.shared.schema import PARAM_HINTS
 from tests.core.cli._program import run
 
@@ -39,11 +41,19 @@ def published() -> dict[str, str]:
 
 def test_every_text_is_visible(published) -> None:
     everything = "".join(published.values())
-    hidden = [name for name, text in PARAM_HINTS.items() if _without_spaces(text) not in everything]
-    hidden += [key for key, text in COMMAND_LINE_FORMS.items() if _without_spaces(text) not in everything]
+    hidden = [key for key, text in COMMAND_LINE_FORMS.items() if _without_spaces(text) not in everything]
     hidden += [
         (tool, name) for (tool, name), text in COMMAND_PARAM_HELP_OVERRIDES.items()
         if _without_spaces(text) not in published.get(tool, "")
     ]
 
     assert hidden == []
+
+
+def test_every_hint_is_the_text_of_some_parameter(published) -> None:
+    """Five were not, because each tool with such a parameter has a text of its own."""
+    shown = {
+        (name, part.get("description")) for schema in get_public_tool_schemas().values()
+        for name, part in schema["properties"].items()
+    }
+    assert [name for name, text in PARAM_HINTS.items() if (name, as_arguments(text)) not in shown] == []

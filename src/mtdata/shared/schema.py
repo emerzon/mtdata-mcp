@@ -253,7 +253,6 @@ PARAM_HINTS = {
         "Inclusive end time. A date-only value includes the full UTC day, except "
         "session-based D1/W1/MN1 market-data windows use the broker calendar."
     ),
-    "search": "Case-insensitive search text used to filter returned rows.",
     "search_term": "Case-insensitive search text used to filter returned rows.",
     "category": "Category filter for catalog/listing tools.",
     "day_of_week": "Weekday filter (0-6 or Mon..Sun).",
@@ -299,8 +298,6 @@ PARAM_HINTS = {
     "position_ticket": "Filter history rows by the linked position ticket.",
     "deal_ticket": "Filter deal history by deal ticket.",
     "order_ticket": "Filter history by order ticket.",
-    "minutes_back": "Look back this many minutes from end/now instead of using start.",
-    "commission_bps_per_side": "Commission in basis points per fill, charged on entry and exit.",
     "robust_only": "Search only well-known candlestick patterns of two bars or more, such as engulfing.",
     "whitelist": "Candlestick patterns to search, separated by commas, such as doji,hammer. Needs mode=candlestick.",
     "universe": "Symbol scan universe: visible (fast default) or all (includes hidden tradable symbols and may be slower).",
@@ -324,13 +321,11 @@ PARAM_HINTS = {
     "supports_training": "Filter to methods that support background training.",
     "seed": "Random seed for reproducibility.",
     "trade_threshold": "Trade only if the forecast expects a move larger than this fraction (0.001 = 0.1%).",
-    "slippage_bps": "Slippage in basis points per fill, charged on entry and exit.",
     "candidate_filter": "TP/SL pairs to list: only viable ones, or all.",
     "preset": "TP/SL grid preset: scalp, intraday, swing, or position.",
     "option_type": "Option side filter: call, put, or both.",
     "min_open_interest": "Minimum option open interest filter.",
     "min_volume": "Minimum option volume filter.",
-    "maturity_days": "Time to expiry in days.",
     "spot": "Current underlying spot price.",
     "strike": "Option strike price.",
     "rebate": (
