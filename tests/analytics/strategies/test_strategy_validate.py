@@ -98,6 +98,7 @@ def test_the_answer_begins_with_the_verdict():
     assert alone["verdict"] == alone["rankings"][0]["evidence"]["explanation"]
     both = _run(broker, CROSS, slow, failed, lookback=2_500)
     assert both["verdict"] == "1 of 2 rules earned more than chance explains, after costs: cross. 1 could not be judged."
+    assert _run(broker, CROSS, failed, lookback=3_000)["verdict"] == f"cross: {alone['verdict']} 1 could not be judged."
     walk = _run(Broker(bars_from(random_walk(3_200)), spread_bps=1.0), CROSS, slow, lookback=2_500)
     assert walk["verdict"] == "None of 2 rules earned more than chance explains, after costs."
 

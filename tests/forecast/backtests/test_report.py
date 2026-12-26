@@ -7,6 +7,8 @@ from mtdata.analytics.trade_performance import performance_metrics
 from mtdata.forecast.backtest_report import ranked_table, run_warnings
 from mtdata.forecast.backtest_runs import MethodRun
 
+from ._market import at, hourly
+
 
 def _result(method, status="complete", rmse=1.0, **more):
     return {"method": method, "status": status, "avg_rmse": rmse, "failed_tests": 0, **more}
@@ -82,3 +84,9 @@ def test_short_histories_are_named_in_one_sentence(wanted, advice):
     assert run_warnings({"theta": short, "ses": short, "naive": _run(a={})}) == [
         f"Some forecasts used less history than recommended: 1 of 2 for theta{advice}, 1 of 2 for ses{advice}."
     ]
+
+
+def test_a_period_with_room_for_one_test_is_mentioned(monkeypatch):
+    answer = hourly(monkeypatch).test(methods=["naive"], start=at(1_480), end=at(1_495))
+    assert answer["backtest_plan"]["steps"] == 1
+    assert answer["warnings"] == ["Only one test point fits into the test period. More of them would give a clearer result."]

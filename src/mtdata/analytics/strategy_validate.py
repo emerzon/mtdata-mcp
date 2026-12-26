@@ -348,11 +348,12 @@ def _judge(
 def _verdict(rows: Sequence[Dict[str, Any]]) -> str:
     """The answer in one sentence."""
     judged = [row for row in rows if row["evaluation_status"] == "complete"]
-    if len(rows) == 1:
-        return str(judged[0]["evidence"]["explanation"])
+    left = f" {len(rows) - len(judged)} could not be judged." if len(judged) < len(rows) else ""
+    if len(judged) == 1:
+        text = str(judged[0]["evidence"]["explanation"])
+        return f"{judged[0]['id']}: {text}{left}" if left else text
     good = [row["id"] for row in judged if row["evidence"]["classification"] == "positive"]
     text = f"{len(good) or 'None'} of {len(judged)} rules earned more than chance explains, after costs"
-    left = f" {len(rows) - len(judged)} could not be judged." if len(judged) < len(rows) else ""
     return f"{text}{': ' if good else ''}{', '.join(good)}.{left}"
 
 
