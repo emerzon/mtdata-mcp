@@ -95,28 +95,48 @@ def test_a_stop_counts_that_comes_while_the_terminal_answers_the_last_question(t
     assert terminal.sent == []
 
 
-def test_an_order_is_as_old_as_the_pause_in_which_it_came(terminal, monkeypatch):
-    """It counted from when the server had read it, and went out however long its client had waited."""
-    monkeypatch.setattr(request_context, "ORDER_WAIT_LIMIT_SECONDS", 0.6)
+def ask_while_the_terminal_is_busy(terminal, monkeypatch, tool: str, arguments: dict) -> tuple[str, str]:
+    """The answers to a call that comes during a pause, which is longer than an order may wait, and to one right after it."""
+    monkeypatch.setattr(request_context, "ORDER_WAIT_LIMIT_SECONDS", 1.5)
 
-    async def order_while_the_terminal_is_busy():
+    async def ask():
         loop = asyncio.get_running_loop()
         async with session() as client:
-            orders = []
+            calls = []
 
             def symbol_info_tick(symbol):
-                if not orders:
-                    orders.append(asyncio.run_coroutine_threadsafe(client.call_tool("trade_place", ORDER), loop))
-                    _wait_like_the_package(1000)
+                if not calls:
+                    calls.append(asyncio.run_coroutine_threadsafe(client.call_tool(tool, arguments), loop))
+                    _wait_like_the_package(2000)
                 return Terminal.symbol_info_tick(terminal, symbol)
 
             monkeypatch.setattr(terminal, "symbol_info_tick", symbol_info_tick)
             await client.call_tool("market_ticker", {"symbol": "XRPUSD"})
-            return await asyncio.wrap_future(orders[0])
+            after = await client.call_tool(tool, arguments)
+            return text_of(await asyncio.wrap_future(calls[0])), text_of(after)
 
-    late = text_of(asyncio.run(order_while_the_terminal_is_busy()))
-    assert "error_code: cancelled_before_send" in late and "The call had to wait" in late
+    return asyncio.run(ask())
+
+
+@pytest.mark.parametrize("tool, arguments", [
+    ("trade_place", ORDER), ("trade_modify", {"ticket": 70_001, "stop_loss": 1.05, "dry_run": False}),
+])
+def test_an_order_is_as_old_as_the_pause_in_which_it_came(terminal, monkeypatch, tool, arguments):
+    """It counted from when the server had read it, and went out however long its client had waited."""
+    for late in ask_while_the_terminal_is_busy(terminal, monkeypatch, tool, arguments):
+        assert "error_code: cancelled_before_send" in late and "The call had to wait" in late
     assert terminal.sent == []
+
+
+@pytest.mark.parametrize("tool, arguments", [
+    ("trade_close", {"ticket": 70_001, "dry_run": False}),
+    ("trade_modify", {"ticket": 70_001, "stop_loss": 1.067, "dry_run": False}),
+])
+def test_a_way_out_counts_from_when_it_was_read(terminal, monkeypatch, tool, arguments):
+    """A close that had not waited at all was refused, and so was each repetition within the next second."""
+    for answer in ask_while_the_terminal_is_busy(terminal, monkeypatch, tool, arguments):
+        assert "cancelled_before_send" not in answer
+    assert terminal.sent and {request["position"] for request in terminal.sent} == {70_001}
 
 
 @pytest.mark.parametrize("reads_first", [0.0, 0.1])

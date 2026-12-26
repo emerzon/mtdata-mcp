@@ -80,7 +80,7 @@ class ClientCall:
 
     def __init__(self, *, over_mcp: bool) -> None:
         self.over_mcp = over_mcp
-        self.arrived = _loop_watch.arrival()
+        self.read, self.arrived = time.monotonic(), _loop_watch.arrival()
         self.cancelled = threading.Event()
         self.only_protects = False
         self.reached_broker = False
@@ -123,7 +123,9 @@ def confirm_first_order() -> None:
         call.cancelled.wait(0.2)  # Time for the server to read what came in meanwhile, such as a cancellation.
     if call.cancelled.is_set():
         raise CallAbandoned("The client cancelled the call before anything was sent to the broker.")
-    waited = time.monotonic() - call.arrived
+    # What came during a pause of the server can be as old as the pause, or new. An order counts as old then, but nobody
+    # must wait longer to get out.
+    waited = time.monotonic() - (call.read if call.only_protects else call.arrived)
     if waited > ORDER_WAIT_LIMIT_SECONDS and (call.over_mcp or not call.only_protects):
         raise CallAbandoned(
             f"Nothing was sent to the broker. The call had to wait {waited:.0f} s for MetaTrader or for other calls, "
