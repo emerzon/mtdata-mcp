@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import time as _stdlib_time
 from datetime import timedelta
+from itertools import accumulate
 from types import SimpleNamespace
 from typing import Any, Collection, Dict, List, Optional
 
@@ -29,10 +30,12 @@ def order_numbers(mt5: Any, symbol: str) -> set[Optional[int]]:
 
 def look_up_order(
     mt5: Any, request: Dict[str, Any], *, sent_at: float, netting: bool, order: Optional[int] = None,
-    known: Optional[Collection[Optional[int]]] = None, not_before: Optional[float] = None, once: bool = False,
+    known: Optional[Collection[Optional[int]]] = None, not_before: Optional[float] = None, seconds: float = math.inf,
     own_levels: Optional[Dict[str, float]] = None,
 ) -> tuple[Any, Optional[str]]:
     """Find an order in the deals, positions and pending orders. Return it like a reply of the broker, and how it was found.
+
+    It looks for up to 4 seconds, or for so many ``seconds``. With 0, one look has to do.
 
     With the number of the order, or mtdata's own mark in the comment, the match is certain. Without a mark it has to be the
     only order that is not among the ``known`` ones from before, or was not placed before a time, and all that was asked for
@@ -47,7 +50,9 @@ def look_up_order(
         else "its symbol, side, magic number, comment, volume and prices"
     )
     found = None
-    for wait in _WAITS[:1] if once else _WAITS:
+    for wait, waited in zip(_WAITS, accumulate(_WAITS)):
+        if waited > seconds:
+            break
         if wait:
             _stdlib_time.sleep(wait)
         found = _find(mt5, request, sent_at, netting, order, known, not_before, own_levels) or found

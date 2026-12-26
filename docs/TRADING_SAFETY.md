@@ -245,6 +245,7 @@ If `success=false`, look at `error_code`, and at `remediation`, which names the 
 | `opened_instead_of_reduced` | On a netting account, the position that your order should make smaller was already smaller or gone when the order arrived, for example because its stop was hit. The order has opened a new position without a stop. Close it, or give it a stop. |
 | `price_moved_beyond_deviation` | The price moved further than you allow before the broker filled the order. Nothing was bought or sold. |
 | `position_changed` | On a netting account, the position changed while the broker asked for a new price, so the order would have done something else, such as opening a new position instead of closing the old one. Or another program kept changing a position that your order would have added to. Nothing was bought or sold. |
+| `fill_volume_unverified` | The broker has accepted the order without a clear volume, and mtdata did not find it. Look at your positions before you send it again. |
 | `order_not_sent` | The order did not leave your computer. |
 | `account_changed` | [Another account is logged in](#if-another-account-is-logged-in) in MetaTrader. If `order_sent=true`, that happened during the call: its requests went to the first account, so look there what has become of them. |
 | `cancelled_before_send` | Only over MCP: the call was cancelled, or had to wait too long for MetaTrader. Nothing was sent. |

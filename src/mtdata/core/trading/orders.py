@@ -17,6 +17,7 @@ from . import comments, validation
 from .gateway import (
     MT5TradingGateway,
     account_changed_error,
+    count_as_carried_out,
     create_trading_gateway,
     send_order_once,
     trading_connection_error,
@@ -39,6 +40,8 @@ _LOOK_FIRST = "Look at trade_get_open, trade_get_pending and trade_history befor
 _LEVELS = {"sl": "stop_loss", "tp": "take_profit"}
 # The time of an order comes from the broker's clock, that of an earlier call from the PC clock. The quotes correct it.
 _CLOCK_ERROR_SECONDS = 1.0
+# MetaTrader's code for "Request locked for processing". For a close it can mean that an earlier request was carried out.
+_LOCKED, _LOCKED_SECONDS = 10028, 1.0
 
 
 class _Sent(NamedTuple):
@@ -74,7 +77,7 @@ def find_order(
     known = {name: plan.request[name] for name in ("comment", "magic")}
     found, _how = look_up_order(
         mt5, plan.request, sent_at=since, netting=plan.netting, known=None if plan.tagged else (),
-        not_before=since - _CLOCK_ERROR_SECONDS, once=once, own_levels=plan.levels,
+        not_before=since - _CLOCK_ERROR_SECONDS, seconds=0.0 if once else math.inf, own_levels=plan.levels,
     )
     if found is None:
         return known
@@ -120,9 +123,6 @@ def _place(send: Callable[..., Dict[str, Any]], gateway: Optional[MT5TradingGate
     return answer
 
 
-def _prepare_order_gateway(
-    gateway: Optional[MT5TradingGateway] = None,
-) -> tuple[Optional[MT5TradingGateway], Optional[Dict[str, Any]]]:
 def _prepare(mt5: Any, wanted: Dict[str, Any]) -> OrderPlan:
     """Check the order. One that adds to a netting position sends the levels of that along, so nobody may move them now."""
     for _attempt in range(3):
@@ -146,6 +146,9 @@ def _is_as_planned(mt5: Any, plan: OrderPlan) -> bool:
     return {name: level for name, level in levels.items() if level is not None} == plan.kept_levels
 
 
+def _prepare_order_gateway(
+    gateway: Optional[MT5TradingGateway] = None,
+) -> tuple[Optional[MT5TradingGateway], Optional[Dict[str, Any]]]:
     mt5 = create_trading_gateway(gateway=gateway)
     connection_error = trading_connection_error(mt5)
     return (None, connection_error) if connection_error is not None else (mt5, None)
@@ -209,7 +212,10 @@ def _send_market_order(mt5: Any, plan: OrderPlan, wanted: Dict[str, Any]) -> Dic
         "retcode_name": mt5.retcode_name(retcode), "deal": deal, "order": order, "fill_mode_attempts": sent.attempts,
     }
     if status == "unverified":
-        return {**out, "protection_status": "protection_unverified" if plan.levels else "not_requested"}
+        return {
+            **out, "protection_status": "protection_unverified" if plan.levels else "not_requested",
+            **_how_to_find(sent.request),
+        }
     others_first = plan.netting and status != "queued" and _others_came_first(
         mt5, plan, order=order, deal=deal, since=sent.sent_at,
     )
@@ -365,9 +371,8 @@ def _send_pending_order(mt5: Any, plan: OrderPlan, wanted: Dict[str, Any]) -> Di
     retcode = _value(reply, "retcode")
     status = validation._trade_execution_status(mt5, retcode)
     filled = getattr(reply, "filled", None) is True  # It was looked up, and does not wait any more.
-    created = filled or status in {"complete", "queued"}
     out: Dict[str, Any] = {
-        "success": created,
+        "success": True,
         "ticket": getattr(reply, "position", None) or _value(reply, "order"),
         "symbol": plan.symbol,
         "order_type": plan.order_type,
@@ -375,10 +380,10 @@ def _send_pending_order(mt5: Any, plan: OrderPlan, wanted: Dict[str, Any]) -> Di
         "stop_loss": plan.levels.get("sl"),
         "take_profit": plan.levels.get("tp"),
         "magic": plan.request["magic"],
-        "execution_status": "accepted" if created else status,
+        "execution_status": "accepted",
         "submission_status": status,
-        "fill_status": ("filled" if filled else "not_filled") if created else None,
-        "order_status": ("filled" if filled else "working") if created else None,
+        "fill_status": "filled" if filled else "not_filled",
+        "order_status": "filled" if filled else "working",
         "retcode": retcode,
         "retcode_name": mt5.retcode_name(retcode),
         "deal": _value(reply, "deal") or None,
@@ -422,12 +427,21 @@ def _submit(
             "remediation": "Correct what MetaTrader names, or check that the terminal is running, and send the order again.",
             "fill_mode_attempts": attempts,
         }
-    unclear = reply is None or validation._ambiguous_trade_retcode(mt5, retcode)
-    queued = not plan.pending and validation._trade_execution_status(mt5, retcode) == "queued"
-    if unclear or queued:
-        number = validation._safe_int_ticket(_value(reply, "order"))
-        found, found_by = look_up_order(mt5, request, sent_at=sent_at, netting=plan.netting, order=number, known=known)
+    number, accepted = validation._safe_int_ticket(_value(reply, "order")), validation._retcode_is_accepted(mt5, retcode)
+    # Without its number, nobody can find a waiting order again.
+    unclear = reply is None or validation._ambiguous_trade_retcode(mt5, retcode) or accepted and plan.pending and not number
+    # A market order that waits, or of which the broker does not say how much it has filled
+    unfinished = accepted and not plan.pending and (
+        validation._market_fill_observation(mt5, reply, plan.volume)["execution_status"] in ("queued", "unverified")
+    )
+    locked = retcode == _LOCKED  # That is most likely a refusal, but the request may have been carried out before.
+    if unclear or unfinished or locked:
+        found, found_by = look_up_order(
+            mt5, request, sent_at=sent_at, netting=plan.netting, order=number, known=known,
+            seconds=_LOCKED_SECONDS if locked else math.inf,
+        )
         if found is not None:
+            count_as_carried_out()
             return _Sent(found, request, attempts, sent_at, found_by), None
     if unclear:
         return None, {
@@ -438,18 +452,25 @@ def _submit(
             ),
             "error_code": "order_send_ambiguous",
             "ambiguous": True,
-            "remediation": (
-                f"Look for an order with the comment '{request['comment']}' and the magic number {request['magic']} in "
-                "trade_get_open, trade_get_pending and trade_history before you send it again."
-            ),
-            "related_tools": ["trade_get_open", "trade_get_pending", "trade_history"],
+            **_how_to_find(request),
             "last_error": _meaningful_last_error(last_error),
             "comment": request["comment"], "magic": request["magic"], "sent_at": format_epoch_utc(sent_at),
             **said,
         }
-    if not validation._retcode_is_accepted(mt5, retcode):
+    if not accepted:
         return None, name_the_quote(mt5, plan, {**explain_refusal(retcode, broker_text), **said})
     return _Sent(reply, request, attempts, sent_at, None), None
+
+
+def _how_to_find(request: Dict[str, Any]) -> Dict[str, Any]:
+    """What to do if nobody knows what became of an order."""
+    return {
+        "remediation": (
+            f"Look for an order with the comment '{request['comment']}' and the magic number {request['magic']} in "
+            "trade_get_open, trade_get_pending and trade_history before you send it again."
+        ),
+        "related_tools": ["trade_get_open", "trade_get_pending", "trade_history"],
+    }
 
 
 def _send_order_with_fill_mode_retry(

@@ -507,7 +507,7 @@ def _market_fill_observation(mt5: Any, result: Any, requested: float) -> Dict[st
             "success": False,
             "execution_status": "unverified",
             "error_code": "fill_volume_unverified",
-            "error": "Broker accepted the request but did not confirm a consistent fill volume. Reconcile before retrying.",
+            "error": "The broker has accepted the order, but not said clearly how much of it was filled.",
             "ambiguous": True,
             "requested_volume": requested,
             "filled_volume": None,

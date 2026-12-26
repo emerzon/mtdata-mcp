@@ -44,7 +44,7 @@ _REFUSALS = {
         "autotrading_disabled", "automatic trading is switched off in the terminal", 'Press "Algo Trading" in MetaTrader.',
     ),
     10028: Refusal(
-        "request_locked", "the request is still being processed", "Look at trade_get_open and trade_get_pending.", True,
+        "request_locked", "it is working on another request", "Look at trade_get_open and trade_get_pending.", True,
     ),
     10029: Refusal(
         "order_frozen", "the order or position is too close to the price to be changed", "Wait until the price has moved.", True,

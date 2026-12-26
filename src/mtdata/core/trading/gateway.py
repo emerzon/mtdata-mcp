@@ -43,6 +43,12 @@ def watch_sent_requests() -> Iterator[List[bool]]:
             outer.extend(watched)
 
 
+def count_as_carried_out() -> None:
+    """Correct what ``watch_sent_requests`` tells of the last request: it has traded, although the broker refused it."""
+    if watched := _watched_requests.get():
+        watched[-1] = True
+
+
 def send_order_once(mt5: Any, request: Dict[str, Any]) -> tuple[Any, Any]:
     """Send one request. Without a reply, nobody knows whether the broker has carried it out."""
     watched = _watched_requests.get()
