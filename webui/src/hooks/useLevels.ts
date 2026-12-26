@@ -7,7 +7,7 @@ import {
   getSupportResistance,
   getVolumeProfile,
 } from '../api/client'
-import { every } from '../api/queryClient'
+import { every, untilAnswered } from '../api/queryClient'
 import { pivotTimeframe, readSrControls } from '../lib/overlayParams'
 import type { ChartSettings } from './useChartSettings'
 
@@ -18,7 +18,7 @@ type Options<Answer> = {
   on: boolean
   params: { symbol: string }
   load: () => Promise<Answer>
-  /** The newest finished bar. Once another one closes, the levels are read again. */
+  /** The newest finished bar. Once another one closes, the levels are read again. That can take a day. */
   bar?: number
   pollMs?: number
 }
@@ -29,7 +29,7 @@ function useLevel<Answer>({ name, on, params, load, bar, pollMs }: Options<Answe
     queryKey: [name, params, bar],
     queryFn: load,
     enabled: on && Boolean(params.symbol) && (bar !== undefined || pollMs !== undefined),
-    refetchInterval: pollMs === undefined ? false : every(pollMs),
+    refetchInterval: pollMs === undefined ? untilAnswered : every(pollMs),
     staleTime: pollMs ?? Infinity,
     // The levels before the new bar stay until the new ones arrive, but never those of other settings.
     placeholderData: (previous, query) => (isSameChart(query?.queryKey) ? previous : undefined),

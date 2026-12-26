@@ -27,12 +27,16 @@ export function barClock(timeframe: string, timeZone: string, brokerZone: string
       tick: (epoch, type) => (type === TickMarkType.Year ? year : type === TickMarkType.Month ? month : day)(epoch),
     }
   }
-  const [time, day, dayAndTime] = [TIME, DAY, { ...DAY, ...TIME }].map((options) => epochFormatter(timeZone, options))
+  const [time, day, dayAndYear, dayAndTime] = [TIME, DAY, { ...DAY, year: 'numeric' } as const, { ...DAY, ...TIME }]
+    .map((options) => epochFormatter(timeZone, options))
   return {
     label: epochFormatter(timeZone, { ...DATE, ...TIME }),
-    // The chart starts new days at midnight UTC, which another clock may show as 18:00 of the day before.
-    tick: (epoch, type) =>
-      (type >= TickMarkType.Time ? time : time(epoch) === '00:00' ? day : dayAndTime)(epoch),
+    tick: (epoch, type) => {
+      if (type >= TickMarkType.Time) return time(epoch)
+      if (type === TickMarkType.Year) return dayAndYear(epoch)
+      // The chart starts new days at midnight UTC, which another clock may show as 18:00 of the day before.
+      return time(epoch) === '00:00' ? day(epoch) : dayAndTime(epoch)
+    },
   }
 }
 

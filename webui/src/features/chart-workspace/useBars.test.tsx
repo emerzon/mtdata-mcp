@@ -131,13 +131,19 @@ describe('older pages', () => {
     await shows(1990, 2000)
   })
 
-  it('go when the chart is loaded anew, and the window stays', async () => {
-    const { shows, result } = openChart()
+  it('go when the chart is loaded anew, and all newer bars stay, also if the server is away', async () => {
+    const { market, shows, result } = openChart()
     await shows(1990, 2000)
     act(() => result.current.loadOlder())
     await shows(1980, 2000)
+    market.now = 2001
+    await shows(1980, 2001)
+    market.isUp = false
     act(() => result.current.reload())
-    await shows(1990, 2000)
+    await waitFor(() => expect(result.current.newest.isError).toBe(true))
+    expect(hours(result.current.bars)).toEqual(range(1990, 2002))
+    market.isUp = true
+    await shows(1990, 2001)
   })
 })
 

@@ -33,6 +33,7 @@ describe('times of shorter bars', () => {
     const utc = barClock('H1', 'UTC', 'UTC')
     expect([utc.tick(midnight, DayOfMonth), utc.tick(midnight + 7200, Time)]).toEqual(['22 Dec', '02:00'])
     expect(barClock('H1', 'America/Chicago', 'UTC').tick(midnight, DayOfMonth)).toBe('21 Dec, 18:00')
+    expect(utc.tick(at('2027-01-03T22:00:00Z'), Year)).toBe('3 Jan 2027')
   })
 })
 

@@ -119,9 +119,10 @@ export function useBars(request: ChartRequest, { enabled, live, pollMs }: { enab
     loadOlder,
     isLoadingOlder,
     olderError: older.error && older.variables?.chart === chart ? getErrorMessage(older.error) : null,
-    /** Forget everything and start with the newest bars. */
+    /** Drop the older pages, and ask for the newest bars again. */
     reload: () => {
-      update(() => ({ bars: newestAnswer?.data ?? NO_BARS, complete: false }))
+      const start = newestAnswer?.data[0]?.time ?? -Infinity
+      update(({ bars }) => ({ bars: bars.filter((bar) => bar.time >= start), complete: false }))
       older.reset()
       void refetch()
     },
