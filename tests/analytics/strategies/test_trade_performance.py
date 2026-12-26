@@ -164,6 +164,8 @@ def test_wins_without_losses_prove_nothing():
     evidence, = judge_trades(gains)
     assert evidence["classification"] == "inconclusive"
     assert evidence["explanation"].startswith("None of 32 trades lost money. At least 5 are needed")
+    # A p-value of 0 beside it would say the opposite.
+    assert set(evidence) == {"classification", "explanation", "avg_return_per_trade_pct"}
     few, = judge_trades(np.append(gains, [-0.0002] * 4))
     assert few["classification"] == "inconclusive"
     assert few["explanation"].startswith("Only 4 of 36 trades lost money")

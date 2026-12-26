@@ -154,6 +154,7 @@ def _evidence(
         obvious = test is not None and min(test.chance_above_zero, 1.0 - test.chance_above_zero) <= alpha
         explanation += f" in one of {rules} rules." if obvious else "."
     elif others < MIN_OPPOSITE_TRADES:
+        test = None  # Its interval and p-value would look certain.
         explanation = (
             f"{f'Only {others}' if others else 'None'} of {count} trades {went} money. At least {MIN_OPPOSITE_TRADES} are "
             "needed to judge the rule, because a few more could change the result."

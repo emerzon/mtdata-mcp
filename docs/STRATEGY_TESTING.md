@@ -203,7 +203,8 @@ and learns from as much history as a live forecast does. Set `horizon` or
   still judged. The call fails only if no candidate could be judged.
 - **Statistics.** `p_value` is the chance that a worthless rule looks this good. It is raised
   for the number of candidates (Holm's method), and left out for a rule that lost more than
-  chance explains. A plain *t* test would be wrong here, because results of trades are lopsided:
-  it called worthless rules with many small gains and few large losses `positive` in up to 7% of
-  tests on random prices. So the interval and `p_value` allow for that (they are those of the
-  *probabilistic Sharpe ratio*), and 2 to 4% passed.
+  chance explains. If fewer than five trades went the other way, the interval is missing, too,
+  because both would look certain and are not. A plain *t* test would be wrong here, because
+  results of trades are lopsided: it called worthless rules with many small gains and few large
+  losses `positive` in up to 7% of tests on random prices. So the interval and `p_value` allow
+  for that (they are those of the *probabilistic Sharpe ratio*), and 2 to 4% passed.
