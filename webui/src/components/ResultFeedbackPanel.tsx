@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { ResultFeedback } from '../lib/compactForecast'
+import { formatMoment } from '../lib/format'
 
 export function ErrorBox({ children }: { children: ReactNode }) {
   return (
@@ -11,10 +12,9 @@ export function ErrorBox({ children }: { children: ReactNode }) {
 
 /** What a result was asked for, and when: it stays while the form below or above it changes. */
 export function ResultHeading({ settings, at }: { settings: string; at: number }) {
-  const time = new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
   return (
     <p className="text-xs text-slate-400">
-      {settings} · computed at {time}
+      {settings} · computed {formatMoment(at)}
     </p>
   )
 }

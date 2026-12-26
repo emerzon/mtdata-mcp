@@ -74,7 +74,7 @@ describe('a forecast', () => {
     await press('Forecast')
     await user.click(screen.getByRole('tab', { name: 'Volatility' }))
     await user.click(screen.getByRole('tab', { name: 'Price' }))
-    expect(screen.getByText(/^ensemble · 12 bars · computed at \d\d:\d\d$/)).toBeTruthy()
+    expect(screen.getByText(/^ensemble · 12 bars · computed \w{3} \d\d:\d\d$/)).toBeTruthy()
     expect(screen.getByText(/at the end .* 90% range/)).toBeTruthy()
     await press('Remove from the chart')
     expect(curves()).toEqual([])

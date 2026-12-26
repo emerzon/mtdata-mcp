@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { direction, formatMoney, formatSignedPercent, inWords } from './format'
+import { direction, formatMoment, formatMoney, formatSignedPercent, inWords } from './format'
 
 describe('numbers as people read them', () => {
   it.each([
@@ -15,6 +15,10 @@ describe('numbers as people read them', () => {
     expect(formatMoney(1_000_000, 'JPY').replace(/\s/, ' ')).toBe('JPY 1,000,000')
     expect(formatMoney(5, 'USDT')).toBe('USDT 5.00')
     expect(formatMoney(5)).toBe('5.00')
+  })
+
+  it('names the day of a result, which can be from yesterday', () => {
+    expect(formatMoment(new Date(2026, 11, 22, 14, 5, 59).getTime())).toBe('Tue 14:05')
   })
 
   it('turns code words into words', () => expect(inWords('closed_outside_regular_session')).toBe('closed outside regular session'))

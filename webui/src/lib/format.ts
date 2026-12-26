@@ -21,6 +21,11 @@ export function formatMoney(value: number, currency = ''): string {
   }
 }
 
+/** "Tue 14:05", when something was computed or read. With the day, because the page can stay open overnight. */
+export function formatMoment(at: number): string {
+  return new Date(at).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' })
+}
+
 /** "probably open" for probably_open. */
 export function inWords(code: string): string {
   return code.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim()

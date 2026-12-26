@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { ChartWorkspace } from '../features/chart-workspace/useChartWorkspace'
 import type { LevelName } from '../hooks/useChartSettings'
+import { formatMoment } from '../lib/format'
 import {
   PIVOT_METHODS,
   PIVOT_PERIODS,
@@ -40,7 +41,7 @@ export function LevelsMenu({ workspace }: { workspace: ChartWorkspace }) {
         <span className="flex-1">{label}</span>
         {updatedAt !== undefined && (
           <span className="font-normal text-slate-400" title="When these levels were read">
-            {new Date(updatedAt).toLocaleTimeString('en-GB')}
+            {formatMoment(updatedAt)}
           </span>
         )}
         <button
