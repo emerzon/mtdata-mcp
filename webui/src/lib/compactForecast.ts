@@ -50,7 +50,7 @@ export function forecastCheck(forecast: ForecastPayload, finished: HistoryBar[])
     const close = closes.get(point.time)
     return close === undefined ? [] : [{ ...point, close }]
   })
-  const start = forecast.last_price
+  const start = forecast.current_price ?? forecast.last_price
   const last = seen.at(-1)
   if (!last || start === undefined) return null
 
