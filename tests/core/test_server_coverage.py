@@ -488,35 +488,6 @@ class TestToolRegistries:
         result["__test__"] = True
         assert "__test__" not in _TOOL_REGISTRY
 
-    def test_registry_views_stay_aligned_across_function_and_object_projections(self):
-        import mtdata.core._mcp_tools as tools
-
-        key = "test_registry_projection"
-        func = lambda: None
-        tool_obj = object()
-        prior_func = tools._TOOL_REGISTRY.pop(key, None)
-        prior_obj = tools._TOOL_OBJECT_REGISTRY.pop(key, None)
-        try:
-            tools._TOOL_REGISTRY[key] = func
-            tools._TOOL_OBJECT_REGISTRY[key] = tool_obj
-
-            assert tools.get_tool_functions()[key] is func
-            assert tools._TOOL_OBJECT_REGISTRY[key] is tool_obj
-
-            tools._TOOL_REGISTRY.pop(key, None)
-            assert key not in tools.get_tool_functions()
-            assert tools._TOOL_OBJECT_REGISTRY[key] is tool_obj
-
-            tools._TOOL_OBJECT_REGISTRY.pop(key, None)
-            assert key not in tools._TOOL_OBJECT_REGISTRY
-        finally:
-            tools._TOOL_REGISTRY.pop(key, None)
-            tools._TOOL_OBJECT_REGISTRY.pop(key, None)
-            if prior_func is not None:
-                tools._TOOL_REGISTRY[key] = prior_func
-            if prior_obj is not None:
-                tools._TOOL_OBJECT_REGISTRY[key] = prior_obj
-
 
 # ── _recording_tool_decorator ─────────────────────────────────────────────
 
@@ -525,19 +496,12 @@ class TestRecordingToolDecorator:
     @pytest.fixture(autouse=True)
     def _restore_tool_registries(self):
         """Keep decorator probes from polluting later catalog tests."""
-        import mtdata.core._mcp_tools as tools
+        from mtdata.core._mcp_tools import _TOOL_REGISTRY
 
-        registrations = {
-            name: tools._ToolRegistration(
-                function=entry.function,
-                tool_object=entry.tool_object,
-            )
-            for name, entry in tools._TOOL_METADATA_REGISTRY.items()
-        }
+        registered = dict(_TOOL_REGISTRY)
         yield
-        tools._TOOL_METADATA_REGISTRY.clear()
-        tools._TOOL_METADATA_REGISTRY.update(registrations)
-        tools._sync_tool_registry_views()
+        _TOOL_REGISTRY.clear()
+        _TOOL_REGISTRY.update(registered)
 
     def test_noop_fallback_when_no_orig(self):
         import mtdata.core._mcp_tools as tools
@@ -862,13 +826,6 @@ class TestRecordingToolDecorator:
         import mtdata.core._mcp_tools as tools
 
         original = tools._ORIG_TOOL_DECORATOR
-        previous = tools._TOOL_METADATA_REGISTRY.get("forecast_optimize_hints")
-        previous_function = (
-            None if previous is None else getattr(previous, "function", tools._REGISTRY_UNSET)
-        )
-        previous_tool_object = (
-            None if previous is None else getattr(previous, "tool_object", tools._REGISTRY_UNSET)
-        )
         try:
             tools._ORIG_TOOL_DECORATOR = lambda *a, **k: (lambda fn: fn)
             dec = tools._recording_tool_decorator()
@@ -884,15 +841,6 @@ class TestRecordingToolDecorator:
             assert json.loads(result.content[0].text) == {"success": True}
         finally:
             tools._ORIG_TOOL_DECORATOR = original
-            if previous is None:
-                tools._TOOL_METADATA_REGISTRY.pop("forecast_optimize_hints")
-                tools._sync_tool_registry_views()
-            else:
-                tools._upsert_tool_registration(
-                    "forecast_optimize_hints",
-                    function=previous_function,
-                    tool_object=previous_tool_object,
-                )
 
     def test_skips_variadic_args_in_exposed_signature(self):
         import mtdata.core._mcp_tools as tools

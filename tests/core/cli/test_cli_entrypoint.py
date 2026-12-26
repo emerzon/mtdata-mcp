@@ -742,14 +742,13 @@ def test_static_command_catalog_matches_registered_tools():
     assert SESSION_TIMEFRAME_COMMANDS == with_timeframe - {"forecast_models_list"}
 
 
-def test_tool_metadata_registry_has_no_private_names():
+def test_the_tools_have_no_private_names():
     from mtdata.bootstrap.tools import bootstrap_tools
-    from mtdata.core._mcp_tools import _TOOL_METADATA_REGISTRY
+    from mtdata.core._mcp_tools import get_tool_functions
 
     bootstrap_tools()
 
-    private = sorted(name for name in _TOOL_METADATA_REGISTRY if str(name).startswith("_"))
-    assert private == []
+    assert [name for name in get_tool_functions() if name.startswith("_")] == []
 
 
 def test_shell_is_registered_and_has_help(monkeypatch, capsys):

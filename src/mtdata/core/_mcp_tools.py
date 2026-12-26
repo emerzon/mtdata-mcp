@@ -10,7 +10,7 @@ import time
 import types
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from functools import partial
 from functools import wraps as _wraps
 from typing import (
@@ -66,7 +66,7 @@ from .output_serialization import dumps_json, sanitize_json
 from .tool_texts import advice_as_arguments
 
 _ORIG_TOOL_DECORATOR: Any = None
-_REGISTRY_UNSET = object()
+_NOT_GIVEN = object()
 _TOOL_CATALOG_SCHEMA_VERSION = "1.0"
 _PROGRESS_SECONDS = 10.0
 # Not every client says that it has given up on a wait. Threads of their own keep such waits from holding up the other
@@ -77,16 +77,9 @@ _running_waits: set[asyncio.Future] = set()
 TOOLS_SETTING = "MTDATA_MCP_TOOLS"
 # Tools that the running MCP server does not offer, each with the setting that adds it.
 TOOLS_LEFT_OUT: Dict[str, str] = {}
+# The tools by their names, for the command line, MCP and the Web API.
+_TOOL_REGISTRY: Dict[str, Any] = {}
 logger = logging.getLogger(__name__)
-
-
-@dataclass
-class _ToolRegistration:
-    function: Any = _REGISTRY_UNSET
-    tool_object: Any = _REGISTRY_UNSET
-
-
-_TOOL_METADATA_REGISTRY: Dict[str, _ToolRegistration] = {}
 
 
 def get_mcp_registry(mcp: Any) -> Optional[Dict[str, Any]]:
@@ -98,134 +91,14 @@ def get_mcp_registry(mcp: Any) -> Optional[Dict[str, Any]]:
     return None
 
 
-def _project_tool_registry(field: str) -> Dict[str, Any]:
-    projected: Dict[str, Any] = {}
-    for name, entry in _TOOL_METADATA_REGISTRY.items():
-        if not _is_public_tool_name(name):
-            continue
-        value = getattr(entry, field, _REGISTRY_UNSET)
-        if value is not _REGISTRY_UNSET:
-            projected[name] = value
-    return projected
-
-
-def _replace_dict_contents(target: Dict[str, Any], data: Dict[str, Any]) -> None:
-    dict.clear(target)
-    dict.update(target, data)
-
-
-def _sync_tool_registry_views() -> None:
-    _replace_dict_contents(_TOOL_REGISTRY, _project_tool_registry("function"))
-    _replace_dict_contents(_TOOL_OBJECT_REGISTRY, _project_tool_registry("tool_object"))
-
-
 def _is_public_tool_name(name: Any) -> bool:
     key = str(name or "").strip()
     return bool(key) and not key.startswith("_")
 
 
-def _upsert_tool_registration(
-    name: Any,
-    *,
-    function: Any = _REGISTRY_UNSET,
-    tool_object: Any = _REGISTRY_UNSET,
-) -> None:
-    key = str(name)
-    if not _is_public_tool_name(key):
-        return
-    entry = _TOOL_METADATA_REGISTRY.get(key)
-    if entry is None:
-        entry = _ToolRegistration()
-        _TOOL_METADATA_REGISTRY[key] = entry
-    if function is not _REGISTRY_UNSET:
-        entry.function = function
-    if tool_object is not _REGISTRY_UNSET:
-        entry.tool_object = tool_object
-    _sync_tool_registry_views()
-
-
-def _remove_tool_registration_field(name: Any, field: str, default: Any = _REGISTRY_UNSET) -> Any:
-    key = str(name)
-    entry = _TOOL_METADATA_REGISTRY.get(key)
-    if entry is None:
-        if default is _REGISTRY_UNSET:
-            raise KeyError(key)
-        return default
-
-    value = getattr(entry, field, _REGISTRY_UNSET)
-    if value is _REGISTRY_UNSET:
-        if default is _REGISTRY_UNSET:
-            raise KeyError(key)
-        return default
-
-    setattr(entry, field, _REGISTRY_UNSET)
-    if entry.function is _REGISTRY_UNSET and entry.tool_object is _REGISTRY_UNSET:
-        _TOOL_METADATA_REGISTRY.pop(key, None)
-    _sync_tool_registry_views()
-    return value
-
-
-def _clear_tool_registration_field(field: str) -> None:
-    if not _TOOL_METADATA_REGISTRY:
-        _sync_tool_registry_views()
-        return
-
-    for key, entry in list(_TOOL_METADATA_REGISTRY.items()):
-        setattr(entry, field, _REGISTRY_UNSET)
-        if entry.function is _REGISTRY_UNSET and entry.tool_object is _REGISTRY_UNSET:
-            _TOOL_METADATA_REGISTRY.pop(key, None)
-    _sync_tool_registry_views()
-
-
-class _ToolRegistryView(dict):
-    def __init__(self, field: str) -> None:
-        super().__init__()
-        self._field = field
-
-    def __setitem__(self, key: Any, value: Any) -> None:
-        _upsert_tool_registration(key, **{self._field: value})
-
-    def __delitem__(self, key: Any) -> None:
-        _remove_tool_registration_field(key, self._field)
-
-    def pop(self, key: Any, default: Any = _REGISTRY_UNSET) -> Any:
-        return _remove_tool_registration_field(key, self._field, default)
-
-    def clear(self) -> None:
-        _clear_tool_registration_field(self._field)
-
-    def setdefault(self, key: Any, default: Any = None) -> Any:
-        existing = dict.get(self, key, _REGISTRY_UNSET)
-        if existing is not _REGISTRY_UNSET:
-            return existing
-        _upsert_tool_registration(key, **{self._field: default})
-        return default
-
-    def update(self, *args: Any, **kwargs: Any) -> None:
-        merged = dict(*args, **kwargs)
-        if not merged:
-            return
-        for key, value in merged.items():
-            entry = _TOOL_METADATA_REGISTRY.get(str(key))
-            if entry is None:
-                entry = _ToolRegistration()
-                _TOOL_METADATA_REGISTRY[str(key)] = entry
-            setattr(entry, self._field, value)
-        _sync_tool_registry_views()
-
-    def popitem(self) -> tuple[Any, Any]:
-        key, value = dict.popitem(self)
-        entry = _TOOL_METADATA_REGISTRY.get(str(key))
-        if entry is not None:
-            setattr(entry, self._field, _REGISTRY_UNSET)
-            if entry.function is _REGISTRY_UNSET and entry.tool_object is _REGISTRY_UNSET:
-                _TOOL_METADATA_REGISTRY.pop(str(key), None)
-        _sync_tool_registry_views()
-        return key, value
-
-
-_TOOL_REGISTRY: Dict[str, Any] = _ToolRegistryView("function")
-_TOOL_OBJECT_REGISTRY: Dict[str, Any] = _ToolRegistryView("tool_object")
+def _register_tool(name: Any, function: Any) -> None:
+    if _is_public_tool_name(name):
+        _TOOL_REGISTRY[str(name)] = function
 
 
 def _tool_catalog_description(func: Any) -> str:
@@ -319,13 +192,9 @@ def _build_registered_catalog_row(name: str, func: Any, *, detail_mode: str) -> 
 def registered_tool_catalog_entry(name: str, *, detail: str = "compact") -> Optional[Dict[str, Any]]:
     """Return one generated catalog row, or None when the tool is unknown."""
     key = str(name or "").strip()
-    if not key or not _is_public_tool_name(key):
+    if key not in _TOOL_REGISTRY:
         return None
-    detail_mode = _normalize_catalog_detail(detail)
-    entry = _TOOL_METADATA_REGISTRY.get(key)
-    if entry is not None and entry.function is not _REGISTRY_UNSET:
-        return _build_registered_catalog_row(key, entry.function, detail_mode=detail_mode)
-    return None
+    return _build_registered_catalog_row(key, _TOOL_REGISTRY[key], detail_mode=_normalize_catalog_detail(detail))
 
 
 def registered_tool_catalog(*, detail: str = "compact") -> Dict[str, Any]:
@@ -334,9 +203,8 @@ def registered_tool_catalog(*, detail: str = "compact") -> Dict[str, Any]:
     return {
         "detail": detail_mode,
         "tools": [
-            _build_registered_catalog_row(name, entry.function, detail_mode=detail_mode)
-            for name, entry in sorted(_TOOL_METADATA_REGISTRY.items())
-            if _is_public_tool_name(name) and entry.function is not _REGISTRY_UNSET
+            _build_registered_catalog_row(name, _TOOL_REGISTRY[name], detail_mode=detail_mode)
+            for name in sorted(_TOOL_REGISTRY)
         ],
     }
 
@@ -1211,9 +1079,9 @@ def _prepare_public_tool_call(
     json_output: Any = False,
 ) -> OutputContractState:
     """Apply shared public output arguments before invoking a raw tool callable."""
-    explicit_detail = kwargs.get("detail", _REGISTRY_UNSET)
+    explicit_detail = kwargs.get("detail", _NOT_GIVEN)
     if (
-        explicit_detail is not _REGISTRY_UNSET
+        explicit_detail is not _NOT_GIVEN
         and not _callable_accepts_kwarg(func, "detail")
         and _callable_exposes_kwarg(func, "detail")
     ):
@@ -1228,7 +1096,7 @@ def _prepare_public_tool_call(
             contract_source = value
             break
     contract_kwargs: Dict[str, Any] = {"json": json_output}
-    if explicit_detail is not _REGISTRY_UNSET:
+    if explicit_detail is not _NOT_GIVEN:
         contract_kwargs["detail"] = explicit_detail
     contract = resolve_output_contract(contract_source, **contract_kwargs)
     detail = meant_detail(func.__name__, contract.detail)
@@ -1394,7 +1262,7 @@ def tool_annotations(name: str) -> ToolAnnotations:
 def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # noqa: C901
     if _ORIG_TOOL_DECORATOR is None:
         def _noop(func):
-            _upsert_tool_registration(getattr(func, "__name__", "tool"), function=func)
+            _register_tool(getattr(func, "__name__", "tool"), func)
             return func
 
         return _noop
@@ -1575,8 +1443,7 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
             _wrapped._mcp_tool_object = res
         except Exception:
             pass
-        if name:
-            _upsert_tool_registration(name, function=_wrapped, tool_object=res)
+        _register_tool(name, _wrapped)
         return _wrapped
 
     return _wrap
@@ -1601,4 +1468,4 @@ def install_tool_registry(mcp_obj: Any) -> None:
 
 
 def get_tool_functions() -> Dict[str, Any]:
-    return _project_tool_registry("function")
+    return dict(_TOOL_REGISTRY)
