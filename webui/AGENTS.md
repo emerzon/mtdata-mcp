@@ -94,7 +94,7 @@ React + Vite + Tailwind single-page app for chart visualization and forecast int
 cd webui && npm ci && npm run dev            # Dev server on :5173 (proxies /api → :8000)
 cd webui && npm run build                    # Production build → dist/ (base /app/)
 cd webui && npm run typecheck                # tsc --noEmit
-cd webui && npm test                         # vitest: helpers, panels and the page, without a server
+cd webui && npm test                         # vitest: helpers, panels and the page, without a server (Node 22.22.2, 24.15 or newer, for jsdom)
 cd webui && npm run test:watch               # vitest watch
 ```
 

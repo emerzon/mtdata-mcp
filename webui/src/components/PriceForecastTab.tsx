@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { getErrorMessage } from '../api/client'
 import { forecastMethodsQuery } from '../api/queries'

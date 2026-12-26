@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { getErrorMessage, type forecastVolatility } from '../api/client'
+import { getErrorMessage } from '../api/client'
 import { volatilityMethodsQuery } from '../api/queries'
 import type { ChartWorkspace } from '../features/chart-workspace/useChartWorkspace'
 import type { useRun } from '../hooks/useRun'
