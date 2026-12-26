@@ -209,12 +209,12 @@ def labels_triple_barrier(
 ) -> Dict[str, Any]:
     """Label each past bar by what came after it: 1 for the take-profit, -1 for the stop-loss, 0 for neither in time.
 
-    summary shows how often that happened and what the trades brought on average after the spread, next to a market
-    without direction. It covers all bars, not only those with a signal, and shows what your own entries have to beat.
+    summary shows how often that happened and what the trades brought on average after the spread, by default the lowest
+    of each bar, next to a market without direction. It covers all bars, not only those with a signal, and shows what
+    your own entries have to beat.
 
     Without barrier, both levels lie at 0.75 times the move that is usual over the horizon, learned from the bars before
-    each entry. A trade enters at the close of its bar, with the spread that the bar holds. That is its lowest one, so
-    real costs are higher.
+    each entry. A trade enters at the close of its bar. Bars hold only their lowest spread, so real costs are higher.
 
     Each label looks at the bars after its entry. So it is a target to learn, and never a feature. Features may use what
     was known at entry_price_available_at.

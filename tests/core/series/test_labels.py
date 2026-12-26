@@ -116,6 +116,8 @@ def test_the_spread_of_a_bar_is_called_its_lowest(pair):
     assert "after your spread (95% range" in given["verdict"] and "Real costs" not in given["verdict"]
     assert "avg_lowest_spread_pct" in of_the_bars["summary"]
     assert not [name for name in given["summary"] if "spread" in name]
+    # Assistants see the first 400 characters of this text.
+    assert "after the spread, by default the lowest of each bar" in " ".join(labels_triple_barrier.__doc__.split())[:400]
 
 
 def test_a_wide_spread_is_named(market):
