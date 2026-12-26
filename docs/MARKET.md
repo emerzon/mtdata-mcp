@@ -199,7 +199,8 @@ next_close: "2026-12-11T22:00:00Z"
 ```
 
 - `can_open_new_positions` needs an open market and a quote that is at most a
-  minute old.
+  minute old. It knows nothing about your account and your own limits:
+  `trade_session_context` looks at them, too.
 - `allowed_direction` is what your broker allows for this symbol: `both`,
   `long`, `short`, `close_only`, or `none`.
 - If you cannot open a position, `reason` says why: `weekend`, `holiday`, or
@@ -230,9 +231,10 @@ A symbol counts as a stock only if the broker says so: in its path
 (`Stocks\US`), its exchange field, or a suffix such as `.NAS` or `.DE`. If the
 exchange of a stock is unknown, only the weekend counts as closed. And a quote
 of the last minute always wins: while quotes arrive, the market is open,
-whatever a calendar says. `next_open` and `next_close` are only given for forex pairs, index
-CFDs, and stocks of a known exchange, because the exact hours of other symbols
-differ from broker to broker.
+whatever a calendar says. The exact hours of other symbols, such as gold, differ from
+broker to broker. For them, `next_open` is the next hour of the week that had candles in
+the last weeks, and there is no `next_close`. An order preview only says before when such
+a market does not open.
 
 `market_ticker`, `market_status`, and `market_snapshot` give the time of the quote
 as `quote_as_of`, always in UTC. The ticker and the snapshot add

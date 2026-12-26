@@ -118,4 +118,4 @@ def test_without_losses_there_is_no_profit_factor(broker):
     assert journal()["summary"]["profit_factor"] is None
     broker.traded("2026-12-20 13:00", -5.0)
     assert journal()["summary"]["profit_factor"] == 2.0
-    assert journal(symbol="EURUSD", side="sell", deal_ticket=broker.deals[-1].ticket)["summary"]["profit_factor"] == 0.0
+    assert journal(symbol="EURUSD", side="long", deal_ticket=broker.deals[-1].ticket)["summary"]["profit_factor"] == 0.0

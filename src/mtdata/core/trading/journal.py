@@ -190,7 +190,7 @@ def _closings(
             continue
         direction = trade_direction(row.get("type"))
         row["side"] = {"BUY": "short", "SELL": "long"}.get(direction, "unknown")  # A sale closes a long position.
-        row["counts"] = row["matches"] and request.side in (None, direction, row["side"].upper())
+        row["counts"] = row["matches"] and request.side in (None, row["side"])
         if row.get("timestamp_anomaly") is True:
             future += row["counts"]
             continue

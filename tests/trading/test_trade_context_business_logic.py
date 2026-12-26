@@ -201,7 +201,7 @@ def test_every_nested_read_gets_the_same_symbol() -> None:
         return {"success": True, "count": 0, "items": []}
 
     with patch(
-        "mtdata.core.trading.context.trade_account_info",
+        "mtdata.core.trading.context.read_account",
         new=lambda: {
             "success": True,
             "execution_ready": True,
@@ -262,7 +262,7 @@ def test_trade_session_context_resolves_slash_alias_for_every_nested_read() -> N
         "mtdata.core.trading.context.create_trading_gateway",
         return_value=gateway,
     ), patch(
-        "mtdata.core.trading.context.trade_account_info",
+        "mtdata.core.trading.context.read_account",
         new=lambda: {
             "success": True,
             "execution_ready": True,
@@ -318,7 +318,7 @@ def test_trade_session_context_compacts_nested_sections_by_default() -> None:
         "mtdata.shared.output_contract.build_runtime_timezone_meta",
         return_value=timezone_meta,
     ), patch(
-        "mtdata.core.trading.context.trade_account_info",
+        "mtdata.core.trading.context.read_account",
         new=lambda: {
             "success": True,
             "login": 123456,
@@ -398,7 +398,7 @@ def test_trade_session_context_compacts_nested_sections_by_default() -> None:
 
 def test_trade_session_context_surfaces_closed_market_tradability() -> None:
     with patch(
-        "mtdata.core.trading.context.trade_account_info",
+        "mtdata.core.trading.context.read_account",
         new=lambda: {
             "success": True,
             "equity": 1000.0,
@@ -469,7 +469,7 @@ def test_trade_session_context_compact_keeps_nested_quote_spread_numeric() -> No
     }
 
     with patch(
-        "mtdata.core.trading.context.trade_account_info",
+        "mtdata.core.trading.context.read_account",
         new=lambda: {"success": True, "equity": 10010.0},
     ), patch(
         "mtdata.core.trading.context.market_ticker",
@@ -517,7 +517,7 @@ def test_trade_session_context_full_detail_keeps_nested_full_payloads() -> None:
         "mtdata.shared.output_contract.build_runtime_timezone_meta",
         return_value=timezone_meta,
     ), patch(
-        "mtdata.core.trading.context.trade_account_info",
+        "mtdata.core.trading.context.read_account",
         new=lambda: {"success": True, "login": 123456, "balance": 10000.0},
     ), patch(
         "mtdata.core.trading.context.market_ticker",
@@ -559,7 +559,7 @@ def test_trade_session_context_can_omit_account_section() -> None:
         raise AssertionError("account info should not be fetched")
 
     with patch(
-        "mtdata.core.trading.context.trade_account_info",
+        "mtdata.core.trading.context.read_account",
         new=fail_account_call,
     ), patch(
         "mtdata.core.trading.context.market_ticker",
@@ -580,7 +580,7 @@ def test_trade_session_context_can_omit_account_section() -> None:
 
 def test_trade_session_context_compact_sanitizes_nested_tool_errors() -> None:
     with patch(
-        "mtdata.core.trading.context.trade_account_info",
+        "mtdata.core.trading.context.read_account",
         new=lambda: {"success": True, "balance": 10000.0, "equity": 10010.0},
     ), patch(
         "mtdata.core.trading.context.market_ticker",

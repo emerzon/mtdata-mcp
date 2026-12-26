@@ -260,7 +260,8 @@ def to_float_np(
 
 
 def _ask_dateparser(text: str, now: datetime, **settings: Any) -> Any:
-    """Let dateparser read a text. Words such as yesterday count from ``now``, a naive time."""
+    """Let dateparser read a text. Words such as yesterday count from ``now``. If that is naive, and the text names a zone,
+    dateparser takes it for UTC."""
     from dateparser.date import DateData, DateDataParser  # loads slowly
 
     if re.match(r"\d{4}-\d{2}-\d{2}(?:$|[T ])", text):

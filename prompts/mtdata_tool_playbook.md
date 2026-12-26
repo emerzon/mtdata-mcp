@@ -80,13 +80,19 @@ Apply this parser after every call, before interpreting tool-specific fields.
    only a demo account lets it pass. A successful live response is still
    provisional until open positions, pending orders, and when necessary history
    confirm the resulting broker state.
-9. **Readiness:** `trade_ready.blockers` in `trade_session_context` names what
-   stops a new position now. `allowed_direction` other than `both` limits new
-   positions to one side, or to none. `protection_warning` names positions
-   without a stop, which have `sl: null` in their row. The session ends at
-   `next_close` in `market_status(symbol=SYMBOL)`. If that is missing,
-   `market_status(symbol=SYMBOL, detail="full")` has the usual hours in
-   `active_intervals_utc`.
+9. **Account:** remember the kind of the account and its server from your first
+   call, `account_type` and `server` in `trade_account_info`. `account` in each
+   preview names both, such as "demo, ICMarketsSC-Demo". If they differ, or after
+   `account_changed`, somebody has logged in to another account in MetaTrader: send
+   nothing more, and tell the user. Nothing there belongs to you, and your own
+   positions are still open on the first account.
+10. **Readiness:** `trade_ready.blockers` in `trade_session_context` names what
+    stops a new position now. `allowed_direction` other than `both` limits new
+    positions to one side, or to none. `protection_warning` names positions
+    without a stop, which have `sl: null` in their row. The session ends at
+    `next_close` in `market_status(symbol=SYMBOL)`. If that is missing,
+    `market_status(symbol=SYMBOL, detail="full")` has the usual hours in
+    `active_intervals_utc`.
 
 ## Shared Live-Risk Contract
 
@@ -126,8 +132,9 @@ and `take_profit` out of it, and move them with `trade_modify`.
 
 Before every risk-increasing action: refresh account and exposure state, check
 market status and quote freshness, account for spread and slippage, size with
-`trade_risk_analyze`, preview with `dry_run=true`, refresh the quote, then send
-the same protected payload with `dry_run=false` and a stable `idempotency_key`.
+`trade_risk_analyze`, preview with `dry_run=true`, compare its `account` with the
+one of your first call, refresh the quote, then send the same protected payload
+with `dry_run=false` and a stable `idempotency_key`.
 Make at most one risk-increasing action in a cycle. Verify immediately afterward.
 
 Example preview payload:
@@ -147,9 +154,10 @@ Example preview payload:
 ```
 
 If a position does not get the stop and target of its order, mtdata closes it
-again. Give a pending order an `expiration`, such as `"2 hours"` or `"DAY"`.
-Brokers end orders at full minutes and at least one minute ahead, so the end in
-the answer can be up to a minute later than you asked.
+again. Give a pending order an `expiration`, such as `"2 hours"` or `"DAY"`. A time
+needs its zone, such as `"2027-01-15T18:00Z"`. Brokers end orders at full minutes and
+at least one minute ahead, so the end in the answer can be up to a minute later than
+you asked.
 
 Use a new idempotency key for each new order, and another one for its close. If the
 answer to an order gets lost, repeat the same payload with the same key: nothing is
@@ -228,7 +236,7 @@ is the baseline risk warning for leveraged short-horizon operation.
   `order_ticket`. After `order_send_ambiguous` the order may still be filled, too.
   After `protection_not_applied`, `protection_not_verified`,
   `position_levels_lost`, or `opened_instead_of_reduced`, make sure at once that
-  the position has its stop, or is closed.
+  the position or pending order has its stop, or is gone.
 - `trade_modify` shows the old and the new value of everything that changes. The
   warnings `stop_widened` and `stop_removed` mean that more can be lost than
   before. After a live change, `verification_status=pending` means accepted but

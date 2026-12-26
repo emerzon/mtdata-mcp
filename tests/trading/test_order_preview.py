@@ -15,7 +15,7 @@ def test_a_healthy_preview_is_short_and_says_each_thing_once(broker):
     lines = text_answer("trade_place", **ORDER).splitlines()
     assert lines[:5] == ["success: true", "preview_ok: true", "dry_run: true", "would_send_order: false", "blockers[0]:"]
     assert lines[5].startswith("message:") and "broker has not seen this order" in lines[5]
-    assert len(lines) <= 30, lines
+    assert lines[6] == 'account: "demo, Made-Up"' and len(lines) <= 31, lines
     text = "\n".join(lines)
     for shown in ("bid: 1.1", "ask: 1.1001", "spread_pips: 1", "sl_distance_pips: 51", "risk_currency: 51", "risk_pct_of_equity: 0.51",
                   "reward_currency: 99", "margin_required: 110.01", "guardrails_enabled: false"):

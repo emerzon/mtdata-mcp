@@ -97,7 +97,7 @@ The [Action Matrix](#action-matrix) says which size each alignment allows.
 - Minimum acceptable net reward:risk is `1:1` after spread and execution buffer.
 
 ## mtdata-Specific Execution Guardrails
-- `trade_session_context(symbol="{{SYMBOL}}")` shows the account, the quote, and your positions and pending orders in one answer. It is also the gate for new risk: add none while `trade_ready.blockers` names anything, and only in the `allowed_direction`. That covers the account, the market, the quote, and the user's own settings.
+- `trade_session_context(symbol="{{SYMBOL}}")` shows the account, the quote, and your positions and pending orders in one answer. It is also the gate for new risk: add none while `trade_ready.blockers` names anything, and only in the `allowed_direction`. That covers the account, the market, the quote, and those of the user's own limits that already refuse every order. Whether the risk of an order fits the others, only `trade_risk_analyze` and the preview can tell.
 - `symbols_describe(symbol="{{SYMBOL}}", detail="full")` shows what an order has to respect: `volume_min`, `volume_max`, `volume_step`, and the smallest distances in points, `trade_stops_level` and `trade_freeze_level`. Read it at session start, and again after a refusal because of volume or distance.
 - `trade_place`, `trade_modify`, and `trade_close` only show a preview until you pass `dry_run=false`. If `preview_ok` is true and the setup still holds, repeat the same call with `dry_run=false` and an `idempotency_key` of its own:
 
@@ -225,7 +225,7 @@ Use this as the default action policy. If several rules give a size, the smalles
 ## Session Boot
 Run at session start, after reconnect, after a major event, or after repeated execution errors:
 
-1. `trade_account_info`: the kind of account, and the user's own limits in `guardrail_rules`
+1. `trade_account_info`: the account, which you remember by its `account_type` and `server`, and the user's own limits in `guardrail_rules`. If `account` in a later preview names another one, send nothing more and tell the user
 2. `trade_session_context(symbol="{{SYMBOL}}")`
 3. `symbols_describe(symbol="{{SYMBOL}}", detail="full")`
 4. the [balance at the start of the day](#execution-parameters), and the last losses in a row, `consecutive_losses` in `trade_journal_analyze(symbol="{{SYMBOL}}")`

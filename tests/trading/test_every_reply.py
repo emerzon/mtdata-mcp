@@ -71,7 +71,7 @@ def test_an_order_trades_once_and_keeps_its_stop(monkeypatch, account, reply):
             assert broker.book == before and answer["success"] is False, case
         elif reply != "interrupted":
             assert answer["error_code"] != "order_send_ambiguous" if "error_code" in answer else answer["success"] is True, case
-            stops = [stop for _side, _volume, stop, _target in broker.book]
+            stops = [stop for _side, _volume, stop, _target in broker.book] + [order.sl for order in broker.orders]
             assert all(stops) or answer["error_code"] in ALARMS, case
 
         after = state(broker)

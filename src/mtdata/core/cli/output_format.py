@@ -3,7 +3,7 @@
 import os
 from typing import Any, Sequence
 
-from mtdata.bootstrap.env import find_env_file
+from mtdata.bootstrap.env import SETTING_WITH_SIGN, find_env_file
 from mtdata.shared.error_envelope import build_error_payload
 
 CLI_FORMAT_TOON = "toon"
@@ -36,7 +36,7 @@ def read_output_format_from_file() -> None:
         value = dotenv_values(path).get(CLI_OUTPUT_FORMAT_ENV)
     except (OSError, UnicodeDecodeError):
         return  # load_environment() says what is wrong with the file.
-    if value:
+    if value and not SETTING_WITH_SIGN.search(value):  # Or else an error would show what follows it.
         os.environ[CLI_OUTPUT_FORMAT_ENV] = value
 
 

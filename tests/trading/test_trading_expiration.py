@@ -3,14 +3,12 @@ from __future__ import annotations
 import os
 import sys
 from datetime import datetime, timezone
-from zoneinfo import ZoneInfo
 
 import pytest
 
 # Add src to path to ensure local package is found
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
-from mtdata.bootstrap import settings as mt5_config_module
 from mtdata.core.trading.time import (
     PendingExpirationValidationError,
     _normalize_pending_expiration,
@@ -19,17 +17,15 @@ from mtdata.core.trading.time import (
 
 
 def _with_clean_tz_config():
-    """Temporarily clear tz/offset config for deterministic tests."""
+    """Set all clocks to UTC for a while."""
     original = (
         mt5_config.server_tz_name,
         mt5_config.client_tz_name,
         mt5_config.time_offset_minutes,
-        mt5_config_module._detect_local_client_tz,
     )
     mt5_config.server_tz_name = None
-    mt5_config.client_tz_name = None
+    mt5_config.client_tz_name = "UTC"
     mt5_config.time_offset_minutes = 0
-    mt5_config_module._detect_local_client_tz = lambda: None
     return original
 
 
@@ -38,7 +34,6 @@ def _restore_tz_config(original) -> None:
         mt5_config.server_tz_name,
         mt5_config.client_tz_name,
         mt5_config.time_offset_minutes,
-        mt5_config_module._detect_local_client_tz,
     ) = original
 
 
@@ -147,11 +142,7 @@ def test_normalize_pending_expiration_rejects_dst_wall_time(
     expiration,
     reason,
 ) -> None:
-    monkeypatch.setattr(
-        mt5_config,
-        "get_client_tz",
-        lambda: ZoneInfo("America/New_York"),
-    )
+    monkeypatch.setattr(mt5_config, "client_tz_name", "America/New_York")
     monkeypatch.setattr(mt5_config, "get_server_tz", lambda: timezone.utc)
     monkeypatch.setattr(mt5_config, "get_time_offset_seconds", lambda: 0)
 
@@ -165,11 +156,7 @@ def test_normalize_pending_expiration_rejects_dst_wall_time(
 def test_normalize_pending_expiration_accepts_both_explicit_dst_offsets(
     monkeypatch,
 ) -> None:
-    monkeypatch.setattr(
-        mt5_config,
-        "get_client_tz",
-        lambda: ZoneInfo("America/New_York"),
-    )
+    monkeypatch.setattr(mt5_config, "client_tz_name", "America/New_York")
     monkeypatch.setattr(mt5_config, "get_server_tz", lambda: timezone.utc)
     monkeypatch.setattr(mt5_config, "get_time_offset_seconds", lambda: 0)
 

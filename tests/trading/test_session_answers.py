@@ -1,11 +1,13 @@
 """What trade_session_context tells a client about positions, orders and the market, on a made-up broker."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from mtdata.core.trading import trade_account_info, trade_get_open, trade_get_pending
 from mtdata.core.trading.requests import TradeGetOpenRequest, TradeGetPendingRequest
 from tests._terminal import utc
-from tests.trading._broker import BUY, SELL, place, session
+from tests.trading._broker import BUY, SELL, Broker, place, session
 from tests.trading.test_risk_and_broker_rules import analyze
 
 
@@ -110,6 +112,45 @@ def test_settings_that_stop_every_order_stop_the_session_too(broker, limits, mon
     assert [warning["code"] for warning in account.get("warnings", ())] == (
         ["orders_blocked_by_setting"] if blocker == "trading_disabled" else []
     )
+
+
+@pytest.mark.parametrize("settings", [
+    {"SAFETY_REDUCE_ONLY": "true"}, {"MAX_TOTAL_EXPOSURE_LOTS": "1"}, {"MAX_FLOATING_LOSS": "400"},
+    {"MIN_MARGIN_LEVEL_PCT": "1000"}, {"MAX_VOLUME": "0.005"}, {"MIN_MARGIN_LEVEL_PCT": "1000", "MAX_FLOATING_LOSS": "400"},
+])
+@pytest.mark.parametrize("exempt", ["false", "true"])
+def test_a_limit_that_refuses_every_order_by_now_is_a_blocker(broker, limits, monkeypatch, settings, exempt):
+    """The session said ready with no blockers, so an agent did its whole analysis for an order that could not go out."""
+    broker.open(BUY, 1.0, sl=1.09)
+    monkeypatch.setattr(broker, "account_info", lambda info=broker.account_info: SimpleNamespace(
+        **{**vars(info()), "profit": -500.0},
+    ))
+    assert session()["trade_ready"]["blockers"] == []
+    limits(**settings, GUARDRAILS_IGNORE_ON_DEMO=exempt)
+    ready, names = session()["trade_ready"], [name.lower() for name in settings]
+    assert (ready["readiness_status"], ready["blockers"]) == (("blocked", names) if exempt == "false" else ("ready", []))
+    assert {*names} <= {*trade_account_info(__cli_raw=True)["guardrail_rules"]} or exempt == "true"
+    for side, stop in (("BUY", 1.09), ("SELL", 1.11)):
+        answer = place(order_type=side, volume=0.01, stop_loss=stop, dry_run=True)
+        assert answer["preview_ok"] is (exempt == "true"), answer
+
+
+@pytest.mark.parametrize("settings", [
+    {"SAFETY_REQUIRE_STOP_LOSS": "true"}, {"MAX_RISK_PCT_OF_EQUITY": "20"}, {"MAX_TOTAL_EXPOSURE_LOTS": "1.01"},
+])
+def test_a_limit_that_an_order_with_a_stop_can_meet_is_no_blocker(broker, limits, settings):
+    broker.open(BUY, 1.0, sl=1.09)
+    limits(**settings)
+    assert session()["trade_ready"]["blockers"] == []
+    assert place(volume=0.01, stop_loss=1.095, dry_run=True)["preview_ok"] is True
+
+
+@pytest.mark.parametrize("mode, blockers", [(4, []), (1, ["safety_reduce_only"]), (2, [])])
+def test_reduce_only_leaves_the_side_that_reduces_a_netting_position(monkeypatch, limits, mode, blockers):
+    broker = Broker(netting=True).add(trade_mode=mode).install(monkeypatch)
+    broker.open(BUY, 1.0, sl=1.09)
+    limits(SAFETY_REDUCE_ONLY="true")
+    assert session()["trade_ready"]["blockers"] == blockers
 
 
 def test_the_largest_volume_by_the_settings_is_shown(broker, limits):

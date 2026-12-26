@@ -28,8 +28,9 @@ Seen from UTC that is 2 hours ahead in winter and 3 hours in summer.
 speaks of UTC, and a few terminals do keep it.)
 
 mtdata converts every time to UTC when it leaves the terminal, and the times in
-your requests, such as the expiration of an order, back again. You only see UTC.
-Do not add an offset yourself.
+your requests back again. Answers show UTC, so do not add an offset yourself. Times in
+requests are UTC, too, if you write no zone, with one exception: the
+[end of an order](TRADING_SAFETY.md#when-a-pending-order-ends).
 
 | Your broker | `MT5_SERVER_TZ` |
 |-------------|-----------------|
@@ -142,11 +143,13 @@ forward. Crypto trades in these hours, which lie on a Sunday.
 With `CLIENT_TZ`, `temporal_analyze` counts the hours of your day. The periods of
 `pivot_compute_points` and `confluence_levels`, and the time of the quote in
 `symbols_describe` and `market_ticker --detail full`, are then local, with their offset,
-such as `-06:00`. Without it, all of them are UTC. Only `--timestamp-format iso`, which asks
-for local times, then takes the timezone of the PC.
+such as `-06:00`. The [end of an order](TRADING_SAFETY.md#when-a-pending-order-ends) without a
+zone counts on this clock, too. Without `CLIENT_TZ`, all of them are UTC. Only
+`--timestamp-format iso`, which asks for local times, and ends of orders on the command line
+then take the timezone of the PC.
 
 An unknown timezone name stops the start with an error. A running server does not
-notice changes in `.env`; restart it.
+notice a new time zone in `.env`; restart it.
 
 Intraday bars follow the broker's clock, too: an H4 bar starts at 00:00, 04:00,
 and so on in broker time, which can be 22:00 or 21:00 UTC. A week starts on

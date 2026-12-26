@@ -3,7 +3,7 @@
 import pytest
 
 from tests.core._terminal import json_answer, text_answer
-from tests.trading._broker import BUY, SELL, Broker, codes, place, preview
+from tests.trading._broker import BUY, SELL, Broker, close, codes, place, preview
 
 LEVELS = {"stop_loss": 1.095, "take_profit": 1.11}
 FOR_SELL = {"order_type": "SELL", "stop_loss": 1.105, "take_profit": 1.09}
@@ -346,8 +346,19 @@ def test_a_closed_market_is_named(monkeypatch):
     broker = Broker("2026-12-19 12:00").add(last_quote="2026-12-18 21:59").install(monkeypatch)
     for answer in (preview(**LEVELS), place(**LEVELS)):
         assert answer["error_code"] == "market_closed_weekend"
-        assert "2026-12-20T22:00:00Z" in answer["error"]
+        assert "is closed for the weekend until 2026-12-20T22:00:00Z." in answer["error"]
+        assert answer["next_market_open"] == "2026-12-20T22:00:00Z"
     assert not broker.sent
+
+
+def test_no_opening_is_promised_for_a_market_whose_hours_nobody_knows(monkeypatch):
+    """'Closed until 22:00, try again after 22:00', but gold opened at 23:00, and the next answer was that its quote is old."""
+    broker = Broker("2026-12-19 12:00").add("XAUUSD", last_quote="2026-12-18 21:59", path="Metals").install(monkeypatch)
+    ticket = broker.open(BUY, 0.1, symbol="XAUUSD")
+    for answer in (preview("XAUUSD", **LEVELS), place("XAUUSD", **LEVELS), close(ticket=ticket, dry_run=True)):
+        assert answer["error_code"] == "market_closed_weekend"
+        assert "is closed for the weekend and does not open before 2026-12-20T22:00:00Z." in answer["error"]
+        assert "market_status" in answer["remediation"] and not answer.get("next_market_open")
 
 
 def test_what_an_order_leaves_of_the_margin_is_a_warning(monkeypatch):

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import math
+import re
 from decimal import Decimal
 from numbers import Real
+from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Literal, Optional
 
 from ...shared.market_units import price_delta_ticks
@@ -823,58 +825,70 @@ def _position_risk_currency(
     return risk_currency, None if risk_error is None else _unknown_risk(position, reason=_RISK_ERRORS[risk_error])
 
 
+def _order_risk_currency(
+    order: Any, *, symbol_info_resolver: Callable[[str], Any], gateway: Any = None, stop_loss: Optional[float] = None,
+) -> tuple[Optional[float], Optional[str]]:
+    """What a pending order can lose from its entry to its stop, or to another ``stop_loss``. Else why that is unknown."""
+    symbol = str(getattr(order, "symbol", None) or "")
+    side = _resolve_pending_order_side(order)
+    volume = _pending_order_volume(order)
+    # MT5 BUY_STOP_LIMIT and SELL_STOP_LIMIT activate a limit at the trigger.
+    price_field = "price_stoplimit" if getattr(order, "type", None) in (6, 7) else "price_open"
+    entry_price = _safe_float_attr(order, price_field)
+    own_stop = _safe_float_attr(order, "sl")
+    if not symbol or side is None or volume is None or entry_price is None or entry_price <= 0:
+        return None, _unknown_risk(order, pending=True, reason="MetaTrader leaves out its symbol, type, volume or price")
+    if stop_loss is None and (own_stop is None or math.isclose(own_stop, 0.0, abs_tol=1e-12)):
+        return None, _unknown_risk(order, pending=True)
+    symbol_info = symbol_info_resolver(symbol)
+    if symbol_info is None:
+        return None, _unknown_risk(order, pending=True, reason="MetaTrader does not describe the symbol")
+    risk_currency, risk_error = _estimate_order_risk_currency(
+        symbol_info=symbol_info,
+        volume=volume,
+        entry_price=entry_price,
+        stop_loss=own_stop if stop_loss is None else stop_loss,
+        side=side,
+        wrong_side_policy="reject" if stop_loss is None else "secured",
+        gateway=gateway,
+    )
+    return risk_currency, None if risk_error is None else _unknown_risk(order, pending=True, reason=_RISK_ERRORS[risk_error])
+
+
 def _total_portfolio_risk_currency(
     *,
     existing_positions: Optional[List[Any]],
     existing_pending_orders: Optional[List[Any]],
     symbol_info_resolver: Optional[Callable[[str], Any]],
     gateway: Any = None,
+    netting: bool = False,
 ) -> tuple[Optional[float], List[str]]:
+    """What all positions and pending orders can lose at their stops, and the reasons why that is not known for some.
+
+    On a ``netting`` account, each order that is filled brings its stop for the whole position. So everything on one side of
+    a symbol counts at the farthest stop of the orders that wait there, unless its own is farther.
+    """
     total = 0.0
     issues: List[str] = []
-    if not existing_positions and not existing_pending_orders:
+    positions, orders = list(existing_positions or ()), list(existing_pending_orders or ())
+    if not positions and not orders:
         return 0.0, issues
     if symbol_info_resolver is None:
         return None, ["symbol metadata resolver unavailable"]
 
-    for position in list(existing_positions or []):
-        risk_currency, issue = _position_risk_currency(position, symbol_info_resolver=symbol_info_resolver, gateway=gateway)
+    rows = [(position, _position_risk_currency, validation._resolve_position_side(position)) for position in positions]
+    rows += [(order, _order_risk_currency, _resolve_pending_order_side(order)) for order in orders]
+    for row, risk_of, side in rows:
+        risk_currency, issue = risk_of(row, symbol_info_resolver=symbol_info_resolver, gateway=gateway)
         if issue:
             issues.append(issue)
-        total += risk_currency or 0.0
-
-    for order in list(existing_pending_orders or []):
-        symbol = str(getattr(order, "symbol", None) or "")
-        side = _resolve_pending_order_side(order)
-        volume = _pending_order_volume(order)
-        # MT5 BUY_STOP_LIMIT and SELL_STOP_LIMIT activate a limit at the trigger.
-        price_field = "price_stoplimit" if getattr(order, "type", None) in (6, 7) else "price_open"
-        entry_price = _safe_float_attr(order, price_field)
-        stop_loss = _safe_float_attr(order, "sl")
-        if not symbol or side is None or volume is None or entry_price is None or entry_price <= 0:
-            issues.append(_unknown_risk(order, pending=True, reason="MetaTrader leaves out its symbol, type, volume or price"))
             continue
-        if stop_loss is None or math.isclose(stop_loss, 0.0, abs_tol=1e-12):
-            issues.append(_unknown_risk(order, pending=True))
-            continue
-        symbol_info = symbol_info_resolver(symbol)
-        if symbol_info is None:
-            issues.append(_unknown_risk(order, pending=True, reason="MetaTrader does not describe the symbol"))
-            continue
-        risk_currency, risk_error = _estimate_order_risk_currency(
-            symbol_info=symbol_info,
-            volume=volume,
-            entry_price=entry_price,
-            stop_loss=stop_loss,
-            side=side,
-            wrong_side_policy="reject",
-            gateway=gateway,
-        )
-        if risk_currency is None:
-            issues.append(_unknown_risk(order, pending=True, reason=_RISK_ERRORS[risk_error]))
-            continue
+        for order in orders if netting else ():
+            stop = _safe_float_attr(order, "sl")
+            if order is not row and order.symbol == row.symbol and _resolve_pending_order_side(order) == side and stop:
+                there, _issue = risk_of(row, symbol_info_resolver=symbol_info_resolver, gateway=gateway, stop_loss=stop)
+                risk_currency = max(risk_currency, there or 0.0)
         total += risk_currency
-
     return total, issues
 
 
@@ -912,11 +926,13 @@ def _evaluate_wallet_risk_limits(
             context={"symbol": symbol},
         )
 
+    netting = _account_uses_netting(account_info)
     existing_total_risk, existing_issues = _total_portfolio_risk_currency(
         existing_positions=existing_positions,
         existing_pending_orders=existing_pending_orders,
         symbol_info_resolver=symbol_info_resolver,
         gateway=gateway,
+        netting=netting,
     )
     if existing_total_risk is None:
         existing_total_risk = 0.0
@@ -944,21 +960,28 @@ def _evaluate_wallet_risk_limits(
         )
 
     total_after = float(existing_total_risk) + float(candidate_risk)
-    held = next((row for row in existing_positions or () if getattr(row, "symbol", None) == symbol), None)
-    if held is not None and _account_uses_netting(account_info):
-        held_risk = _position_risk_currency(held, symbol_info_resolver=symbol_info_resolver, gateway=gateway)[0] or 0.0
-        adds = validation._resolve_position_side(held) == normalized_side
-        if pending:
-            # Once it is filled, its stop counts for the whole position. It can also open a new one, if the position is
-            # gone by then. As long as it waits, the risk of the position stays.
-            moved = _position_risk_currency(
-                held, symbol_info_resolver=symbol_info_resolver, gateway=gateway, stop_loss=float(stop_loss),
-            )[0] if adds else 0.0
-            total_after += max(held_risk, float(candidate_risk) + float(moved or 0.0)) - held_risk - float(candidate_risk)
-        elif not adds:
-            # A market order that is larger than the position closes it, and opens one with the rest.
-            candidate_risk *= 1.0 - min(1.0, (_safe_float_attr(held, "volume") or 0.0) / float(volume))
-            total_after = float(existing_total_risk) - held_risk + candidate_risk
+    if netting:
+        held = next((row for row in existing_positions or () if getattr(row, "symbol", None) == symbol), None)
+        against = held is not None and validation._resolve_position_side(held) != normalized_side
+        lots, positions, orders = float(volume), list(existing_positions or ()), list(existing_pending_orders or ())
+        if against and not pending:  # A market order that is larger than the position closes it, and opens one with the rest.
+            rest = max(0.0, lots - (_safe_float_attr(held, "volume") or 0.0))
+            candidate_risk, lots = candidate_risk * rest / lots, rest
+            positions.remove(held)
+        candidate = SimpleNamespace(
+            symbol=symbol, type=("BUY", "SELL").index(normalized_side) + 2 * pending, volume=lots,
+            price_open=float(entry_price), price_current=float(entry_price), sl=float(stop_loss),
+        )
+        (orders if pending else positions).append(candidate)
+        total_after = _total_portfolio_risk_currency(
+            existing_positions=positions, existing_pending_orders=orders, symbol_info_resolver=symbol_info_resolver,
+            gateway=gateway, netting=True,
+        )[0]
+        if against and pending:
+            # Filled now, it would close a part of the position. If that is gone by then, it opens a new one. Both losses
+            # can come one after the other, but most orders against a position are its target. So the larger one counts.
+            held_risk = _position_risk_currency(held, symbol_info_resolver=symbol_info_resolver, gateway=gateway)[0] or 0.0
+            total_after -= min(held_risk, float(candidate_risk))
     for basis, limit_pct in limits.risk_caps.items():
         basis_value = _safe_float_attr(account_info, "margin_free" if basis == "free_margin" else basis)
         named = basis.replace("_", " ")
@@ -1131,6 +1154,28 @@ def evaluate_trade_guardrails(
             return wallet_result
 
     return None
+
+
+def limits_against_every_order(
+    config: Optional[TradeLimits], gateway: Any, *, symbol: str, direction: Optional[str],
+) -> List[str]:
+    """The limits that refuse even the smallest order in the ``direction`` that the broker allows, by their names in active_rules.
+
+    A limit on the risk needs a stop, so nobody can tell here.
+    """
+    config = _guardrail_snapshot(config).model_copy(update={"safety_require_stop_loss": False})
+    account = gateway.account_info()
+    positions, orders, unreadable = load_guardrail_book_snapshots(gateway, config, account_info=account)
+    names: List[str] = []
+    for side in () if unreadable else {"long": ("BUY",), "short": ("SELL",)}.get(str(direction), ("BUY", "SELL")):
+        block = evaluate_trade_guardrails(
+            config, symbol=symbol, volume=_safe_float_attr(gateway.symbol_info(symbol), "volume_min"), side=side,
+            account_info=account, existing_positions=positions, existing_pending_orders=orders, enforce_wallet_risk=False,
+        )
+        if block is None:
+            return []
+        names += re.findall(r"MTDATA_TRADE_([A-Z_]+)", " ".join(block["violations"]))
+    return [name.lower() for name in dict.fromkeys(names)]
 
 
 def preview_trade_guardrails(

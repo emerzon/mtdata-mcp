@@ -13,7 +13,7 @@ Shared numerical and formatting helpers imported by `core/`, `forecast/`, `patte
 | `dimred.py` | — | Reductions of forecast features: one table of scikit-learn methods and their settings |
 | `minimal_output.py` | 109 | Compact output formatting for CLI/MCP responses |
 | `formatting.py` | — | String/number formatting utilities |
-| `mt5.py` | — | The only way to the terminal: connection, the broker's clock, the error of the PC clock, reads of bars (repeated in one place, limited in size), hidden symbols |
+| `mt5.py` | — | The only way to the terminal: connection, which account it works with and whether that has changed, the broker's clock, the error of the PC clock, reads of bars (repeated in one place, limited in size), hidden symbols |
 | `quote.py` | — | The newest quote of a symbol from MT5's cache and the tick stream, and whether it is good enough to trade on |
 | `freshness.py` | — | Age of quotes and bars; trading hours, holidays and pauses of forex, index CFDs, stocks and crypto; missing bars that they do not explain (`find_holes`) |
 | `bar_completion.py` | — | Which bars are finished |

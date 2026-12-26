@@ -182,8 +182,9 @@ class _SideNormalizedRequest(BaseModel):
 
 
 EXPIRATION_DESCRIPTION = (
-    "When a pending order ends: '2 hours', a time, a date (its end), UTC epoch seconds, DAY for the end of the trading "
-    "day, or GTC for never, which is the default."
+    "When a pending order ends: '2 hours', a time with its zone such as 2027-01-15T18:00Z, UTC epoch seconds, DAY for the "
+    "end of the trading day, or GTC for never, which is the default. A time or date (its end) without a zone counts on the "
+    "clock of CLIENT_TZ. If that is not set, only the command line takes it, on the clock of the computer."
 )
 
 
@@ -253,7 +254,7 @@ class TradePlaceRequest(BaseModel):
         default=True,
         description=(
             "Refuse an order without a stop_loss. Set it to false only for an order that really shall have none. "
-            "A position that is opened without the stop or target of its order is always closed again."
+            "If the broker leaves out the stop of an order, a position is always closed again, and a pending order cancelled."
         ),
     )
     idempotency_key: Optional[str] = Field(
@@ -368,8 +369,7 @@ class TradeCloseRequest(_SideNormalizedRequest):
     side: Optional[Literal["BUY", "SELL"]] = Field(
         default=None,
         description=(
-            "Restrict open-position targets by side. BUY/LONG selects long "
-            "positions; SELL/SHORT selects short positions. It does not filter "
+            "Only positions that were opened with a purchase (BUY) or with a sale (SELL). It does not filter "
             "pending orders. For all_exposure also specify symbol, magic, or close_all."
         ),
     )
@@ -536,13 +536,7 @@ class TradeJournalAnalyzeRequest(_SideNormalizedRequest):
         default=None,
         description=HISTORY_MAGIC_NUMBER_DESCRIPTION,
     )
-    side: Optional[str] = Field(
-        default=None,
-        description=(
-            "long or short selects positions of this direction, buy or sell the closing deals of this direction. "
-            "A sale closes a long position."
-        ),
-    )
+    side: Optional[Literal["long", "short"]] = Field(default=None, description="Only positions of this direction.")
     position_ticket: Optional[MT5Ticket] = None
     deal_ticket: Optional[MT5Ticket] = None
     minutes_back: Optional[TradeHistoryMinutes] = Field(
@@ -569,6 +563,14 @@ class TradeJournalAnalyzeRequest(_SideNormalizedRequest):
         default=False,
         description="Only count the closed positions and compare the number with min_sample.",
     )
+
+    @field_validator("side", mode="before")
+    @classmethod
+    def _normalize_side(cls, value: Any) -> Optional[str]:
+        side = str(value or "").strip().lower() or None
+        if side not in (None, "long", "short"):  # A purchase opens a long position, but closes a short one.
+            raise ValueError("The journal counts positions: write long or short.")
+        return side
 
 
 class TradeRiskAnalyzeRequest(BaseModel):

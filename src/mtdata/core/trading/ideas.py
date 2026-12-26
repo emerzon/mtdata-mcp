@@ -132,7 +132,7 @@ def run_trade_idea_compose(request: TradeIdeaComposeRequest) -> Dict[str, Any]:
             remediation="Give a time in the past, such as 2026-08-12T14:30:00Z.",
         )
     mt5 = create_trading_gateway()
-    if failed := mt5_connection_error(mt5, operation="trade_idea_compose", needs_broker=not request.as_of):
+    if failed := mt5_connection_error(mt5, operation="trade_idea_compose", needs_broker=not request.as_of, needs_account=True):
         return failed
     try:
         request, written = resolve_trading_symbol_request(request, mt5)

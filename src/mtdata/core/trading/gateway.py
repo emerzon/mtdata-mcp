@@ -6,8 +6,10 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Callable, Dict, Iterator, List, Optional
 
+from ...shared.error_envelope import build_error_payload
 from ...shared.request_context import CallAbandoned
 from ...utils.mt5 import (
+    account_change,
     ensure_mt5_connection_or_raise,
     mt5_adapter,
     resolve_public_symbol,
@@ -37,6 +39,12 @@ def watch_sent_requests() -> Iterator[List[bool]]:
         _watched_requests.reset(token)
         if outer is not None:
             outer.extend(watched)
+
+
+def count_as_carried_out() -> None:
+    """Correct what ``watch_sent_requests`` tells of the last request: it has traded, although the broker refused it."""
+    if watched := _watched_requests.get():
+        watched[-1] = True
 
 
 def send_order_once(mt5: Any, request: Dict[str, Any]) -> tuple[Any, Any]:
@@ -128,6 +136,23 @@ def trading_connection_error(
         create_trading_gateway(gateway),
         operation="trading",
         needs_broker=True,
+        needs_account=True,
+    )
+
+
+def account_changed_error() -> Optional[Dict[str, Any]]:
+    """Refuse what adds risk, or closes more than one ticket, if somebody has logged in to another account in the meantime.
+
+    That ends when a preview or trade_account_info has shown the new account. Call this after the connection check.
+    """
+    change = account_change()
+    if change is None:
+        return None
+    return build_error_payload(
+        f"{change} Nothing was sent.", code="account_changed", operation="trading", remediation=(
+            "If you did not expect that, stop and tell the user. To go on with this account, look at a preview of the "
+            "request first."
+        ),
     )
 
 

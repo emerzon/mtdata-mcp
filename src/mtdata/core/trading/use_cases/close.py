@@ -11,7 +11,11 @@ from mtdata.core.trading import closing, comments, validation
 from mtdata.core.trading.book import EndCall, HistoryLookup, in_words, unknown_side
 from mtdata.core.trading.closing import Run, Scope, Target
 from mtdata.core.trading.common import terminal_problem
-from mtdata.core.trading.gateway import create_trading_gateway, trading_connection_error
+from mtdata.core.trading.gateway import (
+    account_changed_error,
+    create_trading_gateway,
+    trading_connection_error,
+)
 from mtdata.core.trading.idempotency import TradeIdempotencyStoreProtocol
 from mtdata.core.trading.prepare import OrderPlan, _allowed_slippage, refusal
 from mtdata.core.trading.requests import TradeCloseRequest
@@ -54,6 +58,8 @@ def _run(request: TradeCloseRequest, gateway: Any, history: Optional[HistoryLook
     if answer is None:
         mt5 = create_trading_gateway(gateway)
         answer = trading_connection_error(mt5)
+    if answer is None and request.ticket is None and not request.dry_run:  # A ticket belongs to one account only.
+        answer = account_changed_error()
     if answer is None:
         scope = Scope(request.symbol, request.magic, request.side, request.pnl_filter)
         try:

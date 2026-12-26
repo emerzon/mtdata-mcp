@@ -3,14 +3,10 @@
 import pytest
 
 from mtdata.shared.request_context import request_id_scope
-from tests.trading._broker import BUY, SELL, Broker, place
+from tests.trading._broker import BUY, SELL, Broker, messages, place
 
 LEVELS = {"stop_loss": 1.095, "take_profit": 1.11}
 WAITING = {"order_type": "BUY_LIMIT", "price": 1.09, "stop_loss": 1.085}
-
-
-def messages(answer, code):
-    return [row["message"] for row in answer.get("warnings", ()) if isinstance(row, dict) and row["code"] == code]
 
 
 def answered(broker, code):
@@ -21,16 +17,34 @@ def answered(broker, code):
     return reply
 
 
-@pytest.mark.parametrize("reply", ["lost", "TIMEOUT", "ERROR", "CONNECTION", "PLACED"])
+@pytest.mark.parametrize("reply", ["lost", "TIMEOUT", "ERROR", "CONNECTION", "LOCKED", "PLACED"])
 def test_an_order_without_a_clear_reply_is_looked_up(broker, reply):
     """The position was open with its levels, and the answer had neither ticket nor price."""
     broker.replies = [broker.lose_reply if reply == "lost" else answered(broker, reply)]
-    answer = place(**LEVELS)
+    answer = place(**LEVELS, idempotency_key="k")
     assert (answer["success"], answer["position_ticket"], answer["price"]) == (True, 1001, 1.1001), answer
     assert answer["protection_status"] == "protected"
     (found,) = messages(answer, "reply_missing")
     assert ("order number" if reply == "PLACED" else "mark in the comment") in found
-    assert len(broker.sent) == 1
+    assert place(**LEVELS, idempotency_key="k")["duplicate"] is True and len(broker.sent) == 1
+
+
+def test_a_part_that_was_filled_although_the_request_was_locked_uses_the_key_up(broker):
+    broker.replies = [lambda request: broker.execute(request, volume=0.05, retcode=broker.TRADE_RETCODE_LOCKED)]
+    answer = place(**LEVELS, idempotency_key="k")
+    assert (answer["error_code"], answer["filled_volume"]) == ("partially_filled", 0.05)
+    assert place(**LEVELS, idempotency_key="k")["duplicate"] is True and len(broker.sent) == 1
+
+
+@pytest.mark.parametrize("order", [LEVELS, WAITING])
+def test_a_request_that_the_broker_calls_locked_is_only_looked_up_for_a_second(broker, order):
+    """It is a refusal in all likelihood, so its key stays free."""
+    broker.replies = [broker.TRADE_RETCODE_LOCKED]
+    start, answer = broker.now, place(**order, idempotency_key="k")
+    assert broker.now - start <= 1.0
+    assert (answer["error_code"], answer["order_accepted"], answer["retryable"]) == ("request_locked", False, True)
+    assert answer["error"] == "The broker refused the order: it is working on another request."
+    assert place(**order, idempotency_key="k")["success"] is True
 
 
 def test_a_comment_of_the_user_stays_as_it_is(broker):
@@ -51,6 +65,18 @@ def test_a_waiting_order_without_a_reply_is_looked_up_too(broker):
     broker.replies = [broker.lose_reply]
     answer = place(**WAITING)
     assert (answer["success"], answer["order"]) == (True, broker.orders[0].ticket)
+
+
+@pytest.mark.parametrize("code, numbered", [("DONE_PARTIAL", True), ("DONE_PARTIAL", False), ("DONE", False), ("PLACED", False)])
+def test_a_waiting_order_that_the_broker_has_accepted_is_there(broker, code, numbered):
+    """With 'partly done' for an answer, it was success=false without any error, and whoever repeated it had two."""
+    def accepted(request):
+        done = broker.execute(request)
+        return broker.reply(getattr(broker, f"TRADE_RETCODE_{code}"), request, order=done.order if numbered else 0)
+
+    broker.replies = [accepted]
+    answer = place(**WAITING)
+    assert (answer["success"], answer["order"], answer["order_status"]) == (True, broker.orders[0].ticket, "working"), answer
 
 
 def test_a_waiting_order_that_was_filled_at_once_is_not_called_waiting(broker):
@@ -107,17 +133,26 @@ def test_a_connection_that_breaks_during_the_send_leaves_the_order_unknown(broke
     assert len(broker.sent) == len(replies)
 
 
+@pytest.mark.parametrize("takes_levels", [True, False])
 @pytest.mark.parametrize("volume", [None, True, 0.0, -0.1, 0.2, float("inf"), float("nan")])
-def test_a_fill_without_a_believable_volume_is_left_alone(broker, volume):
+def test_a_fill_without_a_believable_volume_is_looked_up_and_gets_its_stop(broker, volume, takes_levels):
+    """mtdata stopped at once, so a position that the broker had opened without its stop stayed like that."""
     def strange(request):
         reply = broker.execute(request)
         reply.volume = volume
         return reply
 
-    broker.replies = [strange]
+    broker.replies, broker.takes_levels = [strange], takes_levels
+    answer = place(**LEVELS)
+    assert (answer["success"], answer["position_ticket"], answer["filled_volume"]) == (True, 1001, 0.1), answer
+    assert answer["protection_status"] == "protected" and broker.book == [("BUY", 0.1, 1.095, 1.11)]
+
+
+def test_a_fill_without_a_volume_that_nobody_finds_says_where_to_look(broker):
+    broker.replies = [broker.TRADE_RETCODE_DONE]
     answer = place(**LEVELS)
     assert (answer["error_code"], answer["ambiguous"]) == ("fill_volume_unverified", True)
-    assert len(broker.sent) == 1 and broker.book
+    assert broker.sent[0]["comment"] in answer["remediation"] and "trade_history" in answer["related_tools"]
 
 
 def test_an_order_that_cannot_be_found_stays_unknown(broker):

@@ -89,6 +89,16 @@ def test_a_bug_after_the_send_says_that_the_order_may_be_live(broker, trade, mon
     assert "may have been carried out" in result["error"] and "trade_get_open" in result["remediation"]
 
 
+def test_the_end_of_an_order_needs_a_zone(broker, trade, monkeypatch):
+    """It counted on the clock of the server's computer, which a client does not see."""
+    monkeypatch.setattr("mtdata.bootstrap.settings.mt5_config.client_tz_name", None)
+    order = {"order_type": "BUY_LIMIT", "price": 1_050.0}
+    refused = trade(DONE, **order, expiration="2099-12-23 15:00")
+    assert refused.status_code == 422 and not broker.sent
+    assert "Write 2099-12-23T15:00Z for UTC" in refused.text
+    assert trade(DONE, **order, expiration="2099-12-23T15:00Z").status_code == 200 and broker.sent
+
+
 def test_half_an_emoji_in_the_comment_hides_no_executed_order(broker, trade):
     """Programs that cut comments to a length send such texts. The order was filled and the answer HTTP 422."""
     response = trade(DONE, comment="rocket \ud83d")

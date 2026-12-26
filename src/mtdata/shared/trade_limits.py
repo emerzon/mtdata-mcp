@@ -17,7 +17,7 @@ from pydantic import (
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _PREFIX = "MTDATA_TRADE_"
-_SWITCH, _MAGIC = "MTDATA_TRADING_ENABLED", "MTDATA_ORDER_MAGIC"
+TRADING_SWITCH, _MAGIC = "MTDATA_TRADING_ENABLED", "MTDATA_ORDER_MAGIC"
 # Whatever looks like a setting for orders, also with a typing error, such as MTDATA_TRADE_MAX-VOLUME.
 ORDER_SETTING = re.compile(r"MTDATA_(?:TRAD|ORDER)[^\s=:]*")
 # Names of the past, and what to say about them.
@@ -35,7 +35,7 @@ class TradeLimits(BaseSettings):
 
     model_config = SettingsConfigDict(env_prefix=_PREFIX, frozen=True)
 
-    trading_enabled: bool = Field(True, validation_alias=_SWITCH)
+    trading_enabled: bool = Field(True, validation_alias=TRADING_SWITCH)
     guardrails_ignore_on_demo: bool = False
     allowed_symbols: _Names = []
     blocked_symbols: _Names = []
@@ -107,8 +107,8 @@ ORDER_SETTINGS = {f"{_PREFIX}IDEMPOTENCY_DB", f"{_PREFIX}IDEMPOTENCY_TTL_SECONDS
 
 def read_trade_limits() -> TradeLimits:
     """Read all limits from the environment. Raises ValueError with the name of a setting that cannot be read."""
-    if not os.environ.get(_SWITCH, "1").strip():
-        raise ValueError(f"{_SWITCH} is blank. Set 1 to allow orders or 0 to block them, or remove it.")
+    if not os.environ.get(TRADING_SWITCH, "1").strip():
+        raise ValueError(f"{TRADING_SWITCH} is blank. Set 1 to allow orders or 0 to block them, or remove it.")
     given = [name for name, value in sorted(os.environ.items()) if value.strip() and ORDER_SETTING.fullmatch(name)]
     for name in given:
         # What follows an open quote can be the password, so the value is not shown.

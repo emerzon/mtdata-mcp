@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -11,6 +12,9 @@ from ..utils.coercion import UNPARSED_BOOL, parse_bool_like
 
 _LOGGER = logging.getLogger(__name__)
 _BOOL_VALUES = "0, 1, false, n, no, off, on, true, y, yes"
+# The name of a setting with its sign. Inside a value it shows that a line break is missing in the settings file:
+# FINVIZ_HTTP_TIMEOUT=15.0MTDATA_TRADING_ENABLED=0 is one valid line, and the switch in it would be lost.
+SETTING_WITH_SIGN = re.compile(r"(?:MT5|MTDATA|FASTMCP|MCP|WEBAPI|WEBUI|FINVIZ|CLIENT|CORS|HF|TRADIER)_[A-Z0-9_]+(?=\s*=)")
 
 
 def find_env_file() -> Optional[Path]:

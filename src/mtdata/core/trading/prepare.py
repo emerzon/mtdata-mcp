@@ -11,7 +11,11 @@ from typing import Any, Collection, Dict, List, Optional
 from ...bootstrap.settings import trade_guardrails_config
 from ...shared.market_units import forex_points_per_pip
 from ...utils.coercion import coerce_optional_bool, exact_integer, round_finite
-from ...utils.freshness import QUOTE_ORDER_MAX_AGE_SECONDS, format_age_seconds
+from ...utils.freshness import (
+    QUOTE_ORDER_MAX_AGE_SECONDS,
+    format_age_seconds,
+    has_known_hours,
+)
 from ...utils.mt5 import (
     _ensure_symbol_ready,
     _symbol_ready_guard,
@@ -162,6 +166,7 @@ def prepare_order(
 
     All problems are collected, not only the first one. A preview hides the symbol again if it was not in Market Watch.
     """
+    trade_guardrails_config.renew()
     plan = OrderPlan(symbol, order_type, volume)
     wanted = {
         "price": price, "stop_limit_price": stop_limit_price, "stop_loss": stop_loss, "take_profit": take_profit,
@@ -493,7 +498,7 @@ def _check_quote(mt5: Any, plan: OrderPlan) -> Dict[str, float]:
         else:
             plan.refuse(
                 code, text, remedy, market_status=context.get("market_status"),
-                next_market_open=context.get("assumed_closure_end"),
+                next_market_open=context.get("assumed_closure_end") if has_known_hours(plan.symbol, plan.info) else None,
             )
     return {"bid": bid, "ask": ask}
 
@@ -554,7 +559,11 @@ def _why_quote_is_unusable(symbol: str, context: Dict[str, Any]) -> tuple[str, s
         why = {"weekend": " for the weekend", "holiday": " for a holiday"}.get(reason, "")
         code = f"market_closed_{reason}" if why else "market_closed"
         opens = context["assumed_closure_end"]
-        return code, f"The market of {symbol} is closed{why} until {opens}.", f"Try again after {opens}."
+        if has_known_hours(symbol):
+            return code, f"The market of {symbol} is closed{why} until {opens}.", f"Try again after {opens}."
+        return code, f"The market of {symbol} is closed{why} and does not open before {opens}.", (
+            "Try again when it is open. market_status shows in next_open when that usually is."
+        )
     if isinstance(context.get("quote_source_conflict"), dict):
         text = f"The terminal shows two different quotes of {symbol} for the same moment."
         return "quote_source_conflict", text, "Try again in a moment."
@@ -981,14 +990,14 @@ def _type_filling(mt5: Any, plan: OrderPlan) -> int:
 
 
 def _set_expiration(mt5: Any, plan: OrderPlan, request: Dict[str, Any], expiration: Any) -> None:
+    flags = validation._safe_int_attr(plan.info, "expiration_mode", 0) or 15
+    kinds = [kind for kind, (_name, bit) in _EXPIRATIONS.items() if flags & 1 << bit]
     try:
-        wanted = time.read_expiration(expiration)
+        wanted = time.read_expiration(expiration, by_date="date" in kinds and "time" not in kinds)
     except time.PendingExpirationValidationError as exc:
         plan.refuse(exc.error_code, str(exc), expiration_context=dict(exc.context))
         return
-    flags = validation._safe_int_attr(plan.info, "expiration_mode", 0) or 15
-    kinds = [kind for kind, (_name, bit) in _EXPIRATIONS.items() if flags & 1 << bit]
-    kind, ends = wanted or time.PendingExpiration("gtc" if "gtc" in kinds or "day" not in kinds else "day")
+    kind, ends, zone = wanted or time.PendingExpiration("gtc" if "gtc" in kinds or "day" not in kinds else "day")
     if wanted is None and kind == "day":
         plan.warn("order_ends_today", f"The broker keeps orders for {plan.symbol} only until the end of the trading day.")
     if kind == "date" and "time" in kinds:
@@ -1016,6 +1025,10 @@ def _set_expiration(mt5: Any, plan: OrderPlan, request: Dict[str, Any], expirati
     plan.expiration_shown = {
         **time.expiration_preview(ends), "expiration_policy": {"time": "ends_at", "date": "ends_with_date"}.get(kind, kind),
     }
+    if zone and kind == "time":
+        plan.warn("expiration_without_zone", (
+            f"The expiration has no time zone, so it counts on the clock of {zone}: the order ends at {format_epoch_utc(ends)}."
+        ))
     clock = describe_mt5_time_normalization()
     if clock.get("clock_basis") == "assumed":
         offset = clock.get("broker_utc_offset_seconds")

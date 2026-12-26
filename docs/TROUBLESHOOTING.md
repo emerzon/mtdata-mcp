@@ -382,7 +382,7 @@ mtdata-cli trade_get_pending --json
 ```
 
 **Safer next steps:**
-1. Confirm whether the MT5 terminal is logged into demo or live.
+1. Confirm whether the MT5 terminal is logged into demo or live. Every preview says so in `account`.
 2. Use exact tickets for `trade_close` and `trade_modify`.
 3. Preview supported actions with `--dry-run true`.
 4. Configure guardrails such as `MTDATA_TRADING_ENABLED=0`, `MTDATA_TRADE_ALLOWED_SYMBOLS`, and `MTDATA_TRADE_MAX_RISK_PCT_OF_EQUITY` in [ENV_VARS.md](ENV_VARS.md#trade-guardrails).

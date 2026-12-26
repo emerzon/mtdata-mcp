@@ -4,7 +4,8 @@
 
 **Plain English:** a `.env` file in the project root is a list of settings
 (login, timezone, optional safety caps). You do not need most of them on day
-one — copy [`.env.example`](../.env.example). This page is the full list.
+one — copy [`.env.example`](../.env.example), which has all of them as comments, those
+for orders first. This page explains them.
 
 **Related:** [Setup](SETUP.md) · [Web API](WEB_API.md) · [Timestamps](TIMESTAMPS.md) · [Trading safety](TRADING_SAFETY.md) · [Troubleshooting](TROUBLESHOOTING.md)
 
@@ -26,13 +27,20 @@ files:
 
 The servers log which file they read, or that there is none.
 
+Programs read the file when they start. If you change it later, they read only the
+[limits for orders](#trade-guardrails) and `MTDATA_ORDER_MAGIC` again, before the next
+order ([more](TRADING_SAFETY.md#switch-trading-off)). Everything else, such as the account
+or a time zone, needs a restart.
+
 A variable without a value counts as not set. `MTDATA_TRADING_ENABLED` is the
 exception: without a value it blocks new orders. A value that cannot be read is
 never replaced silently where money depends on it. With a wrong account number,
 time zone, or offset, programs stop and name the variable. A trade limit or an
 `MTDATA_ORDER_MAGIC` that cannot be read, or is negative, blocks all new orders,
 and `trade_account_info` and trade previews say which one it is. That includes a
-line without `=` in the file, and one below a quote that is not closed. You can
+line without `=` in the file, one below a quote that is not closed, and a line with
+two settings. The last one happens if you append a setting to a file whose last line
+has no line break. The message names the line and the settings, but no value. You can
 still close positions then.
 
 A name for orders that mtdata does not know, such as `MTDATA_TRADE_MAX_LOTS`, has
@@ -44,15 +52,26 @@ no effect. The log, `trade_account_info`, and every order preview point it out.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `MT5_LOGIN` | — | MetaTrader 5 account number |
-| `MT5_PASSWORD` | — | Account password |
-| `MT5_SERVER` | — | Broker server name |
+| `MT5_LOGIN` | — | Number of the account |
+| `MT5_PASSWORD` | — | Its password, if mtdata shall log in itself |
+| `MT5_SERVER` | — | Server of the account |
 | `MT5_TIMEOUT` | `30` | Connection timeout in seconds |
 
-All connection settings are optional if MT5 is already logged in interactively.
-For unattended/headless use, set `MT5_LOGIN`, `MT5_PASSWORD`, and `MT5_SERVER`
-together; a partial credential set is rejected so mtdata cannot silently attach
-to a different saved terminal account. `MT5_TIMEOUT` accepts 1–3600 seconds.
+All of these are optional if MT5 is logged in already. mtdata then works with whatever
+account is [logged in at the moment](TRADING_SAFETY.md#if-another-account-is-logged-in).
+There are two ways to name one:
+
+- **With its password**, mtdata logs in itself, for a computer without a person in front
+  of it: set all three. Each program logs the terminal in when it starts, and so does each
+  single command. If somebody logs in to another account later, a running server leaves
+  the terminal there and refuses everything, until the account is back or you restart
+  mtdata. It logs in again only if MetaTrader was closed or has lost its login.
+- **Without a password**, mtdata never logs in, but works on this account only: set
+  `MT5_LOGIN` and `MT5_SERVER`. On any other account it still reads prices, and refuses
+  everything that reads or changes the account. Choose this if you also trade by hand in
+  the same terminal.
+
+Any other combination is refused as incomplete. `MT5_TIMEOUT` accepts 1–3600 seconds.
 
 ```ini
 MT5_LOGIN=12345678
@@ -78,7 +97,7 @@ stored bars ([how](TIMESTAMPS.md#how-mtdata-finds-the-clock)).
 |----------|---------|-------------|
 | `MT5_SERVER_TZ` | found in the bars | The clock of your broker's server: `America/New_York+7` for most forex brokers, or an IANA timezone such as `Europe/London`. Handles summer time automatically. |
 | `MT5_TIME_OFFSET_MINUTES` | `0` | Fixed broker offset from UTC in minutes, at most 14 hours. A non-zero value overrides `MT5_SERVER_TZ`. |
-| `MT5_CLIENT_TZ` / `CLIENT_TZ` | not set | Your own IANA timezone, such as `Europe/London`. A few answers then show local times ([which ones](TIMESTAMPS.md#settings)). Without it, times are UTC. `CLIENT_TZ` takes precedence if both are set. |
+| `MT5_CLIENT_TZ` / `CLIENT_TZ` | not set | Your own IANA timezone, such as `Europe/London`. A few answers then show local times ([which ones](TIMESTAMPS.md#settings)), and the [end of an order](TRADING_SAFETY.md#when-a-pending-order-ends) without a zone counts on this clock. Without it, times are UTC, and assistants have to name the zone of such an end. `CLIENT_TZ` takes precedence if both are set. |
 
 Explicit timezone names are validated during startup. An unknown IANA name is
 rejected with the variable name and value instead of silently changing trading
@@ -245,19 +264,19 @@ Trainings that `forecast_train` and `forecast_generate --async-mode true` start,
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `MTDATA_ORDER_MAGIC` | `234000` | Magic number stamped on all orders placed by mtdata. Change this to distinguish mtdata orders from orders placed by other EAs or scripts on the same account. |
-| `MTDATA_TRADE_IDEMPOTENCY_DB` | `~/.mtdata/trade_idempotency.sqlite3` | SQLite database with the idempotency keys of `trade_place`, `trade_modify` and `trade_close`. All CLI and server processes that can reach the same MT5 account should use the same path. A key belongs to one account (login and server), so several accounts can share the file. It is opened when a live request brings the first key; if that fails, only requests with a key are refused. |
+| `MTDATA_TRADE_IDEMPOTENCY_DB` | `~/.mtdata/trade_idempotency.sqlite3` | SQLite database with the idempotency keys of `trade_place`, `trade_modify` and `trade_close`. All CLI and server processes that can reach the same MT5 account should use the same path. A relative path starts in `~/.mtdata`. A key belongs to one account (login and server), so several accounts can share the file. It is opened when a live request brings the first key; if that fails, only requests with a key are refused. |
 | `MTDATA_TRADE_IDEMPOTENCY_TTL_SECONDS` | `86400` | How long keys keep the answer to their request. Keys of interrupted requests do not expire, because the broker may have carried them out. |
 
 ---
 
 ## Trade Guardrails
 
-Optional pre-trade controls that can block `trade_place` and risk-increasing pending-order modifications before MT5 submission.
+Optional limits that can block `trade_place`, and changes with `trade_modify` that raise the risk or move a pending order, before anything goes to MT5.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO` | `false` | When `true`, configured guardrails are skipped for demo accounts. Leave unset so demo rehearsals use the same caps as live. Answers then warn of a limit that would have stopped the order on a real account. `MTDATA_TRADING_ENABLED=0` counts on every account. |
-| `MTDATA_TRADING_ENABLED` | `true` | Set to `0` / `false` to block all new trade placements via mtdata. A blank value blocks them, too. |
+| `MTDATA_TRADING_ENABLED` | `true` | Set to `0` / `false` to block all new orders via mtdata, also those of [servers that run already](TRADING_SAFETY.md#switch-trading-off). A blank value blocks them, too. Waiting orders can be cancelled and get a closer stop, but no other price or end. |
 | `MTDATA_TRADE_ALLOWED_SYMBOLS` | — | Comma-separated allowlist of tradable symbols, e.g. `EURUSD,BTCUSD,XAUUSD`. When set, symbols outside the list are blocked. |
 | `MTDATA_TRADE_BLOCKED_SYMBOLS` | — | Comma-separated blocklist of symbols that mtdata must refuse. Write them as your broker does: `US500` does not block `US500.cash`. `trade_account_info` names those that your broker does not list. |
 | `MTDATA_TRADE_MAX_VOLUME` | — | Global max order volume cap. Its old name, `MTDATA_TRADE_SAFETY_MAX_VOLUME`, still counts. |
@@ -284,7 +303,7 @@ Notes:
   lacks a quantifiable stop-loss or valid broker tick metadata.
 - Each limit counts as soon as it is set; there is no switch for all of them. A limit of `0` allows nothing.
 - [Orders on accounts with one position per symbol](TRADING_SAFETY.md#account-guardrails): what only reduces a position passes the limits on the risk of the account.
-- `trade_modify` guardrails apply only to pending-order changes and position SL changes that increase risk; `trade_close` minds no limit. Risk-increasing modifications still apply symbol allowlist, blocklist, and the list in the per-symbol volume map, but no volume caps, because the volume stays.
+- `trade_modify` minds the limits if a change raises the risk or moves a pending order, but not the volume caps, because the volume stays ([details](TRADING_SAFETY.md#trade_modify)). `trade_close` minds no limit.
 
 ```ini
 # Example trade guardrail setup

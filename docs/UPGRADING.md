@@ -45,7 +45,9 @@ These are new, or mean something else:
 |---------|-------------------|------------|
 | `MT5_SERVER_TZ` | It takes `America/New_York+7`, the clock of most forex brokers. `Europe/Athens`, the example of the old guide, is an hour off for about four weeks a year. Without a value, mtdata now looks for the clock in the stored bars. | Set `America/New_York+7` if your daily candles end at 17:00 in New York ([how to tell](TIMESTAMPS.md#the-brokers-clock)). |
 | `MTDATA_TRADE_MIN_MARGIN_LEVEL_PCT` | It is compared with the margin level that an order leaves behind. Before, it was the level without the order, so the first one passed whatever its size. | Orders can be refused now that went out before. |
-| Limits for orders, and `MTDATA_ORDER_MAGIC` | A negative limit, a number that cannot be read, or a line without `=` blocks all new orders. Before, a negative limit did not count, and a wrong magic number became 234000. | Look at `warnings` of `trade_account_info`. They name the setting. |
+| Limits for orders, and `MTDATA_ORDER_MAGIC` | A negative limit, a number that cannot be read, a line without `=`, or one with two settings blocks all new orders. Before, a negative limit did not count, and a wrong magic number became 234000. Servers that run already notice a change in the file before the next order. | Look at `warnings` of `trade_account_info`. They name the setting. |
+| `MT5_LOGIN`, `MT5_SERVER`, `MT5_PASSWORD` | Without the password, mtdata works on this account only, and never logs in. Before, that was an error. With the password, a server no longer logs in again if you have changed the account by hand. It refuses everything until yours is back. | If you also trade by hand in the same terminal, [leave the password out](ENV_VARS.md#mt5-connection). |
+| `MTDATA_TRADE_IDEMPOTENCY_DB` | A relative path starts in `~/.mtdata`. Before, it started where each program was started. | Move your file there, or write the full path. |
 | `MT5_LOGIN`, `MT5_TIME_OFFSET_MINUTES` | With a wrong value in `.env`, programs stop. Before, they went on with the account that was open, or without the offset. | Correct the value. |
 | `MTDATA_ENV_FILE` | New: it names your settings file. Without it, an installed package now also finds a `.env` in the folder where you start it, or above, with its limits and its account. | Check in the log of the server which file it reads. |
 | `MCP_AUTH_TOKEN`, `WEBAPI_AUTH_TOKEN` | A server that other computers can reach starts only with at least 24 characters, and not with an example from the guides. | [Create a new token](ENV_VARS.md#mcp-server). |
@@ -78,7 +80,10 @@ Does a program trade for you? Then read all of this part. It only says what is d
 | A take profit between bid and ask | `invalid_take_profit` |
 | A new price from the broker that is further from your first quote than `deviation` allows. Before, each new price got the full distance again. | `price_moved_beyond_deviation` |
 | An order with levels of its own that adds to a position, on accounts with one position per symbol. Move the levels with `trade_modify`. | `netting_position_protection_conflict` |
-| A pending order on such an account that breaks your limits through what its fill does to the position | `trade_guardrail_blocked` |
+| A pending order on such an account that breaks your limits through what its fill does to the position, and any other order that does so while it waits | `trade_guardrail_blocked` |
+| A new price, limit, or end of a pending order that your limits would refuse as a new order, for example with trading switched off. You can still cancel it, or move its stop closer. | `trade_guardrail_blocked` |
+| An order, a change that raises the risk, or a close without a ticket, after somebody has logged in to another account in MetaTrader. It goes out once a preview has shown the new account. | `account_changed` |
+| A time or date without a time zone as `expiration`, over MCP and the Web API. It counted on the clock of the PC. Write 2027-01-15T18:00Z for UTC, or set `CLIENT_TZ`. | `invalid_pending_expiration` |
 | A pending order that ends in less than a minute | `invalid_pending_expiration` |
 | `trade_modify` without a new value. Over MCP, that was a success. | `no_modification_fields` |
 | `trade_close` with `target=pending` and a `deviation` or `close_priority`, which are only for positions | `invalid_close_target_options` |
@@ -95,6 +100,7 @@ Does a program trade for you? Then read all of this part. It only says what is d
 | The comment of what stays open if you close a part | "mtdata close" | that of the position |
 | A date as `expiration`, such as "31 Dec 2026" | some spellings meant the start of the day | always its end. `DAY` works, too, and ends are rounded up to a full minute. |
 | No `expiration`, at a broker that takes only orders for the day | refused by the broker | the order ends today, with the warning `order_ends_today` |
+| A pending order that the broker stores without its stop loss | it waited like that | mtdata sets the stop. If that fails, it cancels the order and answers `protection_not_applied`. |
 | `trade_close` with `target=all_exposure` | closed the positions first | cancels the pending orders first, so that none is filled meanwhile |
 | `pnl_filter` and `close_priority` | without swap | with swap, so they can choose other positions |
 
@@ -123,10 +129,15 @@ and `message` tells how things are at present. The first answer is in `original_
 | `trade_idea_compose` | `idea_eligible`, `action`, `gates`, `geometry`, `sizing` | `order_ready`, `decision`, `blockers`, and `order` with the arguments for `trade_place` |
 | `wait_event` | `matched_event`, `boundary_event`, `next_candle_close_utc` | `event`, with its details beside it; `closed_candle`; `boundary_utc` |
 
+`account` is new in each preview and live answer of `trade_place`, `trade_modify`, and `trade_close`. It names the
+kind of the account and its server, such as "demo, ICMarketsSC-Demo". Let your program compare it with the one that
+you mean ([why](TRADING_SAFETY.md#if-another-account-is-logged-in)).
+
 `wait_event` also behaves differently. The end of a candle is a success, even if you watch for something
 else: `status=boundary_reached` and `matched=false`. If only a part of a position is closed, the event is
 `position_reduced`, not `position_closed`. `stop_threat` and `pending_near_fill` need a `distance`,
-`price_change` a `threshold_mode`. An MCP server refuses a 17th wait at the same time (`too_many_waits`).
+`price_change` a `threshold_mode`. If somebody logs in to another account, a wait for orders or positions ends with
+`account_changed`. An MCP server refuses a 17th wait at the same time (`too_many_waits`).
 
 ### Error codes of orders
 
@@ -141,7 +152,7 @@ After [some of them](TRADING_SAFETY.md#what-became-of-a-live-order) you must not
 | `ticket_not_found` for something that has ended | `position_closed`, `order_already_filled`, `order_gone` |
 | no code, if an order was filled only in part, or not yet | `partially_filled`, `order_queued` |
 | `idempotency_conflict=true`, `idempotency_in_progress=true` | `idempotency_key_conflict`, `idempotency_request_in_progress` |
-| `market_not_open_for_new_positions` in `trade_session_context` | for example `market_closed_weekend`, `symbol_close_only`, or `trading_disabled` by your own settings |
+| `market_not_open_for_new_positions` in `trade_session_context` | for example `market_closed_weekend`, `symbol_close_only`, or by your own settings `trading_disabled` and `max_floating_loss` |
 
 **Over the Web API,** read `success` after a live order also if the status is 200. That is the status of
 every request that the broker has taken, whatever went wrong after it. A lost reply was a 400 before, and
@@ -181,6 +192,7 @@ Some values are gone, too:
 
 | Gone | Parameter | Tools | Instead |
 |------|-----------|-------|---------|
+| `buy`, `sell` | `side` | `trade_journal_analyze` | `short` instead of buy, and `long` instead of sell: it counts positions, and a purchase closes a short one. |
 | `ensemble`, `wavelet` | `method` | `regime_detect` | `hmm`, `garch` |
 | `sf_garch`, `sf_historicaverage`, and 17 other methods of StatsForecast | `method` | `forecast_generate` | The error says why, and what fits. |
 | `vmd`, `eemd`, `ceemdan`, `lms`, `rls`, `preaverage` | `denoise` | `data_fetch_candles`, and all others that take it | `butterworth`, `emd`, `kalman`, `ema` |

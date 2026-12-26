@@ -11,12 +11,10 @@ ORDERS = {
     "BUY_LIMIT": {**LEVELS, "price": 1.099, "expiration": "DAY"},
     "BUY_STOP_LIMIT": {**LEVELS, "price": 1.103, "stop_limit_price": 1.102},
 }
-WAITS = {"ticket": 1001, "volume": 0.1, **LEVELS, "order_status": "working", "magic": 234000, "comment": "mine"}
+OF_ALL = {"account": "demo, Made-Up", "ticket": 1001, "volume": 0.1, **LEVELS, "magic": 234000, "comment": "mine"}
+WAITS = {**OF_ALL, "order_status": "working"}
 SHORT = {
-    "BUY": {
-        "ticket": 1001, "volume": 0.1, "price": 1.1001, "slippage_points": 0.0, **LEVELS, "risk_currency": 51.0,
-        "magic": 234000, "comment": "mine", "deal": 1002,
-    },
+    "BUY": {**OF_ALL, "price": 1.1001, "slippage_points": 0.0, "risk_currency": 51.0, "deal": 1002},
     "BUY_LIMIT": {**WAITS, "price": 1.099, "expiration": "2026-12-22T22:00:00Z"},
     "BUY_STOP_LIMIT": {**WAITS, "price": 1.103, "stop_limit_price": 1.102, "expiration": "GTC"},
 }

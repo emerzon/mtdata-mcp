@@ -206,13 +206,11 @@ def test_the_first_stop_is_never_refused(broker, unprotected, setting):
     assert (broker.positions[0].sl, broker.orders[0].sl) == (1.095, 1.085)
 
 
-@pytest.mark.parametrize("setting, refused", [
-    ({"SWITCH": "off"}, True), ({"BLOCKED_SYMBOLS": "EURUSD"}, True), ({"MAX_TOTAL_EXPOSURE_LOTS": "0.8"}, False),
-])
-def test_a_new_price_next_to_the_first_stop_minds_the_switch_and_the_symbol(unprotected, setting, refused):
+@pytest.mark.parametrize("setting", [{"SWITCH": "off"}, {"BLOCKED_SYMBOLS": "EURUSD"}, {"MAX_TOTAL_EXPOSURE_LOTS": "0.8"}])
+def test_a_new_price_next_to_the_first_stop_minds_the_limits_as_a_new_order_does(unprotected, setting):
+    """In two steps, first the stop and then the price, the limit on lots would stop it, too."""
     _held, order = unprotected(setting)
-    answer = modify(order, price=1.095, stop_loss=1.09)
-    assert answer["success"] is not refused, answer
+    assert modify(order, price=1.095, stop_loss=1.09)["guardrail_blocked"] is True
 
 
 @pytest.mark.parametrize("also", [{"price": 1.112}, {"stop_limit_price": 1.106}, {"expiration": "2026-12-24 12:00"}])

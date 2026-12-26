@@ -37,7 +37,7 @@ class Broker(Refusals):
         self.on_send: Optional[Callable[[dict], None]] = None  # and right after it was carried out.
         self.takes_time = False  # True: a request takes 0.31 s, a cancel or a refusal by the server 0.06 s.
         self.levels_lag = 0.0  # Seconds until positions show levels that were set in a request of their own.
-        self.takes_levels = True  # False: positions are opened without the levels of the order.
+        self.takes_levels = True  # False: positions are opened, and orders wait, without the levels of the order.
         self.commission = 0.0  # USD per lot, for each deal.
         self.depth = float("inf")  # Lots that the market can take at once.
         self.lag = 0.0  # Seconds until the terminal's lists show what the broker has done.
@@ -313,6 +313,8 @@ class Broker(Refusals):
             self._change(request["order"], **terms)
             return self.reply(done, request, order=request["order"])
         number = self._next()
+        if not self.takes_levels:
+            terms.update(sl=0.0, tp=0.0)
         self.orders.append(self._order(
             number, request["type"], request["symbol"], request["volume"], magic=request.get("magic", 0),
             comment=request.get("comment", ""), **terms,
@@ -489,6 +491,10 @@ def place(symbol: str = "EURUSD", volume: float = 0.1, order_type: str = "BUY", 
 def codes(answer: dict[str, Any]) -> list[str]:
     """The codes of the warnings."""
     return [warning["code"] for warning in answer.get("warnings", ()) if isinstance(warning, dict)]
+
+
+def messages(answer: dict[str, Any], code: str) -> list[str]:
+    return [row["message"] for row in answer.get("warnings", ()) if isinstance(row, dict) and row["code"] == code]
 
 
 def modify(ticket: int, **request: Any) -> dict[str, Any]:

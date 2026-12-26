@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import time as _stdlib_time
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from typing import Any, Collection, Dict, List, Optional, Union
 
@@ -18,10 +18,12 @@ from . import common, prepare, time, validation
 from .book import BookUnavailable, EndCall, find_open, unknown_side
 from .gateway import (
     MT5TradingGateway,
+    account_changed_error,
     create_trading_gateway,
     send_order_once,
     trading_connection_error,
 )
+from .orders import _TRADE_DECISION_LOCK
 from .refusals import explain_refusal
 from .safety import (
     _account_uses_netting,
@@ -66,6 +68,16 @@ class _Change:
         """The names of the values that this request changes. All others go out as they were read."""
         return [name for name in self.after if not self.same(self.before, self.after, name)]
 
+    @property
+    def moves(self) -> bool:
+        """Whether a pending order gets another price, limit or end. The next quote may fill it then."""
+        return bool({"price", "stop_limit_price", "expiration"} & {*self.wanted})
+
+    @property
+    def adds_risk(self) -> bool:
+        """Whether this change has to respect the limits. A closer stop, a first one and a target always work."""
+        return self.moves or _stop_change(self, self.after) in ("widened", "removed")
+
     def entry(self, values: Dict[str, Any]) -> Optional[float]:
         """Where a loss up to the stop is counted from: the present price, or the entry of a pending order."""
         if self.kind == "orders":
@@ -107,24 +119,39 @@ def _modify(
     connection_error = trading_connection_error(mt5)
     if connection_error is not None:
         return connection_error
-    try:
-        for _attempt in range(3):
-            change = _prepare(mt5, kind, ticket, **wanted)
-            answer = _check(mt5, change, dry_run)
-            if answer is not None:
-                return answer
-            if _is_as_read(mt5, change):
-                break
-        else:
-            return {
-                "success": False, "error": f"Another program keeps changing {change.name}. Nothing was sent.",
-                "error_code": "order_changed" if kind == "orders" else "position_changed", "ticket": change.row.ticket,
-                "remediation": "Try again in a moment.", "retryable": True,
-            }
-    except EndCall as end:
-        return end.answer
-    reply, last_error = send_order_once(mt5, _request(mt5, change))
-    return _outcome(mt5, change, reply, last_error)
+    with ExitStack() as turn:
+        try:
+            for _attempt in range(3):
+                change = _prepare(mt5, kind, ticket, **wanted)
+                if not dry_run and change.adds_risk:
+                    if problem := account_changed_error():
+                        return problem
+                    if _had_to_wait(turn) and not _is_as_read(mt5, change):
+                        continue
+                answer = _check(mt5, change, dry_run)
+                if answer is not None:
+                    return answer
+                if _is_as_read(mt5, change):
+                    break
+            else:
+                return {
+                    "success": False, "error": f"Another program keeps changing {change.name}. Nothing was sent.",
+                    "error_code": "order_changed" if kind == "orders" else "position_changed", "ticket": change.row.ticket,
+                    "remediation": "Try again in a moment.", "retryable": True,
+                }
+        except EndCall as end:
+            return end.answer
+        reply, last_error = send_order_once(mt5, _request(mt5, change))
+        return _outcome(mt5, change, reply, last_error)
+
+
+def _had_to_wait(turn: ExitStack) -> bool:
+    """Let no other request of this process use the same room below the limits until ``turn`` ends, as in trade_place."""
+    is_free = _TRADE_DECISION_LOCK.acquire(blocking=False)
+    if not is_free:
+        _TRADE_DECISION_LOCK.acquire()
+    turn.callback(_TRADE_DECISION_LOCK.release)
+    return not is_free
 
 
 def _check(mt5: Any, change: _Change, dry_run: bool) -> Optional[Dict[str, Any]]:
@@ -170,7 +197,10 @@ def _is_as_read(mt5: Any, change: _Change) -> bool:
     if change.kind == "orders" and _remaining_volume(row) != change.volume:
         return False
     now = _values(change.kind, row)
-    return row.type == change.row.type and all(change.same(now, change.before, name) for name in now)
+    if row.type != change.row.type or not all(change.same(now, change.before, name) for name in now):
+        return False
+    change.row = row  # It has the present price.
+    return True
 
 
 def _as_limit_order(row: Any) -> str:
@@ -384,7 +414,7 @@ def _stop_change(change: _Change, after: Dict[str, Any]) -> Optional[str]:
     if old is None or new is None:
         return None if old == new else "added" if old is None else "removed"
     sign = 1 if change.side == "BUY" else -1
-    entries = change.entry(change.before), change.entry(after)
+    entries = [change.entry(values) or 0.0 for values in (change.before, after)]
     further = round(sign * ((entries[1] - new) - (entries[0] - old)), 10)
     point = validation._safe_float_attr(change.plan.info, "point")
     if abs(further) <= validation._protection_level_tolerance(point=point):
@@ -564,6 +594,7 @@ def _look(mt5: Any, change: _Change, *, until_new: bool, once: bool) -> tuple[bo
 
 
 def _check_guardrails(mt5: Any, change: _Change) -> None:
+    trade_guardrails_config.renew()
     limits = _guardrail_snapshot(trade_guardrails_config)
     if change.plan.problems or not limits.is_enabled():
         return
@@ -577,7 +608,10 @@ def _check_guardrails(mt5: Any, change: _Change) -> None:
     details = {name: value for name, value in block.items() if name not in ("success", "error", "error_code")}
     rule = f" ({block['guardrail_rule']})" if block.get("guardrail_rule") else ""
     text = f"Change blocked by guardrails{rule}: {' '.join(block['violations'])}" if block.get("violations") else block["error"]
-    change.plan.refuse(block.get("error_code") or "trade_guardrail_blocked", text, **details)
+    way_out = f"You can still cancel it with trade_close --ticket {change.row.ticket} --target pending."
+    change.plan.refuse(
+        block.get("error_code") or "trade_guardrail_blocked", text, way_out if change.kind == "orders" else None, **details,
+    )
 
 
 def _broken_limit(mt5: Any, change: _Change, limits: TradeLimits) -> Optional[Dict[str, Any]]:
@@ -650,10 +684,11 @@ def _evaluate_order_modify_guardrails(
     mt5: Any, change: _Change, limits: TradeLimits, *, current_stop_loss: Optional[float],
     candidate_stop_loss: Optional[float],
 ) -> Optional[Dict[str, Any]]:
-    """Refuse a change that raises the risk of a pending order beyond the limits.
+    """Hold a pending order to the limits if a change raises its risk, or moves it to another price, limit or end.
 
-    An order that had no stop is only checked against the kill switch and the rules for symbols, and not at all if it
-    just gets one.
+    A moved order can be filled with the next quote, so it counts like a new one. Only the limits on lots and risk do not
+    stop a change that lowers the risk. Without a stop before and after, every change minds the kill switch and the rules
+    for symbols. A closer stop, or the first one, always works.
     """
     info, entry = change.plan.info, change.entry(change.after)
     risk_increased = pending_order_risk_increased(
@@ -666,16 +701,13 @@ def _evaluate_order_modify_guardrails(
         candidate_stop_loss=candidate_stop_loss,
         gateway=mt5,
     )
-    first_stop = candidate_stop_loss is not None and all(
-        change.same(change.before, change.after, name) for name in ("price", "stop_limit_price", "expiration")
-    )
-    if not (risk_increased or current_stop_loss is None and not first_stop):
+    if not (risk_increased or change.moves or current_stop_loss is candidate_stop_loss is None):
         return None
     account_info = _account(mt5)
     checked: Dict[str, Any] = {
         "enforce_safety_policy": False, "enforce_account_risk": False, "enforce_wallet_risk": False,
     }
-    if risk_increased:
+    if risk_increased or change.moves:
         positions, pending_orders, snapshot_error = load_guardrail_book_snapshots(mt5, limits, account_info=account_info)
         if snapshot_error is not None:
             return snapshot_error
@@ -687,6 +719,8 @@ def _evaluate_order_modify_guardrails(
             "existing_positions": positions, "existing_pending_orders": _rows_except(pending_orders, change.row.ticket),
             "margin_level_after": prepare.level_after(account_info, *need), "pending": True, "gateway": mt5,
         }
+        if not risk_increased and _stop_change(change, change.after) == "tightened":
+            checked["enforce_wallet_risk"], limits = False, limits.model_copy(update={"max_total_exposure_lots": None})
     return evaluate_trade_guardrails(
         limits,
         symbol=change.plan.symbol,

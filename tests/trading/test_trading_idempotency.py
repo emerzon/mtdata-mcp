@@ -4,6 +4,9 @@ import sqlite3
 import threading
 import time
 
+import pytest
+
+from mtdata.core.trading import idempotency
 from mtdata.core.trading.idempotency import SQLiteIdempotencyStore
 
 
@@ -106,6 +109,18 @@ def test_sqlite_store_replays_outcome_across_instances(tmp_path):
     assert duplicate["original_outcome"] == {"success": True, "order": 42}
     assert second.scope == "sqlite"
     assert second.durable is True
+
+
+@pytest.mark.parametrize("setting, file", [("keys/orders.db", "home/keys/orders.db"), ("", "home/default.db")])
+def test_every_program_finds_the_same_store_wherever_it_was_started(tmp_path, monkeypatch, setting, file):
+    """A relative path led to a file in the folder of each program, so a repeated key traded a second time."""
+    monkeypatch.setattr(idempotency, "_DEFAULT_DATABASE_PATH", tmp_path / "home/default.db")
+    for path in (setting, str(tmp_path / file)):
+        monkeypatch.setenv("MTDATA_TRADE_IDEMPOTENCY_DB", path)
+        for folder in ("server", "command line"):
+            (tmp_path / folder).mkdir(exist_ok=True)
+            monkeypatch.chdir(tmp_path / folder)
+            assert idempotency.create_default_idempotency_store().path == (tmp_path / file).resolve()
 
 
 def test_sqlite_store_detects_cross_process_signature_conflict(tmp_path):

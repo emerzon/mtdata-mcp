@@ -10,11 +10,12 @@ import sys
 import textwrap
 import traceback
 import warnings
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from io import StringIO
 from itertools import takewhile
 from typing import (
     Any,
+    ContextManager,
     Dict,
     List,
     Optional,
@@ -89,6 +90,15 @@ _WITH_TICKET = frozenset({"trade_close", "trade_get_open", "trade_get_pending", 
 _FOR_DEVELOPERS = (DeprecationWarning, PendingDeprecationWarning, FutureWarning, ImportWarning, ResourceWarning)
 
 
+def _local_clock(cmd_name: str) -> ContextManager[None]:
+    """The user of the command line sees the clock of this computer, so the end of an order may count on it."""
+    if cmd_name not in LIVE_TRADE_MUTATION_TOOLS:
+        return nullcontext()
+    from ..trading.time import local_clock
+
+    return local_clock()
+
+
 def _invoke_cli_tool_function(
     func: Any, *, args: Any, cmd_name: str, kwargs: Dict[str, Any]
 ) -> Any:
@@ -98,6 +108,7 @@ def _invoke_cli_tool_function(
             warnings.catch_warnings(record=True, action="always") as raised,
             _caught_exceptions() as caught,
             _keep_answer_apart(("report_generate progress ",) if progress else ()),
+            _local_clock(cmd_name),
         ):
             result = func(**kwargs)
         failed = _result_has_tool_error(result)

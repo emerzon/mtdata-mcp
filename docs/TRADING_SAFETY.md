@@ -29,8 +29,8 @@ If you only skim one trading doc, make it this one. The `trade_*` tools send **r
 2. **Demo while learning** — no simulated mode except an MT5 demo.
 3. **Enable guardrails** on any account that can place orders ([Account guardrails](#account-guardrails)).
 4. **Exact tickets** for modify/close; treat `--close-all` as nuclear.
-5. **Protective levels** — every order needs a stop loss (`--require-stop-loss`, on by default); a take profit is optional. If your broker opens a position without the levels that you asked for, mtdata closes it again. That fail-safe cannot be switched off.
-6. **Confirm the account** — compact `trade_account_info` does not include the raw login. Use `account_context_id` (a hash of login + server) to tell two logins on the same broker apart. It does not hide the login: anybody who knows the server can find the number by trying all of them. Full detail still includes `login` when you need the exact number. Compact `trade_risk_analyze` follows the same rule.
+5. **Protective levels** — every order needs a stop loss (`--require-stop-loss`, on by default); a take profit is optional. If your broker opens the position of a market order without the levels that you asked for, mtdata closes it again. A pending order that the broker stores without its stop is cancelled. That fail-safe cannot be switched off, but nobody looks when a pending order is filled later.
+6. **Confirm the account** — every preview and every live answer names it, for example `account: "demo, ICMarketsSC-Demo"` ([if it changes](#if-another-account-is-logged-in)). To tell two logins of one kind on one server apart, compare `account_context_id` in `trade_account_info`, a hash of login and server. It does not hide the login: anybody who knows the server can find the number by trying all of them. The number itself is only in the full detail.
 
 MT5 tickets and magic numbers are unsigned 64-bit identifiers. Ticket inputs
 accept `1..18446744073709551615`; magic accepts
@@ -60,6 +60,7 @@ refuse the same things:
   "dry_run": true,
   "would_send_order": false,
   "blockers": [],             // the codes of everything that would stop the order
+  "account": "demo, ICMarketsSC-Demo",
   "estimated_fill_price": 1.1001,
   "sl_distance_pips": 51.0,   // in points if the symbol has no pips
   "candidate_risk": {         // in the currency of your account
@@ -196,7 +197,8 @@ still waits for MetaTrader. An order, change or close that was not sent yet then
 stays unsent. The same holds if a live call had to wait for more than 30 seconds:
 it answers `error_code=cancelled_before_send` with `order_sent=false`, because the
 price may have moved and nobody may be waiting for the answer any more. A request
-that has gone out is completed, and a position that is open gets its stop. A close of
+that has gone out is completed, and a position that is open gets its stop. If the broker
+refuses an order because the price has moved, mtdata does not try it again. A close of
 several positions or orders ends where it is: the rest stays as it was, and the log of
 the server names it. Only `--target all_exposure` runs to its end, because the orders that
 it has cancelled by then may have protected your positions. After
@@ -229,11 +231,12 @@ program has closed a part of the new position already, `position_volume` says ho
 is still open. The answer uses the names of your request:
 
 - `volume` is what was filled, or what is waiting, and `price` at which price.
-- `stop_loss` and `take_profit` of a filled order are those that the terminal shows. If the
-  broker has chosen others than you, the warning `broker_adjusted` names both.
+- `stop_loss` and `take_profit` are those that the terminal shows, also for an order that
+  waits. If the broker has chosen others than you, the warning `broker_adjusted` names both.
 - `risk_currency` is what a filled order can lose up to its stop, in the currency of your
   account.
-- A waiting order has `order_status=working` and its end in `expiration`.
+- A pending order has its end in `expiration` and `order_status=working`, or `filled` if the
+  market took it at once.
 
 `--detail full` adds how the order was sent and checked, such as `quoted_price`, the price
 that you saw before the order.
@@ -245,12 +248,14 @@ If `success=false`, look at `error_code`, and at `remediation`, which names the 
 | `order_send_ambiguous` | MetaTrader gave no clear answer, and mtdata did not find the order. It may still be carried out, so look at your positions and orders before you send it again. |
 | `partially_filled` | Only a part was filled. `error` says whether the rest is cancelled or still waiting. Do not send the full volume again. |
 | `order_queued` | The broker has taken the order, but not filled it yet. `trade_get_pending` lists it, and `wait_event` with `order_filled` and its `order_ticket` waits for the fill. |
-| `protection_not_applied`, `protection_not_verified` | The position did not get its stop or target. `error` says whether mtdata has closed it again. |
+| `protection_not_applied`, `protection_not_verified` | The position did not get its stop or target, or a pending order not its stop. `error` says whether mtdata has closed or cancelled it again. |
 | `position_levels_lost` | The order added to a position on a netting account, and the position has lost its stop or target. Set them at once. |
 | `opened_instead_of_reduced` | On a netting account, the position that your order should make smaller was already smaller or gone when the order arrived, for example because its stop was hit. The order has opened a new position without a stop. Close it, or give it a stop. |
 | `price_moved_beyond_deviation` | The price moved further than you allow before the broker filled the order. Nothing was bought or sold. |
-| `position_changed` | On a netting account, the position changed while the broker asked for a new price, so the order would have done something else, such as opening a new position instead of closing the old one. Nothing was bought or sold. |
+| `position_changed` | On a netting account, the position changed while the broker asked for a new price, so the order would have done something else, such as opening a new position instead of closing the old one. Or another program kept changing a position that your order would have added to. Nothing was bought or sold. |
+| `fill_volume_unverified` | The broker has accepted the order without a clear volume, and mtdata did not find it. Look at your positions before you send it again. |
 | `order_not_sent` | The order did not leave your computer. |
+| `account_changed` | [Another account is logged in](#if-another-account-is-logged-in) in MetaTrader. If `order_sent=true`, that happened during the call: its requests went to the first account, so look there what has become of them. |
 | `cancelled_before_send` | Only over MCP: the call was cancelled, or had to wait too long for MetaTrader. Nothing was sent. |
 
 Other codes with `order_accepted=false` are refusals of the broker, for example
@@ -275,10 +280,18 @@ saw; below zero it was better.
 
 Without `--expiration`, or with `GTC` ("good till cancelled"), an order waits until it
 is filled or cancelled. `DAY` ends it with the trading day. You can also give a
-duration such as `"2 hours"`, a time such as `"2027-01-15 18:00"` on the clock of
-`CLIENT_TZ`, UTC epoch seconds, or a date or month, which means its end. As in
-[all commands](CLI.md#date-inputs), slashes put the month first and dots the day:
-`05.01.2027` is 5 January.
+duration such as `"2 hours"`, a time with its zone such as `2027-01-15T18:00Z` (`Z` means
+UTC) or `2027-01-15T18:00-06:00`, UTC epoch seconds, or a date or month, which means its
+end. As in [all commands](CLI.md#date-inputs), slashes put the month first and dots the
+day: `05.01.2027` is 5 January.
+
+**A time or date without a zone** counts on the clock of `CLIENT_TZ` from your settings. The
+answer then shows the end in UTC, and the warning `expiration_without_zone` names the clock.
+If `CLIENT_TZ` is not set, the command line takes the clock of your computer. Over MCP and the
+Web API, such an order is refused, because nobody could tell whether an assistant meant UTC
+or your time: with the wrong one, the order could still be filled hours after the end that
+you wanted. The error shows how to write it. Brokers that end orders only with a date have
+days of their own, so a date needs no zone there.
 
 Brokers end orders at full minutes, at least one minute ahead. So mtdata rounds the end
 up: `"2 hours"`, asked for at 14:00:20, lasts until 16:01. In the answer, as in
@@ -432,7 +445,17 @@ If MetaTrader does not hand out its positions or orders, mtdata reads them two m
 times and then answers `positions_snapshot_unavailable` or `orders_snapshot_unavailable`.
 That says nothing about your trade: it may well be open.
 
-Guardrails apply to `trade_modify` only if a change **raises** the money that can be lost at the stop. Moving a stop closer, giving a position or order its first stop, or setting the target of a position always works. Risk-increasing changes mind the limits and the lists of symbols, but not the caps for the volume, because it stays. A pending order without a stop minds the kill switch and the lists of symbols with every other change.
+**Which changes your [guardrails](#account-guardrails) stop.** Moving a stop closer, giving a
+position or order its first stop, or setting the target of a position always works. These changes
+have to respect the limits:
+
+- A stop that is further away than before, or gone. The caps for the volume do not count, because
+  the volume stays.
+- A pending order with another price, limit leg, or end. The next quote may fill it, so it counts
+  like a new order: with trading switched off, a blocked symbol, or too much open loss, you can only
+  cancel it. If the change lowers the loss at the stop, the limits on lots and risk do not stop it.
+- Any change that leaves a pending order without a stop. It minds the kill switch and the lists of
+  symbols.
 
 ---
 
@@ -561,15 +584,39 @@ is closed.
 
 ---
 
+## If another account is logged in
+
+mtdata trades on the account that is logged in to MetaTrader. If you change that by hand, say from
+demo to real, while an assistant or a server still runs, it notices with its next call:
+
+- **Live requests are refused** with `error_code=account_changed`, until a preview or
+  `trade_account_info` has shown the new account. Only the close of a single ticket and a closer stop
+  go out at once, because a ticket belongs to one account. An order that is on its way at that moment
+  is not sent.
+- **`account` names it** in each preview and each live answer of `trade_place`, `trade_modify`, and
+  `trade_close`: its kind and server, never its number. Compare it with the account that you mean. In
+  a server that several assistants share, the preview of one of them counts for all.
+- **A `wait_event`** that watches orders or positions ends with `account_changed`. It says nothing
+  about your positions on the first account.
+- **The log** of the server has a warning with both accounts.
+
+Each single command is a new program that remembers nothing, so look at `account` in its preview.
+
+**Work on one account only.** Set `MT5_LOGIN` and `MT5_SERVER`, but no password. On any other
+account, mtdata then refuses everything that reads or changes it, and never logs in by itself
+([more](ENV_VARS.md#mt5-connection)).
+
+---
+
 ## Account guardrails
 
-Guardrails are optional pre-trade controls that reject risky orders **before** they reach MT5. Each limit counts as soon as its variable is set; there is nothing else to switch on. `trade_account_info` lists the limits that count in `guardrail_rules`. If that list is empty, nothing is limited. They apply on demo accounts by default; set `MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO=true` only when you intentionally want demo to skip those caps. The kill switch counts there all the same.
+Guardrails are optional pre-trade controls that reject risky orders **before** they reach MT5. Each limit counts as soon as its variable is set; there is nothing else to switch on. `trade_account_info` lists the limits that count in `guardrail_rules`, for example `max_risk_pct_of_equity` for `MTDATA_TRADE_MAX_RISK_PCT_OF_EQUITY`. If that list is empty, nothing is limited. They apply on demo accounts by default; set `MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO=true` only when you intentionally want demo to skip those caps. The kill switch counts there all the same.
 
 Guardrails span several layers:
 
 | Layer | Rejects when… | Key variables |
 |-------|---------------|---------------|
-| Kill switch | Trading is disabled | `MTDATA_TRADING_ENABLED=0` |
+| Kill switch | [Trading is switched off](#switch-trading-off) | `MTDATA_TRADING_ENABLED=0` |
 | Symbol rules | Symbol is blocked or not allowlisted | `MTDATA_TRADE_ALLOWED_SYMBOLS`, `MTDATA_TRADE_BLOCKED_SYMBOLS` |
 | Volume caps | Order volume exceeds a global or per-symbol cap | `MTDATA_TRADE_MAX_VOLUME`, `MTDATA_TRADE_MAX_VOLUME_BY_SYMBOL` |
 | Safety policy | Missing SL, excessive deviation, or non-reducing order | `MTDATA_TRADE_SAFETY_REQUIRE_STOP_LOSS`, `MTDATA_TRADE_SAFETY_MAX_DEVIATION`, `MTDATA_TRADE_SAFETY_REDUCE_ONLY` |
@@ -586,9 +633,13 @@ Only the kill switch, the rules for symbols, and the volume caps count for it.
 **Pending orders on such an account** can be filled when the position is gone, for example
 because its stop was hit. The limits therefore count the worse case: a sell limit against
 a long position can open a short one, with a loss up to its own stop. An order that adds
-to the position moves the stop of the whole position when it is filled, so all lots count
-at the new stop. To take a profit without such an order, give the position a target with
-`trade_modify`.
+to the position moves the stop of the whole position when it is filled. So as long as it
+waits, all lots count at its stop, if that is farther away than their own. To take a profit
+without such an order, give the position a target with `trade_modify`.
+
+One case can cost more than the limits say: a sell stop below the stop of a long position,
+or a buy stop above that of a short one. Only the larger of the two losses counts, but both
+can come one after the other, first that of the position and then that of the order.
 
 **Reduce-only** (`MTDATA_TRADE_SAFETY_REDUCE_ONLY`) allows only orders that make a position
 smaller. A pending order counts together with those that wait already: against 1.0 lot, a
@@ -599,11 +650,30 @@ position. On hedging accounts, `trade_place` cannot guarantee a reduction, so us
 
 See [ENV_VARS.md § Trade Guardrails](ENV_VARS.md#trade-guardrails) for every variable, defaults, formats, and a ready-to-copy `.env` block. A dry run names every rule that would stop the order. With `--detail full` it also has `guardrails_preview`, which says whether guardrails are on and what they decide. On a demo account where enforcement is ignored, `guardrails_enabled` is false, and `would_block_live` and `live_projection` there say what the configured rules would do on a real account.
 
-Live market and pending placements are serialized within one mtdata process so
-the portfolio snapshot, guardrail decision, and broker submission are atomic
-against concurrent tool calls. Separate mtdata processes connected to the same
-account do not share that lock; use a single live-trade executor per MT5 account
-when exposure or wallet-risk caps must be enforced across clients.
+**Several requests at once.** In one server, new orders and changes that add risk go one after
+the other, each from its check until the terminal shows it, so that two of them cannot use the same
+room below a limit. Closes and closer stops never wait for that. Several programs, such as two
+assistants that each start a server of their own, do not wait for each other: if both send within
+the same moment, the two orders together can exceed a limit on lots or risk. If these limits must
+always hold, let only one program place orders on an account.
+
+### Switch trading off
+
+The quickest way to stop **all programs at once** is the button **Algo Trading** in MetaTrader. As
+long as it is off, no program can send anything. That includes mtdata's closes, so close positions by
+hand then.
+
+`MTDATA_TRADING_ENABLED=0` in the [settings file](ENV_VARS.md#where-the-settings-come-from) stops
+new orders by mtdata, and still lets it close positions and move stops closer. Servers that run
+already notice it, and any other limit that you change there, before their next order.
+`trade_account_info` shows in `guardrail_rules` what counts. Good to know:
+
+- Variables that a program has got itself, for example in the `env` block of an MCP client, count more
+  than the file. There is one exception: if you switch trading off in the file, that stops the running
+  programs, too, whatever they were told.
+- If the file cannot be read any more, new orders are blocked until it can. The error names the reason.
+- **Orders that wait already stay at your broker** and can still be filled, with both switches. Cancel
+  them, for example with `trade_close --close-all true --target pending`.
 
 ---
 
@@ -633,9 +703,9 @@ The market moves on after a preview, and the broker has the last word — anothe
 
 ## Live-trade checklist
 
-1. Confirm the account: `mtdata-cli trade_account_info --json` (verify it's the intended demo/live account).
+1. Confirm the account: `mtdata-cli trade_account_info --json` (`account_type` and `server`). Each preview names it again in `account`.
 2. Snapshot context: `mtdata-cli trade_session_context EURUSD --json`.
-3. Configure guardrails in `.env` (allowlist, volume caps, risk %). Restart mtdata, and check with `trade_account_info` that `guardrail_rules` names all of them. An installed package needs to [find that file](ENV_VARS.md#where-the-settings-come-from).
+3. Configure guardrails in `.env` (allowlist, volume caps, risk %), and check with `trade_account_info` that `guardrail_rules` names all of them. An installed package needs to [find that file](ENV_VARS.md#where-the-settings-come-from).
 4. Preview: run the order with `--dry-run true`; inspect `preview_ok`, `blockers`, `warnings`, `candidate_risk`, and `margin_level_after_pct`.
 5. Go live with a **small** size and `--dry-run false`.
 6. Verify: `mtdata-cli trade_get_open --json`, then manage with `trade_modify` / `trade_close`.
@@ -678,8 +748,11 @@ in 22. `margin_mode` is `netting` if each symbol has one position, and `hedging`
 it, and in `trade_ready` whether you could open something now. If not,
 `blockers` name the reasons, for example `market_closed_weekend`,
 `symbol_close_only`, `symbol_blocked` (by your own settings), or
-`trading_disabled` (by the kill switch). `allowed_direction` is what the broker allows
-for this symbol: `both`, `long`, `short`, `close_only`, or `none`. `max_volume` is
+`trading_disabled` (by the kill switch). A limit that refuses even the smallest order by
+now has its name from `guardrail_rules`, such as `max_floating_loss`,
+`max_total_exposure_lots`, `min_margin_level_pct`, or `safety_reduce_only`. Limits on the
+risk are not among them, because they depend on the stop. `allowed_direction` is what the
+broker allows for this symbol: `both`, `long`, `short`, `close_only`, or `none`. `max_volume` is
 the largest order that your settings allow, if they set a limit. `state` sums up what
 you have in the symbol: `flat`, `open_position`, `pending_only`, `mixed`, or `unknown` if
 MetaTrader does not hand out the positions or orders. A position or order without a stop

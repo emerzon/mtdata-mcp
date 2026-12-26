@@ -47,9 +47,9 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `trading/prepare.py` | — | Every check of a new order and the request for it, the same for preview and live; levels of changed orders |
 | `trading/orders.py` | 497 | Sends new orders and describes what became of them |
 | `trading/refusals.py` | — | What the broker's return codes mean, and what to do |
-| `trading/outcome.py` | — | Looks for an order whose reply got lost |
+| `trading/outcome.py` | — | Looks for an order if the reply of the broker does not say what became of it |
 | `trading/protection.py` | — | Finds a new position and makes sure that it has its stop and target |
-| `trading/execution.py` | 703 | Changes positions and pending orders |
+| `trading/execution.py` | 703 | Changes positions and pending orders. A pending order with another price, limit or end minds the limits of a new one |
 | `trading/closing.py` | — | Closes positions and cancels orders: which ones, the requests, and what became of them |
 | `trading/book.py` | — | Reads what is open and waiting, and explains what has become of a ticket |
 | `trading/positions.py` | 1121 | Answers of trade_get_open and trade_get_pending, rows of trade_history |
@@ -57,7 +57,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `trading/risk.py` | 102 | Tools about risk. The work is in `use_cases/risk.py`, the statistics are in `../analytics/return_scenarios.py` |
 | `trading/sizing.py` | — | What a price move is worth, the Kelly formula, and the largest volume that fits |
 | `trading/validation.py` | 825 | Input validation |
-| `trading/gateway.py` | 160 | MT5 trade API wrapper |
+| `trading/gateway.py` | 160 | MT5 trade API wrapper, and the refusal after another account was logged in |
 | `trading/account.py` | 443 | Account info queries |
 | `trading/common.py` | 381 | Shared trading types |
 | `trading/comments.py` | 33 | Comments of orders and closes: cut to what MetaTrader takes, and what to say if one changes |
@@ -104,7 +104,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `output_profiles.py` | What the short and the full answer of each tool leave out or move to `meta` |
 | `output_serialization.py` | Turns answers into plain JSON values, once for CLI, MCP and Web API |
 | `../utils/minimal_output.py` | The same answer as text, with the same fields |
-| `../bootstrap/settings.py` | Environment/MT5 config loading |
+| `../bootstrap/settings.py` | Reads the settings file and the connection settings at the start, and the limits for orders again before each order if the file has changed |
 | `../shared/trade_limits.py` | The user's limits for orders and their magic number, as one pydantic-settings model |
 | `../shared/constants.py` | SERVICE_NAME, TIMEFRAME_MAP, TIMEFRAME_SECONDS |
 | `../shared/schema.py` | Shared Pydantic schemas |

@@ -82,10 +82,39 @@ def test_a_pending_order_that_adds_moves_the_stop_of_the_whole_position(netting,
 
 
 def test_a_pending_order_with_a_closer_stop_does_not_lower_the_risk_before_it_is_filled(netting, limits):
+    """Its own risk comes on top, as for the order after it."""
     netting.open(BUY, 1.0, sl=1.05)  # 50% at risk
     limits(MAX_RISK_PCT_OF_EQUITY="49")
     order = {"order_type": "BUY_LIMIT", "price": 1.0999, "volume": 0.1, "stop_loss": 1.0989}
-    assert "would lose 50.00% of the equity" in preview(**order)["error"]
+    assert "would lose 50.10% of the equity" in preview(**order)["error"]
+
+
+@pytest.mark.parametrize("waits_first", [True, False])
+def test_a_waiting_order_goes_on_counting_with_all_lots_that_get_its_stop(netting, limits, waits_first):
+    """Once it waited, it counted only with its own lots. So 17.9% were at risk with a limit of 12%, or the last order was
+    refused, depending on which one came first."""
+    netting.add("GBPUSD", price=1.3)
+    netting.open(BUY, 1.0, 1.1, sl=1.099)
+    limits(MAX_RISK_PCT_OF_EQUITY="12")
+    calls = [
+        lambda: place(order_type="BUY_LIMIT", price=1.0995, volume=0.1, stop_loss=1.09),  # 1.1 lots at this stop
+        lambda: place("GBPUSD", 1.0, "BUY_LIMIT", price=1.295, stop_loss=1.288),  # 7%
+    ]
+    first, last = calls if waits_first else calls[::-1]
+    assert first()["success"] is True
+    assert "would lose 17.95% of the equity" in last()["error"]
+
+
+def test_everything_on_one_side_counts_at_the_stop_that_a_waiting_order_brings(netting, limits):
+    """It is the stop of what is added to the position, too, and of the orders that are filled before it."""
+    held = netting.open(BUY, 0.1, 1.1, sl=1.099)
+    assert place(order_type="BUY_LIMIT", price=1.09, volume=0.1, stop_loss=1.05)["success"] is True  # 0.2 lots: 9%
+    limits(MAX_RISK_PCT_OF_EQUITY="10")
+    assert "would lose 59.10% of the equity" in place(volume=1.0)["error"]  # not 10.01%, with the stop of the position
+    nearer = {"order_type": "BUY_LIMIT", "price": 1.0995, "volume": 1.0, "stop_loss": 1.0985}
+    assert "would lose 58.50% of the equity" in place(**nearer)["error"]
+    assert modify(held, stop_loss=1.098)["success"] is True  # That makes no difference as long as the order waits.
+    assert place(volume=0.01)["success"] is True
 
 
 @pytest.mark.parametrize("setting, words", [

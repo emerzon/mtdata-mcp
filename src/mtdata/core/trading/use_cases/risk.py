@@ -915,6 +915,7 @@ def _size_trade(  # noqa: C901
             f"The broker takes at most {largest:g} lots." if most == largest else validation.describe_volume_room(info, room)
         )
 
+    trade_guardrails_config.renew()
     if active_rules(trade_guardrails_config, account_info=account):
         held, waiting, unreadable = load_guardrail_book_snapshots(gateway, trade_guardrails_config, account_info=account)
         if unreadable:

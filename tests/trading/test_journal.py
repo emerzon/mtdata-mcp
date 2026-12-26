@@ -3,6 +3,8 @@
 import pytest
 
 from mtdata.core.trading.requests import TradeJournalAnalyzeRequest
+from tests.core._terminal import json_answer
+from tests.core.cli._program import run
 from tests.trading._broker import BUY, SELL, Broker, close, history, journal, place
 
 
@@ -123,13 +125,23 @@ def test_each_exit_pays_for_its_part_of_the_opening(broker, steps, nets):
     assert _nets(alone) == nets[-1:] and alone["entry_cost_coverage"]["status"] == "complete"
 
 
-@pytest.mark.parametrize("side, nets", [("long", [10.0, 20.0]), ("short", [-5.0]), ("sell", [10.0, 20.0]), ("buy", [-5.0]), (None, [10.0, 20.0, -5.0])])
-def test_a_side_selects_closed_positions_or_closing_deals(broker, side, nets):
+@pytest.mark.parametrize("side, nets", [("long", [10.0, 20.0]), ("short", [-5.0]), (None, [10.0, 20.0, -5.0])])
+def test_a_side_selects_closed_positions(broker, side, nets):
     broker.traded("2026-12-20 12:00", 10.0, 20.0, side=BUY)
     broker.traded("2026-12-20 13:00", -5.0, side=SELL)
     answer = journal(side=side, detail="full")
     assert _nets(answer) == nets
     assert answer.get("side_filter", {}).get("value") == side
+
+
+@pytest.mark.parametrize("side", ["buy", "SELL", "up"])
+def test_the_journal_does_not_take_the_side_of_a_deal(broker, side):
+    """side=buy showed the results of the short trades, because a purchase closes them. Everywhere else it means long."""
+    broker.traded("2026-12-20 12:00", 10.0)
+    answer = json_answer("trade_journal_analyze", side=side)
+    assert answer["success"] is False and "The journal counts positions: write long or short" in answer["error"]
+    ended = run("trade_journal_analyze", "--side", side, "--json")
+    assert ended.status == 2 and all(word in ended.answer["error"] for word in ("choose from", "long", "short"))
 
 
 def test_tickets_and_strategies_select_their_trades(broker):

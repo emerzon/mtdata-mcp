@@ -811,9 +811,10 @@ market row carries its exchange-local weekday; mixed-region summaries report
 `day_of_week: mixed` when venue calendars are on different dates.
 
 For a symbol, `can_open_new_positions` needs an open market and a quote that is at
-most a minute old, and `allowed_direction` is what the broker allows: `both`,
-`long`, `short`, `close_only`, or `none`. [MARKET.md](MARKET.md) lists the trading
-hours that mtdata knows. A quote of the last minute counts more than they do.
+most a minute old (your account and limits do not count here), and `allowed_direction`
+is what the broker allows: `both`, `long`, `short`, `close_only`, or `none`.
+[MARKET.md](MARKET.md) lists the trading hours that mtdata knows. A quote of the last
+minute counts more than they do.
 
 `--symbol` always means an exact broker instrument, even when its name matches a
 venue ID. Use `--venue` for one of the static exchange calendars. The former
@@ -885,10 +886,10 @@ mtdata-cli trade_place EURUSD --volume 0.01 --order-type BUY --stop-loss 1.00 --
 | `--magic` | `trade_place`, `trade_get_open`, `trade_get_pending`, `trade_close`, `trade_history`, `trade_journal_analyze` | MT5 unsigned 64-bit magic number (`0..18446744073709551615`); zero is a valid exact filter. History and journal filtering happens before pagination and aggregation. |
 | `--require-stop-loss` | `trade_place` | Refuse an order without a stop-loss (default `true`). A take-profit is optional. |
 | `--deviation` | `trade_place`, `trade_close` | Slippage to allow, in points ([defaults and what it does](TRADING_SAFETY.md#slippage)). |
-| `--expiration` | `trade_place`, `trade_modify` | End of a pending order: `"2 hours"`, a date or time, UTC epoch seconds, `DAY`, or `GTC` for none ([more](TRADING_SAFETY.md#when-a-pending-order-ends)). |
+| `--expiration` | `trade_place`, `trade_modify` | End of a pending order: `"2 hours"`, a time (with its zone, or else on the clock of your computer), a date, UTC epoch seconds, `DAY`, or `GTC` for none ([more](TRADING_SAFETY.md#when-a-pending-order-ends)). |
 | `--idempotency-key` | `trade_place`, `trade_modify`, `trade_close` | A repeated request with the same key does not trade twice ([how it works](TRADING_SAFETY.md#trade_place)). |
 | `--target` | `trade_close` | Select `positions` (default), `pending`, or `all_exposure`. |
-| `--side` | `trade_get_open`, `trade_close`, `trade_history`, `trade_journal_analyze` | Filter by direction; `trade_close` accepts `BUY`/`LONG` and `SELL`/`SHORT` for open positions only. |
+| `--side` | `trade_get_open`, `trade_close`, `trade_history`, `trade_journal_analyze` | Filter by direction; `trade_close` accepts `BUY`/`LONG` and `SELL`/`SHORT` for open positions only, `trade_journal_analyze` only `long` and `short`. |
 | `--close-all` | `trade_close` | Select the whole account when ticket, symbol, side, and magic are omitted. |
 | `--confirm-close-all` | `trade_close` | Confirm any ticketless live bulk operation. |
 | `--pnl-filter` | `trade_close`, `trade_get_open` | Filter positions by `all`, `profit`, or `loss`. Swap counts. |
@@ -944,10 +945,10 @@ Use `--magic` to isolate one strategy on shared accounts.
 `--detail summary` returns period aggregates (counts, net P&L for deals, period
 bounds) without a row tape.
 `--side long|short` selects deals of positions in this direction, `--side buy|sell`
-deals in this direction: a sale closes a long position. If one order closes a
-position and opens the opposite one, the journal counts it for the closed side.
-`side_filter.dimension` names what was selected. Order history accepts only
-`buy|sell`.
+deals in this direction: a sale closes a long position. `side_filter.dimension` names
+what was selected. Order history accepts only `buy|sell`, and the journal, which counts
+positions, only `long|short`. If one order closes a position and opens the opposite one,
+the journal counts it for the closed side.
 Order-history `order_type` values use canonical uppercase tokens such as `BUY`
 and `SELL_LIMIT`; deal `fill_side` and `position_side` remain lower-case because
 they are separate fill-direction and economic-position enums.

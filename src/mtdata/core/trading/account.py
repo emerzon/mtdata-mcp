@@ -23,11 +23,14 @@ from ...utils.freshness import forex_closure_window
 from ...utils.journal_costs import brought
 from ...utils.mt5 import (
     _symbol_suggestion_suffix,
+    accept_account,
+    account_change,
     account_currency_from_gateway,
     account_money_digits,
     broker_now,
     describe_mt5_time_normalization,
     ensure_mt5_connection_or_raise,
+    known_account,
     money_digits,
     mt5_adapter,
 )
@@ -243,6 +246,15 @@ def trade_account_info(
     plus `account_context_id` (a non-secret hash of login and server). Full
     adds the raw login and execution diagnostics.
     """
+    return read_account(detail, shown_to_client=True)
+
+
+def read_account(detail: DetailLiteral = "compact", *, shown_to_client: bool = False) -> dict:
+    """What trade_account_info shows, for other tools as well.
+
+    If somebody has logged in to another account, live requests go on only after a client has seen that. A tool that
+    shows only a part of this answer must not count for it.
+    """
 
     def _run() -> dict:
         try:
@@ -259,7 +271,8 @@ def trade_account_info(
             ensure_connection_impl=ensure_mt5_connection_or_raise,
         )
 
-        connection_error = mt5_connection_error(mt5, operation="trade_account_info")
+        trade_guardrails_config.renew()
+        connection_error = mt5_connection_error(mt5, operation="trade_account_info", needs_account=True)
         if connection_error is not None:
             return connection_error
 
@@ -371,6 +384,10 @@ def trade_account_info(
                 f"MTDATA_TRADE_BLOCKED_SYMBOLS has {name}, but the broker lists no symbol of this name, so it blocks nothing."
                 + _symbol_suggestion_suffix(name, gateway=mt5)
             )})
+        if change := account_change():
+            payload["warnings"].append({"code": "account_changed", "message": str(change)})
+        if shown_to_client:
+            accept_account(known_account(info))
         if not payload["warnings"]:
             del payload["warnings"]
         return attach_mt5_source(
@@ -432,7 +449,6 @@ def trade_journal_analyze(request: TradeJournalAnalyzeRequest) -> Dict[str, Any]
     - Costs of opening count with the part that is closed, also if the position was opened
       before the period. `entry_cost_coverage` says if some are not known.
     - A position of which only a part is closed is in the sums, but not in the averages.
-    - `side=long|short` selects by position, `buy|sell` by closing deal.
     """
     return run_mt5_logged_operation(
         logger,

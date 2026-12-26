@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -88,8 +89,9 @@ def test_a_line_without_an_equals_sign_blocks_orders_and_is_named(env_file, monk
     env_file(f"MTDATA_TRADE_MAX_VOLUME_BY_SYMBOL=XRPUSD:1\n{line}\n")
 
     answer = json_answer("trade_place", **ORDER, dry_run=False)
-    assert answer["order_sent"] is False and repr(line) in answer["error"]
-    assert terminal.sent == []
+    name = re.search(r"MTDATA_\w+", line)[0]
+    assert answer["order_sent"] is False and f"Line 2 of {os.environ['MTDATA_ENV_FILE']} cannot be read" in answer["error"]
+    assert f"Write {name}=VALUE." in answer["error"] and terminal.sent == []
 
 
 @pytest.mark.parametrize("next_quote", ['MTDATA_NOTE="hello"', 'MTDATA_NOTE=hello"', '# say "yes"'])
@@ -99,8 +101,71 @@ def test_an_open_quote_neither_hides_a_limit_nor_shows_the_password(env_file, ca
 
     problem = trade_guardrails_config.problem
     assert trade_guardrails_config.trading_enabled is False
-    assert "The line 'MTDATA_TRADE_MAX_VOLUME=0.05' in " in problem and "close every open quote in or above this line" in problem
+    assert "Line 2 of " in problem and "Write MTDATA_TRADE_MAX_VOLUME=VALUE, and close every open quote in or above" in problem
     assert problem in caplog.text and "my-secret" not in caplog.text
+
+
+@pytest.mark.parametrize("line, names", [
+    ('MT5_PASSWORD="my-secret"MTDATA_TRADE_MAX_VOLUME=0.5', "MT5_PASSWORD and MTDATA_TRADE_MAX_VOLUME"),
+    ("MT5_PASSWORD=my-secretMTDATA_TRADE_MAX_VOLUME=0.5", "MT5_PASSWORD and MTDATA_TRADE_MAX_VOLUME"),
+    ("MTDATA_TRADE_MAX_VOLUME=0.5MT5_PASSWORD=my-secret", "MTDATA_TRADE_MAX_VOLUME and MT5_PASSWORD"),
+    ("MTDATA_TRADE_MAX_VOLUME 0.5 MT5_PASSWORD=my-secret", "MT5_PASSWORD and MTDATA_TRADE_MAX_VOLUME"),
+    ("MTDATA_ORDER_MAGIC=77WEBAPI_AUTH_TOKEN=my-secret", "MTDATA_ORDER_MAGIC and WEBAPI_AUTH_TOKEN"),
+    ("MTDATA_TRADE_BLOCKED_SYMBOLS=US30MT5_PASSWORD=my-secret", "MTDATA_TRADE_BLOCKED_SYMBOLS and MT5_PASSWORD"),
+    ("MTDATA_BROKER_TIME_CHECK=0MT5_PASSWORD=my-secret", "MTDATA_BROKER_TIME_CHECK and MT5_PASSWORD"),
+    ("FINVIZ_HTTP_TIMEOUT=15.0MTDATA_TRADING_ENABLED=0", "FINVIZ_HTTP_TIMEOUT and MTDATA_TRADING_ENABLED"),
+    ("HF_TOKEN=my-secretMTDATA_TRADING_ENABLED=0", "HF_TOKEN and MTDATA_TRADING_ENABLED"),
+])
+def test_a_missing_line_break_neither_loses_a_limit_nor_shows_a_password(env_file, monkeypatch, caplog, line, names):
+    """A switch that was appended to a file without a final line break became a part of the value before it."""
+    terminal = connect(monkeypatch, _mt5_stub)
+    monkeypatch.setenv("MT5_LOGIN", str(terminal.account_info().login))
+    monkeypatch.setenv("MT5_SERVER", terminal.account_info().server)
+    env_file(f"# one line above\n{line}\n")
+
+    live = json_answer("trade_place", **ORDER, dry_run=False)
+    assert live["order_sent"] is False and terminal.sent == []
+    assert f"Line 2 of {os.environ['MTDATA_ENV_FILE']} holds {names}. Give each of them a line of its own." in live["error"]
+    answers = [live, json_answer("trade_place", **ORDER, detail="full"), json_answer("trade_account_info", detail="full")]
+    assert "my-secret" not in str(answers) + caplog.text and trade_guardrails_config.blocked_symbols == []
+
+
+def test_a_program_does_not_start_with_a_clock_that_runs_into_another_setting(env_file):
+    with pytest.raises(ValueError, match="Line 1 of .* holds MT5_SERVER_TZ and MT5_PASSWORD") as refusal:
+        env_file("MT5_SERVER_TZ=UTCMT5_PASSWORD=my-secret\n")
+    assert "my-secret" not in str(refusal.value)
+
+
+def test_the_command_line_does_not_show_what_runs_into_the_output_format(env_file, monkeypatch, capsys):
+    env_file("MTDATA_OUTPUT_FORMAT=jsonMT5_PASSWORD=my-secret\n")
+    monkeypatch.setattr(settings, "_ENV_LOADED", False)
+    cli.main(["symbols_list", "--help"])
+    shown = capsys.readouterr()
+    assert "my-secret" not in shown.out + shown.err
+
+
+@pytest.mark.parametrize("text", [
+    "MT5_PASSWORD=a=b=c", "MTDATA_NEWS_EMBEDDINGS_HF_TOKEN_ENV_VAR=MTDATA_MY_TOKEN",
+    "MTDATA_TRADE_MAX_VOLUME_BY_SYMBOL=EURUSD=0.5,BTCUSD=0.03", "# MT5_LOGIN=1 MT5_SERVER=x",
+    "MTDATA_TRADE_MAX_VOLUME=1\nMTDATA_ORDER_MAGIC=7", "MTDATA_TRADE_MAX_VOLUME=0.5  # was MTDATA_TRADE_MAX_VOLUME=1",
+    'MTDATA_TRADE_MAX_VOLUME="0.5" # MT5_SERVER=x', "CORS_ORIGINS=http://a.example",
+])
+def test_lines_that_are_right_block_nothing(env_file, text):
+    env_file(text)
+    assert trade_guardrails_config.problem is None and trade_guardrails_config.trading_enabled is True
+
+
+def test_every_setting_of_the_example_can_be_switched_on_at_once(env_file):
+    text = (Path(__file__).parents[2] / ".env.example").read_text(encoding="utf-8")
+    env_file(re.sub(r"(?m)^# (?=[A-Z0-9_]+=)", "", text).replace("TIME_OFFSET_MINUTES=120", "TIME_OFFSET_MINUTES=0"))
+    assert trade_guardrails_config.problem is None and trade_guardrails_config.wrong_names == []
+
+
+def test_the_example_has_every_setting_of_the_guide_once():
+    """It left out 27 of 75, among them the largest volume. Whoever followed the README did not learn that it exists."""
+    guide, example = ((Path(__file__).parents[2] / name).read_text(encoding="utf-8") for name in ("docs/ENV_VARS.md", ".env.example"))
+    described = [name for row in re.findall(r"(?m)^\| (`[A-Z0-9_/` ]+`) \|", guide) for name in re.findall(r"\w+", row)]
+    assert len(described) > 70 and sorted(re.findall(r"(?m)^# ([A-Z0-9_]+)=", example)) == sorted(described)
 
 
 def test_a_line_that_cannot_be_read_does_not_matter_if_the_process_has_the_value(env_file, monkeypatch):

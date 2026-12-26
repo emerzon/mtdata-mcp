@@ -158,6 +158,34 @@ def test_a_filled_position_gets_its_stop_although_the_client_has_given_up(termin
     assert "does not know the outcome: success: true" in caplog.text
 
 
+def test_an_order_that_the_broker_wants_at_a_new_price_stays_unsent_after_that(terminal, caplog):
+    """The user had pressed stop and got no answer. A second request opened a position all the same."""
+    sent, cancelled = threading.Event(), threading.Event()
+
+    def reply(request):
+        sent.set()
+        assert cancelled.wait(10.0)
+        return Result(terminal.TRADE_RETCODE_REQUOTE, 0, 0, 0.0, 0.0, 1.06998, 1.07006, "Requote", 1, 0, request)
+
+    terminal.reply = reply
+
+    async def user_presses_stop():
+        async with session() as client:
+            order = asyncio.create_task(client.call_tool("trade_place", {**ORDER, "idempotency_key": "requoted"}))
+            assert await asyncio.to_thread(sent.wait, 10.0)
+            await cancel_last_request(client)
+            with pytest.raises(McpError, match="Request cancelled"):
+                await order
+            cancelled.set()
+
+    asyncio.run(user_presses_stop())
+    assert len(terminal.sent) == 1 and "error_code: cancelled_by_client" in caplog.text
+
+    fill(terminal)
+    again = text_of(call("trade_place", **ORDER, idempotency_key="requoted"))
+    assert "order_sent: true" in again and "duplicate" not in again  # The key is free.
+
+
 @pytest.mark.parametrize("target, requests, left", [
     ("positions", 1, "positions_left[2]: 70002,70003"), ("pending", 1, "pending_orders_left[1]: 71002"), ("all_exposure", 5, None),
 ])
