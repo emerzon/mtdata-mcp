@@ -45,11 +45,16 @@ describe('messages of the chart', () => {
   })
 
   it('say that Live is off, because the browser remembers that', async () => {
-    const { user, press } = await openWorkspace()
+    const { user, press, sent } = await openWorkspace()
     await press('Lines')
     await user.click(screen.getByRole('checkbox', { name: 'Live' }))
     await user.keyboard('{Escape}')
     expect(messages()).toEqual(['Live is off, so the chart does not move. You can switch it on under Lines.'])
+    const before = sent.length
+    refresh()
+    await waitFor(() => expect(sent.length).toBeGreaterThan(before))
+    const paths = sent.slice(before).filter((request) => request.params.include_incomplete !== false).map((request) => request.path)
+    expect(paths.filter((path) => path === 'history' || path === 'tick')).toEqual([]) // neither the forming bar nor a quote
   })
 
   it('say that an update failed, and leave the chart as it is', async () => {
