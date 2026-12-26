@@ -1463,7 +1463,7 @@ def _forecast_method_params(params: Any) -> List[Dict[str, Any]]:
             continue
         row = {
             key: item.get(key)
-            for key in ("name", "type", "default", "description")
+            for key in ("name", "type", "choices", "default", "description")
             if item.get(key) not in (None, "", [], {})
         }
         if row:

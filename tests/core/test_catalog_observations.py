@@ -121,3 +121,11 @@ def test_forecast_method_selection_is_independent_of_detail(monkeypatch):
         assert page["methods"][0]["method"] == "zeta"
         assert page["pagination"]["total"] == page["available"] == 2
         assert page["catalog_total"] == page["filtered_total"] == 3
+
+
+def test_the_full_list_of_methods_names_the_values_that_a_parameter_can_have():
+    """The descriptions do not repeat them, so nobody could tell which ones there are."""
+    page = unwrap(forecast.forecast_list_methods)(detail="full", search_term="ets")
+    params = {row["name"]: row for row in next(row["params"] for row in page["methods"] if row["method"] == "ets")}
+    assert params["trend"]["choices"] == ["auto", "add", "mul", "none"]
+    assert "choices" not in params["alpha"]
