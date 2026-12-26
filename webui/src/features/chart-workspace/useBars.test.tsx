@@ -131,7 +131,7 @@ describe('older pages', () => {
   it('join without a missing bar, until there are none', async () => {
     const { shows, result, sent } = openChart({ now: 25 })
     await shows(15, 25)
-    act(() => result.current.loadOlder())
+    act(() => { for (let i = 0; i < 3; i += 1) result.current.loadOlder() }) // as while the chart is dragged
     await shows(5, 25)
     expect(result.current.isComplete).toBe(false)
     act(() => result.current.loadOlder())

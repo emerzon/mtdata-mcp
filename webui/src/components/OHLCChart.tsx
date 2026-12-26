@@ -136,13 +136,12 @@ export function OHLCChart({
       if (time !== undefined) latest.current.onAnchor?.(Number(time))
     })
     chart.subscribeCrosshairMove(({ time }) => setHovered(time === undefined ? null : Number(time)))
-    chart.timeScale().subscribeVisibleTimeRangeChange((range) => {
-      const first = latest.current.data[0]?.time
-      const showsFirst = range !== null && first !== undefined && Number(range.from) <= first
+    chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+      const showsFirst = range !== null && range.from < 1 && latest.current.data.length > 0
       setIsAtStart(showsFirst)
       if (showsFirst) latest.current.onStartReached?.()
+      setIsInPast(chart.timeScale().scrollPosition() < -1)
     })
-    chart.timeScale().subscribeVisibleLogicalRangeChange(() => setIsInPast(chart.timeScale().scrollPosition() < -1))
 
     return () => {
       chart.remove()
@@ -177,7 +176,10 @@ export function OHLCChart({
   useEffect(() => {
     const [low, high] = data.reduce(([least, most], bar) => [Math.min(least, bar.low), Math.max(most, bar.high)], [Infinity, 0])
     const isShown = anchorTime !== undefined && data.length > 0
-    anchorRef.current?.setData(isShown ? [{ time: anchorTime as Time, open: low, high, low, close: low }] : [])
+    // Without an anchor, a point without prices, which shows nothing. While only the candles have data, the library
+    // (5.2.1) confuses its times as soon as another series gets some: the axis went blank, or the chart failed.
+    const blank = data.slice(0, 1).map(({ time }) => ({ time: time as Time }))
+    anchorRef.current?.setData(isShown ? [{ time: anchorTime as Time, open: low, high, low, close: low }] : blank)
   }, [anchorTime, data])
 
   useEffect(() => {

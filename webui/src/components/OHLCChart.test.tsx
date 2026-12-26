@@ -52,13 +52,13 @@ describe('the first bar on the chart', () => {
     const onStartReached = vi.fn()
     const { rerender } = renderPage(draw({ onStartReached }))
     const chart = charts.at(-1)!
-    act(() => chart.showRange({ from: bars[5].time, to: bars[50].time }))
+    act(() => chart.showRange({ from: 1.2, to: 50 }))
     expect(onStartReached).not.toHaveBeenCalled()
-    act(() => chart.showRange({ from: bars[0].time, to: bars[50].time }))
+    act(() => chart.showRange({ from: 0.8, to: 50 }))
     expect(onStartReached).toHaveBeenCalledTimes(1)
     rerender(draw({ onStartReached, startNote: 'Start of the available history' }))
     expect(screen.getByText('Start of the available history')).toBeTruthy()
-    act(() => chart.showRange({ from: bars[5].time, to: bars[50].time }))
+    act(() => chart.showRange({ from: 5, to: 50 }))
     expect(screen.queryByText('Start of the available history')).toBeNull()
   })
 })
@@ -121,7 +121,18 @@ describe('the anchor', () => {
     expect((marker.options.autoscaleInfoProvider as () => unknown)()).toBeNull()
     expect(marker.options).toMatchObject({ lastValueVisible: false, priceLineVisible: false })
     rerender(draw())
-    expect(marker.data).toEqual([])
+    expect(marker.data).toEqual([{ time: bars[0].time }]) // no prices, so nothing is drawn
+  })
+
+  it('leaves the candles never alone, or the library would lose the time axis with the next update', () => {
+    const { rerender } = renderPage(draw({ data: [] }))
+    const [candles, marker] = charts.at(-1)!.series
+    for (const data of [bars, [...bars], bars.slice(0, 2)]) {
+      rerender(draw({ data }))
+      expect([candles.data.length, marker.data.length]).toEqual([data.length, 1])
+    }
+    rerender(draw({ data: [] }))
+    expect([candles.data, marker.data]).toEqual([[], []])
   })
 })
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getErrorMessage, getHistory, type HistoryParams } from '../../api/client'
 import { every } from '../../api/queryClient'
 import { joinBars, mergeHistoryBars } from '../../lib/historyBars'
@@ -11,6 +11,7 @@ const WINDOW = 1000
 const NO_BARS: HistoryBar[] = []
 /** By default, each request starts again, and one that takes longer than the time between two updates would never end. */
 const UNLESS_RUNNING = { cancelRefetch: false }
+const OLDER = ['history-older']
 
 /** What makes up a chart. With another one, everything loaded so far is void. */
 export type ChartRequest = Pick<HistoryParams, 'symbol' | 'timeframe' | 'denoise' | 'indicators' | 'ohlcv'>
@@ -54,7 +55,9 @@ export function useBars(request: ChartRequest, { enabled, live, pollMs }: { enab
     enabled: enabled && live,
     refetchInterval: every(pollMs),
   })
+  const queryClient = useQueryClient()
   const older = useMutation({
+    mutationKey: OLDER,
     mutationFn: ({ end }: { chart: string; end: number }) =>
       // The server counts a bar until it closes, which the one before does when the first one opens.
       getHistory({ ...request, limit: WINDOW, end: formatDateTime(end) }),
@@ -106,8 +109,9 @@ export function useBars(request: ChartRequest, { enabled, live, pollMs }: { enab
   const { mutate, isPending: isLoadingOlder } = older
   const loadOlder = useCallback(() => {
     const { bars, complete } = knownRef.current
-    if (bars.length && !complete && !isLoadingOlder) mutate({ chart, end: bars[0].time })
-  }, [chart, isLoadingOlder, mutate])
+    // The chart can ask several times before React has drawn that a page is on its way.
+    if (bars.length && !complete && !queryClient.isMutating({ mutationKey: OLDER })) mutate({ chart, end: bars[0].time })
+  }, [chart, mutate, queryClient])
 
   const bars = known.bars.length ? known.bars : newestAnswer?.data ?? NO_BARS
   const finished = useMemo(

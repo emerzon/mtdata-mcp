@@ -4,6 +4,7 @@ import { vi } from 'vitest'
 
 type Options = Record<string, unknown>
 type Handler = (event: { time?: number }) => void
+type Range = { from: number; to: number } | null
 
 export class FakeSeries {
   data: Array<Record<string, unknown>> = []
@@ -20,12 +21,11 @@ export class FakeChart {
   options: Options = {}
   click: Handler = () => {}
   crosshair: Handler = () => {}
-  /** Reports which times are in view. */
-  showRange: (range: { from: number; to: number } | null) => void = () => {}
+  /** Reports which bars are in view, by their number. */
+  showRange: (range: Range) => void = () => {}
   stretch = [1]
   /** The distance of the newest bar from the right edge, in bars. Negative after scrolling back. */
   position = 0
-  scrolled: Array<() => void> = []
 
   addSeries = (kind: string, options: Options, pane = 0) => {
     const series = new FakeSeries(kind, { ...options }, pane)
@@ -44,8 +44,7 @@ export class FakeChart {
   subscribeCrosshairMove = (handler: Handler) => { this.crosshair = handler }
   remove = () => {}
   timeScale = () => ({
-    subscribeVisibleTimeRangeChange: (handler: FakeChart['showRange']) => { this.showRange = handler },
-    subscribeVisibleLogicalRangeChange: (handler: () => void) => { this.scrolled.push(handler) },
+    subscribeVisibleLogicalRangeChange: (handler: FakeChart['showRange']) => { this.showRange = handler },
     scrollPosition: () => this.position,
     scrollToPosition: (position: number) => { this.position = position },
     scrollToRealTime: () => { this.position = 0 },
@@ -55,7 +54,7 @@ export class FakeChart {
   /** Move the newest bar this many bars away from the right edge. */
   scroll = (position: number) => {
     this.position = position
-    this.scrolled.forEach((handler) => handler())
+    this.showRange({ from: 500, to: 600 })
   }
   curve = (name: string) => this.series.find((series) => series.options.title === name)
 }
