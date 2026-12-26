@@ -82,7 +82,7 @@ export function BacktestTab({ workspace, form, onForm, run }: {
                 type="button"
                 aria-pressed={isSelected}
                 className={`rounded px-2 py-1 text-xs ${
-                  isSelected ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  isSelected ? 'bg-sky-700 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                 }`}
                 onClick={() => change({
                   methods: isSelected ? form.methods.filter((item) => item !== method) : [...form.methods, method],

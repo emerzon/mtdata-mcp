@@ -104,7 +104,7 @@ export function ChartToolbar({ workspace, layoutBreakpoint, openPanel, onOpen }:
           <button
             key={name}
             type="button"
-            className="btn min-h-9 border border-slate-700 bg-slate-800 hover:bg-slate-700 aria-pressed:border-transparent aria-pressed:bg-sky-600"
+            className="btn min-h-9 border border-slate-700 bg-slate-800 hover:bg-slate-700 aria-pressed:border-transparent aria-pressed:bg-sky-700"
             aria-pressed={openPanel === name}
             title={title}
             disabled={needsSymbol && !symbol}

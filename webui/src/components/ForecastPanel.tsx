@@ -38,7 +38,7 @@ export function ForecastPanel({ open, onClose, workspace, layoutBreakpoint }: {
               <Tabs.Trigger
                 key={value}
                 value={value}
-                className="min-h-9 rounded px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 data-[state=active]:bg-sky-600 data-[state=active]:text-white"
+                className="min-h-9 rounded px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 data-[state=active]:bg-sky-700 data-[state=active]:text-white"
               >
                 {label}
               </Tabs.Trigger>
