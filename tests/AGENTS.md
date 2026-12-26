@@ -72,7 +72,7 @@ Large modules use subdirectories for organization:
 | `tests/levels/` | Tests of pivots, support/resistance, confluence and volume profiles on a made-up terminal behind the real loader (`_terminal.py`) | `test_support_resistance_pure.py`, `test_confluence_levels_tool.py` and four more |
 | `tests/analytics/execution/` | `trade_execution_quality` on the made-up broker of the trading tests, with quotes and fills at given seconds (`_desk.py`) | `test_execution_observations.py` and parts of `tests/core/test_analytics_business_logic.py` |
 | `tests/analytics/strategies/` | 9 focused strategy test files on a made-up broker (`_broker.py`) that serves bars, quotes and deals | `test_strategy_backtest_business_logic.py` and six more |
-| `tests/docs/` | Guides and prompts against the program. `test_forecast_guides.py` runs every `forecast_generate` that the guides show, and `test_tuning_guide.py` every command of the tuning guide. `test_prompts.py` runs every call in `prompts/` on the made-up broker and looks up every option and field that they name. If one of them fails after a change of a tool, correct the text | |
+| `tests/docs/` | Guides and prompts against the program. `test_forecast_guides.py` runs every `forecast_generate` that the guides show, and `test_tuning_guide.py` every command of the tuning guide. `test_prompts.py` runs every call in `prompts/` on the made-up broker and looks up every option and field that they name. `test_upgrading.py` checks each row of `UPGRADING.md`: names in its columns Gone and Before must not work any more, all others must. If one of them fails after a change of a tool, correct the text | |
 
 ## CONFTEST FIXTURES
 

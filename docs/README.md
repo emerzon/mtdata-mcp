@@ -54,6 +54,7 @@ How we write these pages: [STYLE.md](STYLE.md) (Contributor).
 | [OUTPUT.md](OUTPUT.md) | Operator | Response envelope, `detail` / `output_fields`, errors |
 | [TIMESTAMPS.md](TIMESTAMPS.md) | Operator | Broker time, UTC, and display time |
 | [DEPLOYMENT.md](DEPLOYMENT.md) | Operator | Long-lived MCP or Web API service |
+| [UPGRADING.md](UPGRADING.md) | Operator | Move from an older version: what to change in programs, prompts, and settings |
 | [STYLE.md](STYLE.md) | Contributor | Voice, page contract, audience tags |
 
 ## Core Topics
