@@ -51,7 +51,6 @@ CALLS: dict[str, list[dict[str, Any]]] = {
     "forecast_barrier_prob": [{"symbol": "EURUSD", "barrier": {"unit": "pct", "take_profit": 0.5, "stop_loss": 0.5}}],
     "forecast_conformal_intervals": [{"symbol": "EURUSD", "method": "theta", "steps": 20, "horizon": 4}],
     "forecast_tune_optuna": [{**SEARCH, "n_trials": 2}],
-    "strategy_validate": [{"symbol": "EURUSD", "strategy": "ema_cross"}],
     "forecast_tune_genetic": [{**SEARCH, "population": 2, "generations": 1}],
     "strategy_validate": [{"symbol": "EURUSD", "strategy": "sma_cross"}],
 }
