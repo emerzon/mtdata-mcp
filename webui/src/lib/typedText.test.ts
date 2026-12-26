@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readBoolean, readText, readValues, valueText } from './typedText'
+import { readText, readValues, valueText } from './typedText'
 
 const read = (text: string, type: string) => readText(text, { type }).value
 
@@ -51,9 +51,9 @@ describe('reading what was typed', () => {
   })
 
   it.each([
-    ['true', true], ['1', true], [' YES ', true], ['On', true], [true, true],
-    ['false', false], ['0', false], [' NO ', false], ['Off', false], ['maybe', undefined], [null, undefined],
-  ])('knows the words for yes and no: %s', (value, expected) => expect(readBoolean(value)).toBe(expected))
+    ['true', true], ['1', true], [' YES ', true], ['On', true],
+    ['false', false], ['0', false], [' NO ', false], ['Off', false], ['maybe', undefined],
+  ])('knows the words for yes and no: %s', (text, value) => expect(read(text, 'boolean')).toBe(value))
 })
 
 describe('reading a form', () => {

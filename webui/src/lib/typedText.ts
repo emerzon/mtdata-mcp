@@ -31,10 +31,9 @@ function readInteger(text: string): number | string | undefined {
   return Number.isSafeInteger(Number(text)) ? Number(text) : text
 }
 
-export function readBoolean(value: unknown): boolean | undefined {
-  const text = valueText(value).trim().toLowerCase()
-  if (['true', '1', 'yes', 'on'].includes(text)) return true
-  if (['false', '0', 'no', 'off'].includes(text)) return false
+function readBoolean(text: string): boolean | undefined {
+  if (/^(true|1|yes|on)$/i.test(text)) return true
+  if (/^(false|0|no|off)$/i.test(text)) return false
   return undefined
 }
 

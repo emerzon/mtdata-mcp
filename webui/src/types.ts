@@ -15,7 +15,6 @@ export type PriceLineSpec = {
 
 export type Instrument = {
   symbol: string
-  group?: string
   description?: string
 }
 
@@ -26,9 +25,7 @@ export type HistoryBar = {
   low: number
   close: number
   tick_volume?: number
-  real_volume?: number
   volume?: number
-  close_dn?: number // denoised close (when denoising applied)
   /** Indicator / derived columns from GET /history?indicators= */
   [column: string]: number | string | boolean | undefined
 }
@@ -36,7 +33,6 @@ export type HistoryBar = {
 export type OutputWarning = {
   code?: string
   message: string
-  scope?: string
   [key: string]: unknown
 }
 
@@ -52,20 +48,15 @@ export type HistoryResponse = {
   indicator_columns?: string[]
   indicator_input?: 'pre_ti_denoised_ohlcv' | 'raw_ohlcv'
   indicator_column_suffix?: string
-  /** Normalized indicator spec that produced those columns. */
-  indicators_spec?: string
-  forming_candle_status?: 'included' | 'skipped' | 'detected' | 'none'
   forming_candle_index?: number
   /** Only if the answer leaves bars out. */
   pagination?: { has_more?: boolean }
   data_as_of?: string
-  data_as_of_basis?: string
   timestamp_format?: 'iso_utc' | 'iso_offset' | 'epoch_seconds'
   /** Decimals of a price. */
   price_precision?: number
   server_utc_offset_seconds?: number
   server_timezone?: string
-  source?: { provider: string }
   warnings?: OutputWarningLike[]
   denoise_status?: string
   denoise_status_reason?: string
@@ -73,7 +64,6 @@ export type HistoryResponse = {
   denoise_method?: string | string[]
   denoise_columns?: string[]
   denoise_overwrote_columns?: string[]
-  denoise_live_safe?: boolean
 }
 
 /** Past turning points at about the same price. `range` means that the zone contains the price. */
@@ -82,18 +72,11 @@ export type SupportResistanceLevel = {
   value: number
   zone_low?: number
   zone_high?: number
-  distance_pct?: number
-  distance_atr?: number
   touches: number
-  first_touch?: string
-  last_touch?: string
   /** `intact`: no close beyond it since the first touch. */
   status?: 'intact' | 'broken' | 'role_reversal'
-  crossings?: number
-  last_crossing?: string
   /** Side of the level on which price has closed since the last crossing. */
   side?: 'above' | 'below'
-  source_timeframes?: string[]
 }
 
 /** Largest distance between touches that form one level. */
@@ -115,35 +98,17 @@ export type PivotResponse = {
 export type SupportResistanceResponse = {
   symbol: string
   timeframe: string
-  current_price: number
-  current_price_source?: string
-  current_price_as_of?: string
-  /** Side of the quote that bars and levels show. */
-  price_basis?: string
-  spread?: number
   /** Nearest first. */
   supports: SupportResistanceLevel[]
   resistances: SupportResistanceLevel[]
   /** Levels whose zone contains the price. */
   ranges: SupportResistanceLevel[]
-  atr?: number
-  atr_timeframe?: string
   tolerance: LevelTolerance
-  scan_window: { start: string; end: string }
-  lookback_bars: number
-  per_timeframe?: Array<{
-    timeframe: string
-    bars: number
-    start: string
-    end: string
-    atr?: number
-    tolerance: LevelTolerance
-  }>
 }
 
 /** Compact dedicated-panel forecast row from POST /forecast/price (detail defaults to compact). */
 export type CompactForecastRow = {
-  time?: string
+  time: string
   value?: number
   price?: number
   return?: number
@@ -167,16 +132,12 @@ export type ForecastPayload = {
   current_price?: number
   forecast_vs_last_price?: {
     direction?: string
-    point_estimate_direction?: string
     direction_actionable?: boolean
-    direction_suppressed_reason?: string
     horizon_delta_pct?: number
   }
   trust_blockers?: string[]
-  ci_status?: string
   /** Chance that a price ends outside the range. */
   ci_alpha?: number
-  interval_method?: string
   warnings?: OutputWarningLike[]
 }
 
@@ -185,13 +146,9 @@ export type VolatilityPayload = {
   timeframe: string
   method: string
   horizon: number
-  forecast_epoch?: number[]
-  forecast_time?: string[]
-  forecast_vol?: number[]
   /** volatility_horizon in units of the price */
   expected_move?: number
   last_price?: number
-  volatility_per_bar?: number
   volatility_annualized?: number
   volatility_horizon?: number
 }
@@ -215,11 +172,9 @@ export type MethodInfo = {
   requires: string[]
   description: string
   params: ParamDef[]
-  supports?: { price?: boolean; return?: boolean; ci?: boolean }
 }
 
 export type MethodsMeta = {
-  detail_level?: 'compact' | 'standard' | 'summary' | 'full'
   methods: MethodInfo[]
 }
 
@@ -259,9 +214,7 @@ export type DenoiseMethodsMeta = {
 
 export type WaveletsResponse = {
   available: boolean
-  families: string[]
   wavelets: string[]
-  by_family: Record<string, string[]>
 }
 
 export type StoredModelInfo = {
@@ -270,15 +223,12 @@ export type StoredModelInfo = {
   method?: string
   symbol?: string
   timeframe?: string
-  created_at?: string
-  updated_at?: string
   path?: string
   [key: string]: unknown
 }
 
 export type ModelsResponse = {
   success?: boolean
-  detail_level?: 'compact' | 'standard' | 'summary' | 'full'
   count?: number
   models: StoredModelInfo[]
 }
@@ -304,15 +254,9 @@ export type DenoiseSpecUI = {
   suffix?: string
 }
 
-export type DimensionalityReductionSpecUI = {
-  method: string
-  params?: Record<string, unknown>
-}
-
 export type ForecastPriceBody = {
   symbol: string
   timeframe?: string
-  library?: 'native' | 'statsforecast' | 'sktime' | 'mlforecast' | 'pretrained'
   method?: string
   horizon?: number
   lookback?: number
@@ -321,9 +265,6 @@ export type ForecastPriceBody = {
   ci_alpha?: number
   quantity?: 'price' | 'return' | 'volatility'
   denoise?: DenoiseSpecUI
-  features?: Record<string, unknown>
-  dimred?: DimensionalityReductionSpecUI
-  target_spec?: Record<string, unknown>
 }
 
 export type ForecastVolBody = {
@@ -348,12 +289,6 @@ export type BacktestBody = {
   quantity?: 'price' | 'return' | 'volatility'
   denoise?: DenoiseSpecUI
   params?: Record<string, unknown>
-  features?: Record<string, unknown>
-  dimred?: DimensionalityReductionSpecUI
-  slippage_bps?: number
-  spread_bps?: number
-  commission_bps_per_side?: number
-  trade_threshold?: number
   detail?: 'compact' | 'full'
 }
 
@@ -370,26 +305,20 @@ export type BacktestResult = {
   recommendation?: { method: string; beats_benchmark: boolean; explanation: string }
   benchmark?: { method?: string; meaning: string }
   ranked_methods?: BacktestMethodRow[]
-  backtest_plan?: { steps: number; horizon_bars: number; spacing_bars?: number }
-  trade_rule?: string
   warnings?: OutputWarningLike[]
 }
 
 /** One method. Fields without a value for any method are left out of the answer. */
 export type BacktestMethodRow = {
-  rank: number | null
   method: string
   status: BacktestStatus
   successful_tests: number
   failed_tests?: number | null
-  avg_rmse?: number | null
-  avg_mae?: number | null
   error_vs_benchmark_pct?: number | null
   verdict?: BacktestVerdict | null
   avg_directional_accuracy?: number | null
   directional_accuracy_low_95?: number | null
   directional_accuracy_high_95?: number | null
-  trades_observed?: number | null
   avg_return_per_trade_pct?: number | null
   error?: string | null
 }
@@ -448,8 +377,6 @@ export type ConfluenceResponse = {
   levels?: Array<{
     price: number
     role?: 'below' | 'above' | 'inside'
-    source_families?: string[]
-    record_count?: number
     range?: { low?: number; high?: number }
   }>
 }
@@ -470,7 +397,6 @@ export type VolumeProfileResponse = {
 export type ExposureRow = {
   ticket?: number | string
   ticket_exact?: string
-  identifier_encoding?: string
   type?: string
   volume?: number
   price?: number
@@ -496,18 +422,13 @@ export type RadarRow = {
   spread?: number
   spread_pips?: number
   spread_pct?: number
-  spread_quality?: string
   quote_usable_for_live_trading?: boolean
   /** Why the quote counts or not. It stands beside the rows if it is the same in all of them. */
   quote_freshness_reason?: string
-  quote_not_live_ready?: boolean
-  data_stale?: boolean
   /** Change over the last complete bar. */
   price_change_pct?: number
   /** Change from the last complete close to the current bid. */
   live_price_change_pct?: number
-  rsi?: number
-  tick_volume?: number
 }
 
 export type RadarResponse = {
@@ -523,8 +444,6 @@ export type RadarResponse = {
   unavailable_symbols?: string[]
   /** Why symbols have no row. A group names at most ten of them. */
   failed_symbols?: { reason: string; count: number; symbols: string[] }[]
-  seeded?: boolean
-  partial_failure?: boolean
   warnings?: OutputWarningLike[]
   count?: number
   error?: string
@@ -534,20 +453,15 @@ export type SessionStripResponse = {
   success?: boolean
   account?: {
     server?: string
-    company?: string
     equity?: number
-    balance?: number
     currency?: string
     is_demo?: boolean
   }
   exposure_count?: number
   market_status?: {
     status?: string
-    can_open_new_positions?: boolean
-    allowed_direction?: 'both' | 'long' | 'short' | 'close_only' | 'none'
     reason?: string
   }
-  partial_failure?: boolean
   /** Why a section is missing. */
   failed_sections?: Partial<Record<'account' | 'exposure' | 'market_status', string>>
 }
@@ -557,11 +471,9 @@ export type NewsRow = {
   title: string
   source?: string
   kind?: string
-  impact?: string
   published_at?: string
   scheduled_at?: string
   relative_time?: string
-  url?: string
 }
 
 export type NewsResponse = {
@@ -598,8 +510,6 @@ export type Tick = {
   last?: number | null
   spread?: number
   spread_pips?: number
-  spread_points?: number
   usable_for_live_trading?: boolean
-  source?: { provider: string }
   warnings?: OutputWarningLike[]
 }

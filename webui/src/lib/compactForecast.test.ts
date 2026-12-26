@@ -2,80 +2,13 @@ import { describe, expect, it } from 'vitest'
 import {
   backtestResultFeedback,
   backtestVerdict,
-  chartPriceFromCompactRow,
   directionEvidence,
   forecastCheck,
   forecastCurves,
   forecastResultFeedback,
-  mapCompactForecastToSeries,
-  rowIntervalBounds,
 } from './compactForecast'
 import { answers } from '../test/answers'
 import type { BacktestMethodRow, BacktestResult } from '../types'
-
-describe('chartPriceFromCompactRow', () => {
-  it('prefers price over value', () => {
-    expect(chartPriceFromCompactRow({ time: 't', price: 101, value: 1 })).toBe(101)
-  })
-
-  it('falls back to value', () => {
-    expect(chartPriceFromCompactRow({ time: 't', value: 1.2 })).toBe(1.2)
-  })
-
-  it('rejects non-finite prices', () => {
-    expect(chartPriceFromCompactRow({ time: 't', value: Number.NaN })).toBeUndefined()
-    expect(chartPriceFromCompactRow({ time: 't' })).toBeUndefined()
-  })
-})
-
-describe('rowIntervalBounds', () => {
-  it('reads price bounds from the row', () => {
-    expect(
-      rowIntervalBounds({ time: 't', value: 100, lower_price: 99, upper_price: 101 })
-    ).toEqual({ lower: 99, upper: 101 })
-  })
-
-  it('reads generic lower/upper bounds', () => {
-    expect(rowIntervalBounds({ time: 't', value: 100, lower: 98, upper: 102 })).toEqual({
-      lower: 98,
-      upper: 102,
-    })
-  })
-})
-
-describe('mapCompactForecastToSeries', () => {
-  it('builds chart points from time + price/value', () => {
-    const series = mapCompactForecastToSeries([
-      { time: '2024-01-01T00:00:00Z', value: 1.1 },
-      { time: '2024-01-01T01:00:00Z', price: 1.2 },
-    ])
-    expect(series.values).toEqual([1.1, 1.2])
-    expect(series.times).toHaveLength(2)
-    expect(series.lower).toBeUndefined()
-    expect(series.upper).toBeUndefined()
-  })
-
-  it('attaches interval bounds from the row', () => {
-    const series = mapCompactForecastToSeries([
-      { time: '2024-01-01T00:00:00Z', value: 100, lower_price: 99, upper_price: 101 },
-      { time: '2024-01-01T01:00:00Z', value: 101, lower_price: 99.5, upper_price: 102.5 },
-    ])
-    expect(series.lower).toEqual([99, 99.5])
-    expect(series.upper).toEqual([101, 102.5])
-  })
-
-  it('throws when a compact row has no finite chart price', () => {
-    expect(() =>
-      mapCompactForecastToSeries([{ time: '2024-01-01T00:00:00Z', return: 0.01 }])
-    ).toThrow(/no finite chart price/)
-  })
-
-  it('does not synthesize times or read parallel arrays', () => {
-    const series = mapCompactForecastToSeries([{ time: '2024-01-01T00:00:00Z', value: 1 }])
-    expect(series.times[0]).toBeGreaterThan(0)
-    expect(series.values).toEqual([1])
-  })
-})
 
 describe('curves of a forecast', () => {
   it('are its path and its range', () => {
@@ -86,6 +19,11 @@ describe('curves of a forecast', () => {
       (value) => ({ time: Date.parse(first.time!) / 1000, value })
     ))
     expect(curves[0].points).toHaveLength(12)
+  })
+
+  it('leave out a range that a method does not have', () => {
+    const row = { time: '2024-01-01T00:00:00Z', price: 101, value: 0.01 }
+    expect(forecastCurves({ forecast: [row] })).toMatchObject([{ name: 'forecast', points: [{ time: 1704067200, value: 101 }] }])
   })
 
   it('are none without prices', () => {
@@ -126,15 +64,15 @@ describe('forecastResultFeedback', () => {
   it('sums up an ordinary forecast without a warning tone', () => {
     const feedback = forecastResultFeedback(answers.forecast)
     expect(feedback.tone).toBe('success')
-    expect(feedback.summary).toMatch(/^1\.\d{5} at the end \([+-]?0\.\d\d%\) · No clear direction · 90% range 1\.\d{5} to 1\.\d{5}$/)
+    expect(feedback.summary).toMatch(/^1\.\d{5} at the end \([+-]?0\.\d\d% from 1\.10000\) · No clear direction · 90% range 1\.\d{5} to 1\.\d{5}$/)
     expect(feedback.details).toEqual([])
   })
 
   it('names a direction only if the range confirms it', () => {
     const context = { direction: 'bullish', direction_actionable: true, horizon_delta_pct: 0.4 }
-    const result = { ci_alpha: 0.025, digits: 1, forecast: [{ time: 't', value: 104, lower: 101, upper: 107 }] }
+    const result = { ci_alpha: 0.025, digits: 1, last_price: 103.6, forecast: [{ time: '2024-01-01', value: 104, lower: 101, upper: 107 }] }
     expect(forecastResultFeedback({ ...result, forecast_vs_last_price: context }).summary)
-      .toBe('104.0 at the end (+0.40%) · Direction: bullish · 97.5% range 101.0 to 107.0')
+      .toBe('104.0 at the end (+0.40% from 103.6) · Direction: bullish · 97.5% range 101.0 to 107.0')
   })
 
   it('shows warnings and reasons for caution', () => {
@@ -152,7 +90,6 @@ describe('forecastResultFeedback', () => {
 })
 
 const row = (values: Partial<BacktestMethodRow> = {}): BacktestMethodRow => ({
-  rank: 1,
   method: 'theta',
   status: 'complete',
   successful_tests: 50,

@@ -35,7 +35,7 @@ export function ModelsBrowser({ methodFilter, compact }: Props) {
         <div className="text-xs text-slate-400">
           Stored models
           {methodFilter ? (
-            <span className="text-slate-500"> · filter: {methodFilter}</span>
+            <span className="text-slate-400"> · filter: {methodFilter}</span>
           ) : null}
         </div>
         <button
@@ -55,7 +55,7 @@ export function ModelsBrowser({ methodFilter, compact }: Props) {
       )}
 
       {!error && isFetched && count === 0 && (
-        <p className="text-xs text-slate-500">
+        <p className="text-xs text-slate-400">
           No stored models found{methodFilter ? ` for ${methodFilter}` : ''}. Train or cache models
           via CLI/MCP to list them here.
         </p>

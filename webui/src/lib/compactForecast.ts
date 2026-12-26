@@ -9,89 +9,34 @@ import type {
   BacktestMethodRow,
   BacktestResult,
   ChartOverlay,
-  CompactForecastRow,
   ForecastPayload,
   HistoryBar,
   OutputWarningLike,
 } from '../types'
 
-export type CompactForecastSeries = {
-  times: number[]
-  values: number[]
-  lower?: number[]
-  upper?: number[]
-}
-
-export function chartPriceFromCompactRow(row: CompactForecastRow): number | undefined {
-  const price = row.price ?? row.value
-  return typeof price === 'number' && Number.isFinite(price) ? price : undefined
-}
-
-export function rowIntervalBounds(row: CompactForecastRow): { lower: number; upper: number } | undefined {
-  const lower = row.lower_price ?? row.lower
-  const upper = row.upper_price ?? row.upper
-  if (
-    typeof lower !== 'number' ||
-    !Number.isFinite(lower) ||
-    typeof upper !== 'number' ||
-    !Number.isFinite(upper)
-  ) {
-    return undefined
-  }
-  return { lower, upper }
-}
-
-/**
- * Map compact `forecast` rows to chart series.
- * Throws when a row has no finite chart price (`price ?? value`).
- */
-export function mapCompactForecastToSeries(rows: CompactForecastRow[]): CompactForecastSeries {
-  const times: number[] = []
-  const values: number[] = []
-  const lower: number[] = []
-  const upper: number[] = []
-
-  for (const row of rows) {
-    const price = chartPriceFromCompactRow(row)
-    if (price === undefined) {
-      throw new Error('compact forecast row has no finite chart price')
-    }
-    if (row.time == null || row.time === '') {
-      throw new Error('compact forecast row is missing time')
-    }
-    times.push(toUtcSec(row.time))
-    values.push(price)
-    const bounds = rowIntervalBounds(row)
-    if (bounds) {
-      lower.push(bounds.lower)
-      upper.push(bounds.upper)
-    }
-  }
-
-  const hasBounds = lower.length === values.length && upper.length === values.length && values.length > 0
-  return hasBounds ? { times, values, lower, upper } : { times, values }
-}
-
-/** The path of a forecast, or null if the answer has no prices to draw. */
-function forecastSeries(forecast: ForecastPayload): CompactForecastSeries | null {
-  try {
-    const series = mapCompactForecastToSeries(forecast.forecast ?? [])
-    return series.values.length ? series : null
-  } catch {
-    return null
-  }
+/** The path of a forecast with its range, or nothing if the answer has no prices to draw. */
+function forecastPath({ forecast = [] }: ForecastPayload) {
+  const path = forecast.map((row) => ({
+    time: toUtcSec(row.time),
+    value: row.price ?? row.value,
+    lower: row.lower_price ?? row.lower,
+    upper: row.upper_price ?? row.upper,
+  }))
+  // A forecast of returns has no prices.
+  return path.every((point) => typeof point.value === 'number') ? path as { time: number; value: number; lower?: number; upper?: number }[] : []
 }
 
 /** The forecast and its range as curves of the chart. */
 export function forecastCurves(forecast: ForecastPayload | undefined): ChartOverlay[] {
-  const series = forecast && forecastSeries(forecast)
-  if (!series) return []
-  const curve = (name: string, values: number[] | undefined, look: Pick<ChartOverlay, 'color' | 'lineStyle'>) =>
-    values ? [{ name, points: values.map((value, index) => ({ time: series.times[index], value })), ...look }] : []
+  const path = forecast ? forecastPath(forecast) : []
+  const curve = (name: 'value' | 'lower' | 'upper', look: Pick<ChartOverlay, 'name' | 'color' | 'lineStyle'>) => {
+    const points = path.flatMap(({ time, [name]: value }) => (value == null ? [] : [{ time, value }]))
+    return points.length ? [{ ...look, points }] : []
+  }
   return [
-    ...curve('forecast', series.values, { color: '#60a5fa' }),
-    ...curve('lower', series.lower, { color: '#64748b', lineStyle: 'dashed' }),
-    ...curve('upper', series.upper, { color: '#64748b', lineStyle: 'dashed' }),
+    ...curve('value', { name: 'forecast', color: '#60a5fa' }),
+    ...curve('lower', { name: 'lower', color: '#64748b', lineStyle: 'dashed' }),
+    ...curve('upper', { name: 'upper', color: '#64748b', lineStyle: 'dashed' }),
   ]
 }
 
@@ -99,20 +44,19 @@ const twoDigits = (value: number) => String(Number(value.toPrecision(2)))
 
 /** How a forecast from the past fits the finished bars since then, in words. Null if none has finished yet. */
 export function forecastCheck(forecast: ForecastPayload, finished: HistoryBar[]): string | null {
-  const series = forecastSeries(forecast)
-  const start = forecast.last_price
-  if (!series || start === undefined) return null
-  const closes = new Map(finished.map((bar) => [Math.floor(bar.time), bar.close]))
-  const seen = series.values.flatMap((value, index) => {
-    const close = closes.get(series.times[index])
-    return close === undefined ? [] : [{ value, close, lower: series.lower?.[index], upper: series.upper?.[index] }]
+  const path = forecastPath(forecast)
+  const closes = new Map(finished.map((bar) => [bar.time, bar.close]))
+  const seen = path.flatMap((point) => {
+    const close = closes.get(point.time)
+    return close === undefined ? [] : [{ ...point, close }]
   })
+  const start = forecast.last_price
   const last = seen.at(-1)
-  if (!last) return null
+  if (!last || start === undefined) return null
 
   const { value, close, lower, upper } = last
   const price = (number: number) => number.toFixed(forecast.digits ?? 5)
-  const range = lower === undefined || upper === undefined ? '' : close >= lower && close <= upper ? ', inside the range' : ', outside the range'
+  const range = lower == null || upper == null ? '' : close >= lower && close <= upper ? ', inside the range' : ', outside the range'
   const context = forecast.forecast_vs_last_price
   const direction = !context?.direction_actionable
     ? ''
@@ -120,7 +64,7 @@ export function forecastCheck(forecast: ForecastPayload, finished: HistoryBar[])
   const meanError = (guess: (bar: (typeof seen)[number]) => number) =>
     twoDigits(seen.reduce((total, bar) => total + Math.abs(guess(bar) - bar.close), 0) / seen.length)
   return (
-    `After ${seen.length} of ${series.values.length} bars: forecast ${price(value)}, price ${price(close)}${range}.${direction}` +
+    `After ${seen.length} of ${path.length} bars: forecast ${price(value)}, price ${price(close)}${range}.${direction}` +
     ` Mean error ${meanError((bar) => bar.value)}, and ${meanError(() => start)} if the price had stayed the same.`
   )
 }
@@ -138,16 +82,16 @@ export type ResultFeedback = {
 /** What a forecast says, and what speaks against trusting it. */
 export function forecastResultFeedback(result: ForecastPayload): ResultFeedback {
   const context = result.forecast_vs_last_price
-  const end = result.forecast?.at(-1)
+  const end = forecastPath(result).at(-1)
   const price = (value: number) => value.toFixed(result.digits ?? 5)
-  const level = end && chartPriceFromCompactRow(end)
-  const bounds = end && rowIntervalBounds(end)
+  const start = result.current_price ?? result.last_price
   const change = context?.horizon_delta_pct
   const statuses = [
-    level === undefined ? null : `${price(level)} at the end${change == null ? '' : ` (${formatSignedPercent(change, 2)})`}`,
+    end && `${price(end.value)} at the end`
+      + (change == null || start == null ? '' : ` (${formatSignedPercent(change)} from ${price(start)})`),
     context?.direction_actionable ? `Direction: ${context.direction}` : 'No clear direction',
-    bounds && result.ci_alpha
-      ? `${Number((100 * (1 - result.ci_alpha)).toFixed(1))}% range ${price(bounds.lower)} to ${price(bounds.upper)}`
+    end?.lower != null && end.upper != null && result.ci_alpha
+      ? `${Number((100 * (1 - result.ci_alpha)).toFixed(1))}% range ${price(end.lower)} to ${price(end.upper)}`
       : 'No range',
   ]
   const details = [

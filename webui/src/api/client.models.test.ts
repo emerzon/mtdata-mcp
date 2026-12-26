@@ -41,19 +41,17 @@ describe('getModels and the method catalogs', () => {
     expect(config?.params).toEqual({ method: 'theta' })
   })
 
-  it('getModels preserves models list, count, and detail level', async () => {
+  it('getModels keeps the list and the count', async () => {
     getMock.mockResolvedValueOnce({
       data: {
         models: [{ model_id: 'm1', method: 'theta' }],
         count: 1,
-        detail_level: 'compact',
       },
     })
     const { getModels } = await import('./client')
     const result = await getModels()
     expect(result.models).toHaveLength(1)
     expect(result.count).toBe(1)
-    expect(result.detail_level).toBe('compact')
   })
 
   it('method clients reject missing method collections', async () => {
