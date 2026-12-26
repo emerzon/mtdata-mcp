@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { loadJSON, saveJSON } from '../lib/storage'
 import { WATCHLIST_STORAGE_KEY } from '../lib/watchlist'
 import { answers } from '../test/answers'
-import { renderPage, sentTo, serve, type SentRequest } from '../test/page'
+import { Failure, renderPage, sentTo, serve, type SentRequest } from '../test/page'
 import type { RadarRow } from '../types'
 import { RadarPanel } from './RadarPanel'
 
@@ -74,6 +74,26 @@ describe('watchlist', () => {
     answer({ rows: [row('EURUSD')], missing_symbols: ['NOSUCH'], warnings: answers.radar.warnings, partial_failure: true })
     expect(await screen.findByText('The broker does not have this symbol.')).toBeTruthy()
     expect(screen.queryByRole('status')).toBeNull() // the row says it already
+  })
+
+  it('says in each row why it is empty, also if no symbol has data', async () => {
+    openWatchlist(['NOSUCH', 'USDSEK'], new Failure(400, {
+      success: false, error: 'Evaluated 0 symbol(s). Ranking is incomplete.', rows: [], missing_symbols: ['NOSUCH'],
+      failed_symbols: [{ reason: 'Bid/ask quote is unavailable.', count: 1, symbols: ['USDSEK'] }],
+    }))
+    expect(await screen.findByText('Bid/ask quote is unavailable.')).toBeTruthy()
+    expect(screen.getByText('The broker does not have this symbol.')).toBeTruthy()
+    expect(screen.queryByText(/Ranking is incomplete/)).toBeNull()
+  })
+
+  it('keeps the rows and says what is wrong if the server cannot answer', async () => {
+    let answer: unknown = { rows: [row('EURUSD')] }
+    const { client } = openWatchlist(['EURUSD'], () => answer)
+    await screen.findByText('+0.30%')
+    answer = new Failure(503, { success: false, error: 'MT5 terminal is not connected.' })
+    void client.invalidateQueries({ queryKey: ['radar'] })
+    expect(await screen.findByText('MT5 terminal is not connected.')).toBeTruthy()
+    expect(screen.getByText('+0.30%')).toBeTruthy()
   })
 
   it('shows every other warning, also if all symbols have data', async () => {

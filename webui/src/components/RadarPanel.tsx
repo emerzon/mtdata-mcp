@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { isAxiosError } from 'axios'
 import { getErrorMessage, getNews, getRadar } from '../api/client'
 import { every } from '../api/queryClient'
 import { sessionStripQuery } from '../api/queries'
@@ -53,22 +54,25 @@ export function RadarPanel({
 
   // The order is a matter of this page. In the request it would make the server scan all symbols again.
   const names = [...(watchlist ?? [])].sort().join(',')
-  const radarQuery = useQuery({
+  const { data, error } = useQuery({
     queryKey: ['radar', names],
     queryFn: () => getRadar({ symbols: names || undefined, timeframe: 'D1', rank_by: 'watchlist', limit: WATCHLIST_MAX }),
     enabled: open && watchlist?.length !== 0,
     refetchInterval: every(20_000),
     placeholderData: keepPreviousData,
   })
-  const radar = radarQuery.data
+  // Without a single row, the server answers with an error. It names the reason for each symbol, too.
+  const refusal = isAxiosError<RadarResponse>(error) ? error.response?.data : undefined
+  const reasons = refusal?.rows ? refusal : undefined
+  const radar = reasons ?? data
 
   useEffect(() => {
-    if (!radar?.rows) return
+    if (!data?.rows) return
     const next = watchlist
-      ? withBrokerNames(watchlist, radar.symbol_aliases)
-      : normalizeWatchlist([symbol, ...radar.rows.map((row) => row.symbol)])
+      ? withBrokerNames(watchlist, data.symbol_aliases)
+      : normalizeWatchlist([symbol, ...data.rows.map((row) => row.symbol)])
     if (next.join() !== watchlist?.join()) persist(next)
-  }, [radar, symbol, watchlist])
+  }, [data, symbol, watchlist])
 
   const { data: session } = useQuery({ ...sessionStripQuery(symbol), enabled: open, refetchInterval: 60_000 })
   // Each request loads pages of news websites, so ask rarely, and not again at once after a failure.
@@ -146,9 +150,7 @@ export function RadarPanel({
         </button>
       </form>
 
-      {radarQuery.error && (
-        <div className="px-4 py-2 text-xs text-rose-300">{getErrorMessage(radarQuery.error)}</div>
-      )}
+      {error && !reasons && <div className="px-4 py-2 text-xs text-rose-300">{getErrorMessage(error)}</div>}
       {warnings.length > 0 && (
         <div
           className="mx-4 my-2 rounded border border-amber-800 bg-amber-950/40 px-3 py-2 text-xs text-amber-100"

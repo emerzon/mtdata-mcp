@@ -19,7 +19,7 @@ export function radarFailure(radar: RadarResponse | undefined, name: string): st
 
 export type RadarQuote = {
   price?: string
-  /** What is special about the price: it is old, or nobody can trade at it. */
+  /** What is special about the price: the market is closed, or nobody can trade at it. */
   note?: string
   change?: number
   /** What the change covers. */
@@ -27,26 +27,31 @@ export type RadarQuote = {
   spread?: string
 }
 
-/** The price now and its change since the close of yesterday. Without a usable quote, those of the last trading day. */
+/** Reasons that only say how old a quote is. */
+const OLD = ['quote_age_exceeds_live_threshold', 'stale_age']
+
+/** The price now and its change since the close of yesterday, or in a closed market those of the last trading day. */
 export function radarQuote(row: RadarRow, radar?: RadarResponse): RadarQuote {
-  const live = row.quote_usable_for_live_trading === true
-  const price = live ? row.mid ?? row.last ?? row.bar_close : row.bar_close ?? row.mid
+  const reason = row.quote_freshness_reason ?? radar?.quote_freshness_reason ?? 'no usable quote'
+  const isClosed = reason === 'market_closed'
+  const price = isClosed ? row.bar_close ?? row.mid : row.mid ?? row.last ?? row.bar_close
   const decimals = priceDecimals(undefined, [row.bid, row.ask, row.bar_close].filter((value) => value !== undefined))
-  const reason = row.quote_freshness_reason ?? radar?.quote_freshness_reason
   const spread = row.spread_pips != null
     ? `${row.spread_pips} pips`
     : row.spread_pct != null ? `${Number(row.spread_pct.toPrecision(2))}%` : undefined
   return {
     price: price?.toFixed(decimals),
-    note: live ? undefined : reason === 'market_closed' || !reason ? 'last close' : `last close, ${inWords(reason)}`,
-    change: live ? row.live_price_change_pct : row.price_change_pct,
-    period: live ? 'today' : 'last day',
+    note: isClosed
+      ? 'last close'
+      : row.quote_usable_for_live_trading ? undefined : OLD.includes(reason) ? 'old quote' : inWords(reason),
+    change: isClosed ? row.price_change_pct : row.live_price_change_pct,
+    period: isClosed ? 'last day' : 'today',
     spread,
   }
 }
 
 /** What the rows say themselves needs no message of its own. */
-const SAID_IN_ROWS = ['symbols_not_found', 'market_closed']
+const SAID_IN_ROWS = ['symbols_not_found', 'market_closed', 'data_stale']
 
 export function radarWarnings(warnings: OutputWarningLike[] = []): string[] {
   return warnings

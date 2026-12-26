@@ -6,6 +6,7 @@ import { newsAge, newsHighlights, radarFailure, radarQuote, radarRow, radarWarni
 describe('a row of the watchlist', () => {
   const [open] = answers.radar.rows!
   const [closed] = answers.radar_closed.rows!
+  const [quiet] = answers.radar_quiet.rows!
 
   it('shows the present price and the change since the close of yesterday', () => {
     const row = { ...open, mid: 1.1033, live_price_change_pct: 0.3, price_change_pct: -0.31 }
@@ -19,9 +20,19 @@ describe('a row of the watchlist', () => {
       .toMatchObject({ price: closed.bar_close!.toFixed(4), note: 'last close', change: -0.55, period: 'last day' })
   })
 
+  it('stays with the last quote and with today while nobody trades in an open market', () => {
+    const row = { ...quiet, mid: 1.1033, live_price_change_pct: 0.3 }
+    const shown = { price: '1.1033', note: 'old quote', change: 0.3, period: 'today' }
+    expect(radarQuote(row, answers.radar_quiet)).toMatchObject(shown)
+    // After one minute, the reason is another one.
+    expect(radarQuote({ ...row, quote_freshness_reason: 'quote_age_exceeds_live_threshold' })).toMatchObject(shown)
+  })
+
   it('says why nobody can trade at a price in an open market', () => {
-    const row: RadarRow = { symbol: 'USDSEK', bar_close: 9.2, bid: 9.3, quote_usable_for_live_trading: false }
-    expect(radarQuote(row, { quote_freshness_reason: 'quote_without_time' }).note).toBe('last close, quote without time')
+    const row: RadarRow = { symbol: 'USDSEK', bar_close: 9.2, mid: 9.3, quote_usable_for_live_trading: false }
+    expect(radarQuote(row, { quote_freshness_reason: 'no_broker_connection' }))
+      .toMatchObject({ price: '9.3', note: 'no broker connection', period: 'today' })
+    expect(radarQuote(row).note).toBe('no usable quote')
   })
 
   it('gives the spread in percent if the symbol has no pips', () => {
@@ -56,6 +67,7 @@ describe('messages above the watchlist', () => {
     const split = { code: 'possible_stock_split', message: 'TSLA may have been split.' }
     expect(radarWarnings(answers.radar.warnings)).toEqual([])
     expect(radarWarnings(answers.radar_closed.warnings)).toEqual([])
+    expect(radarWarnings(answers.radar_quiet.warnings)).toEqual([])
     expect(radarWarnings([...answers.radar.warnings!, split, 'Something else.'])).toEqual([split.message, 'Something else.'])
   })
 })
