@@ -199,7 +199,8 @@ _call_account: ContextVar[Optional[SimpleNamespace]] = ContextVar("mtdata_call_a
 def on_one_account() -> Iterator[SimpleNamespace]:
     """Send the orders of this block only to the account on which it began, whatever others log in to meanwhile.
 
-    ``account`` of the result is the one that the first look at the connection finds.
+    ``account`` of the result is the one that the first look at the connection finds. If the terminal shows none at that
+    moment, it is the one that the clients have seen.
     """
     call = SimpleNamespace(account=None)
     token = _call_account.set(call)
@@ -1412,13 +1413,13 @@ class MT5Connection:
     def _notice(self, info: Any) -> Optional[Account]:
         """Remember the account that the terminal shows. A moment without one is no change."""
         self._present = account = known_account(info)
+        if (call := _call_account.get()) is not None and call.account is None:
+            call.account = account or self.account  # While somebody logs in, only the last one is known.
         if account is None:
             return None
         if self._shown is not None and not account.is_same(self._shown):
             logger.warning("%s", AccountChange(self._shown, account))
         self._shown, self.account = account, self.account or account
-        if (call := _call_account.get()) is not None and call.account is None:
-            call.account = account
         return account
 
     def _look_at_account(self) -> Optional[Account]:

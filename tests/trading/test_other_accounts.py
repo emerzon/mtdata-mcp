@@ -123,6 +123,21 @@ def test_the_last_look_comes_right_before_the_request(seen, monkeypatch, request
     assert not seen.sent and seen.book == [("BUY", 1.0, 1.09, 0.0)]
 
 
+@pytest.mark.parametrize("request_", REQUESTS)
+def test_a_call_that_begins_during_the_login_does_not_go_to_the_new_account(seen, monkeypatch, request_):
+    """The terminal shows no account for a moment then. So there was none to compare with, and the order went to the real one."""
+    def connect(connection, connect=mt5.MT5Connection._ensure_connection):
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(seen, "account_info", lambda: None)
+            return connect(connection)
+
+    (ticket,) = go_live(seen, 1.0)
+    monkeypatch.setattr(mt5.MT5Connection, "_ensure_connection", connect)
+    answer = request_(ticket)
+    assert (answer["success"], answer["error_code"], answer["order_sent"]) == (False, "account_changed", False), answer
+    assert answer["account"] == "demo, Made-Up" and not seen.sent and seen.book == [("BUY", 1.0, 1.09, 0.0)]
+
+
 def test_an_order_is_not_sent_again_after_a_requote_on_another_account(seen):
     """And its key was stored for the first account, so the same key opened a second position."""
     seen.replies = [lambda _request: seen.TRADE_RETCODE_REQUOTE if go_live(seen) == [] else None]

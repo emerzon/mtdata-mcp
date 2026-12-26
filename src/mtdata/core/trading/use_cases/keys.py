@@ -344,7 +344,7 @@ def _on_two_accounts(answer: Dict[str, Any], moved: str, *, sent: bool) -> Dict[
     if not sent:
         return {
             **answer, "success": False, "error": f"{moved} Nothing was sent.", "error_code": "account_changed",
-            "remediation": "If you did not expect that, stop and tell the user.", "order_sent": False,
+            "remediation": "If you did not expect that, stop and tell the user.", "order_sent": answer.get("order_sent", False),
         }
     return {
         **answer, "success": False, "error_code": "account_changed", "error": (
