@@ -21,6 +21,7 @@ from ..shared.symbols import (
     non_us_venue_suffix,
     normalize_equity_provider_symbol,
 )
+from ..utils.security import without_hidden_text
 
 
 def _terms(text: str) -> tuple[str, ...]:
@@ -261,7 +262,10 @@ def _guess_by_name(name: str) -> Optional[str]:
 def describe_instrument(symbol: str, info: Any = None) -> InstrumentContext:
     """Tell what a symbol stands for. ``info`` are the broker's details of it, if there are any."""
     fields = ("path", "description", "currency_base", "currency_profit")
-    hints = {key: value.strip() for key in fields if isinstance(value := getattr(info, key, None), str) and value.strip()}
+    given = {key: getattr(info, key, None) for key in fields}
+    hints = {
+        key: text for key, value in given.items() if isinstance(value, str) and (text := without_hidden_text(value).strip())
+    }
     description, profit = hints.get("description", ""), hints.get("currency_profit", "").upper()
     # Without what brokers put around a name: "US500" for .US500, [US500] or US500.cash.
     name = next(iter(re.findall(r"[A-Z0-9/]+", symbol.upper())), "").replace("/", "")

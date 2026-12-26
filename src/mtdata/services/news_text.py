@@ -78,7 +78,7 @@ def normalize_news_text(value: Any) -> Any:
     if not isinstance(value, str):
         return value
     text = _repair_news_mojibake(without_hidden_text(value).strip())
-    text = _CONTROL_RE.sub(" ", text)
+    text = _CONTROL_RE.sub(" ", without_hidden_text(text))  # The repair can bring invisible characters back.
     return _WHITESPACE_RE.sub(" ", text).strip()
 
 
