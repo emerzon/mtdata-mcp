@@ -18,7 +18,7 @@ from ..shared.constants import (
 from ..shared.output_contract import normalize_output_verbosity_detail
 from ..shared.schema import DenoiseSpec, DetailLiteral, TimeframeLiteral
 from ..utils.coercion import finite_real, round_significant
-from .backtest_anchors import ANCHOR_RESOLUTION, TARGET_RESOLUTION
+from .backtest_anchors import ANCHOR_RESOLUTION
 from .backtest_engine import (
     BacktestSetup,
     History,
@@ -230,7 +230,7 @@ def _plan(setup: BacktestSetup, history: History, automatic: List[str]) -> Dict[
     }
     if setup.anchors is not None:
         plan["resolved_anchors"] = [history.label(anchor) for anchor in history.anchors]
-        plan.update(anchor_resolution=ANCHOR_RESOLUTION, target_resolution=TARGET_RESOLUTION)
+        plan["anchor_resolution"] = ANCHOR_RESOLUTION
     elif len(history.anchors) > 1:
         plan["spacing_bars"] = history.spacing
     if TIMEFRAME_SECONDS[setup.timeframe] < 86_400:

@@ -140,11 +140,8 @@ def test_unreadable_and_repeated_times_are_refused():
     assert refused.value.payload["requested_anchors"] == ["soon", at(60), at(60)]
 
 
-def _find(wanted, times=HOURS, *, horizon=3, symbol="BTCUSD", fewest_bars=50):
-    labels, epochs = read_explicit_anchors(wanted)
-    return find_explicit_anchors(
-        labels, epochs, times, horizon=horizon, timeframe="H1", symbol=symbol, fewest_bars=fewest_bars,
-    )
+def _find(wanted, times=HOURS, *, horizon=3, fewest_bars=50):
+    return find_explicit_anchors(*read_explicit_anchors(wanted), times, horizon=horizon, fewest_bars=fewest_bars)
 
 
 def test_wanted_bars_are_found_oldest_first():
@@ -178,26 +175,8 @@ def test_a_bar_that_occurs_twice_is_refused():
     assert _issues(refused)[0]["matching_bar_indices"] == [60, 61]
 
 
-def test_a_gap_in_a_market_that_never_closes_is_refused():
-    times = HOURS.copy()
-    times[62:] += HOUR
-    with pytest.raises(BacktestRefused) as refused:
-        _find([at(60)], times)
-    assert _issues(refused) == [{
-        "position": 0,
-        "requested_anchor": at(60),
-        "reason": "target_timestamp_mismatch",
-        "target_step": 2,
-        "expected_target_timestamp": at(62),
-        "observed_target_timestamp": at(63),
-        "expected_bar_seconds": HOUR,
-        "expected_target_bars": 3,
-        "observed_target_bars": 3,
-    }]
-
-
-def test_the_weekend_of_a_currency_is_not_a_gap():
+def test_a_forecast_window_can_contain_a_pause():
     week = pd.date_range("2024-01-03T00:00Z", "2024-01-05T21:00Z", freq="h")
     sunday = pd.date_range("2024-01-07T22:00Z", periods=3, freq="h")
     times = np.array([bar.timestamp() for bar in (*week, *sunday)])
-    assert _find(["2024-01-05T21:00:00Z"], times, symbol="EURUSD") == [len(week) - 1]
+    assert _find(["2024-01-05T21:00:00Z"], times) == [len(week) - 1]

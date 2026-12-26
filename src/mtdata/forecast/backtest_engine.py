@@ -288,7 +288,7 @@ def _load_history(setup: BacktestSetup, training: int) -> History:
     if setup.anchors is not None:
         times = bars["time"].to_numpy(dtype=float) if len(bars) else np.empty(0)
         anchors = find_explicit_anchors(
-            *setup.anchors, times, horizon=horizon, timeframe=setup.timeframe, symbol=setup.symbol, fewest_bars=fewest,
+            *setup.anchors, times, horizon=horizon, fewest_bars=fewest,
         )
     else:
         anchors, spacing = rolling_anchors(

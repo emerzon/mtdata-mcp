@@ -199,11 +199,12 @@ Each value is the opening time of the last bar that the forecast may see. A bar 
 at 00:00 on H1 is complete at 01:00, so the forecast is made then, and the trade starts at
 the next bar's open.
 
+To repeat a test, take the values of `anchor` from its answer with `--detail full`.
+
 `--steps`, `--spacing` and `--start` have no effect with `--anchors`. The test never
 replaces a missing bar by a neighbour. If a bar is missing, a forecast window is incomplete,
-two windows overlap, or the following bars are not those that a live forecast would name, the
-whole test is refused before any forecast. The answer then lists each problem in
-`anchor_resolution_issues`.
+or two windows overlap, the whole test is refused before any forecast. The answer then lists
+each problem in `anchor_resolution_issues`.
 
 ### Returns instead of prices
 

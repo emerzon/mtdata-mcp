@@ -340,11 +340,30 @@ def test_wanted_test_points(monkeypatch):
     answer = market.test(methods=["naive"], anchors=wanted, horizon=5, detail="full")
     assert answer["backtest_plan"] == {
         "anchor_mode": "explicit", "steps": 3, "horizon_bars": 5, "resolved_anchors": [at(700), at(705), at(1_020)],
-        "anchor_resolution": "exact_bar_open", "target_resolution": "forecast_calendar_projection_exact",
+        "anchor_resolution": "exact_bar_open",
         "starts_at_hours_utc": [5, 10, 13], "chosen_automatically": ["lookback"],
     }
     assert [row["anchor"] for row in answer["results"]["naive"]["details"]] == [at(700), at(705), at(1_020)]
     assert "warnings" not in answer
+
+
+@pytest.mark.parametrize("timeframe, opens", [
+    # An index rests for an hour every day, from 22:00 UTC on, and on weekends.
+    ("H1", [hour for hour in range(24 * 120) if hour % 24 != 22 and hour // 24 % 7 < 5]),
+    # Days begin at midnight on the broker's clock, which is not always known.
+    ("D1", [24 * day for day in range(500) if day % 7 < 5]),
+    ("D1", [24 * day - 2 for day in range(500) if day % 7 < 5]),
+])
+def test_a_test_can_be_repeated_with_its_own_test_points(monkeypatch, timeframe, opens):
+    """These were refused, because the bars after them opened at other times than a live forecast would name."""
+    bars = bars_from(random_walk(len(opens))).assign(time=[MONDAY + HOUR * float(hour) for hour in opens])
+    market = Market(monkeypatch, **{timeframe: bars})
+    settings = {"timeframe": timeframe, "methods": ["naive", "theta"], "detail": "full", "lookback": 60}
+    first = market.test(steps=5, **settings)
+    details = first["results"]["theta"]["details"]
+    again = market.test(anchors=[row["anchor"] for row in details], **settings)
+    assert again["status"] == "complete", again
+    assert again["results"] == first["results"]
 
 
 @pytest.mark.parametrize("last", [900, 1_400])
