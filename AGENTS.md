@@ -19,7 +19,7 @@ Use four spaces in Python, type hints on public interfaces, `snake_case` for mod
 
 ## Testing Guidelines
 
-Pytest files and functions use the `test_*.py` / `test_*` pattern. Frontend tests use `*.test.ts` with Vitest. Add focused regression tests beside the affected domain and cover error paths and public contracts. No numeric coverage threshold is configured; all lint, schema, backend, frontend test, type-check, and build jobs must pass.
+Pytest files and functions use the `test_*.py` / `test_*` pattern. Frontend tests use `*.test.ts`, or `*.test.tsx` for panels and the page, with Vitest. Add focused regression tests beside the affected domain and cover error paths and public contracts. No numeric coverage threshold is configured; all lint, schema, backend, frontend test, type-check, and build jobs must pass.
 
 ## Commit & Pull Request Guidelines
 
