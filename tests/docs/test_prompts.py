@@ -175,6 +175,12 @@ def words_of(answer: Any) -> Iterator[str]:
 
 
 @pytest.mark.parametrize("name", NAMES)
+def test_the_guide_for_assistants_lists_every_prompt(name):
+    """No page named the folder, so a newcomer wrote prompts without the tested rules."""
+    assert f"(../prompts/{name}.md)" in (PROMPTS.parent / "docs" / "MCP.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", NAMES)
 def test_every_call_in_a_prompt_works(name):
     """trader.md had three dots for the risk of a trade, and timeframes that nobody could fill in."""
     refused = {}

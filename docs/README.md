@@ -22,7 +22,7 @@ How we write these pages: [STYLE.md](STYLE.md) (Contributor).
 | Goal | Start here | Then read |
 |------|------------|-----------|
 | I want the website | [WEBUI.md](WEBUI.md) (User) | [SAMPLE-TRADE-WEBUI.md](SAMPLE-TRADE-WEBUI.md) |
-| I want an AI assistant | [MCP.md](MCP.md) (User) | [TRADING_SAFETY.md](TRADING_SAFETY.md) |
+| I want an AI assistant | [MCP.md](MCP.md) (User) | [TRADING_SAFETY.md](TRADING_SAFETY.md), [ready-made prompts](MCP.md#ready-made-prompts) |
 | Install and confirm MetaTrader 5 | [SETUP.md](SETUP.md) (User) | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) |
 | Learn the command line safely | [CLI.md](CLI.md) (User) | [GLOSSARY.md](GLOSSARY.md), [SAMPLE-TRADE.md](SAMPLE-TRADE.md) |
 | Find a market / read a quote / news | [MARKET.md](MARKET.md) · [NEWS.md](NEWS.md) (User) | [FINVIZ.md](FINVIZ.md) (company, screens, calendars) |
