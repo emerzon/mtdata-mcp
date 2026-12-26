@@ -145,7 +145,8 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
   order waits for them, and positions can be closed if one is broken. Import those where they are used.
 - **Error codes decide the exit status of a command**: 2 if the request is wrong and would fail again, 1 for anything
   else, by the rule in `../shared/error_envelope.py`. The Web API answers 422 by the same rule. A test asks about each new
-  code that sounds like a wrong request. A wrong name or value is `invalid_input` everywhere.
+  code that sounds like a wrong request. A wrong name or value is `invalid_input` everywhere. The words of the loader and
+  of the check of periods name their own codes (`_CODE_OF_TEXT` there), so pass them on instead of translating them.
 - **A new tool** needs a category in `../shared/tool_categories.py`, a line in `detail_levels.py` if it takes `detail`,
   and a place in `../shared/tool_policy.py` if it changes anything. A test asks every published level whether it changes
   the answer.
