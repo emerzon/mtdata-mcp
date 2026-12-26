@@ -87,7 +87,7 @@ class ApiRoute(APIRoute):
 
 
 class _BodyLimit:
-    """Stops to read a request that is longer than the MCP server allows.
+    """Stops reading a request that is longer than the MCP server allows.
 
     FastAPI reads the whole body before it asks for the token, so strangers could fill the memory of the computer. Its
     newer versions have ``max_body_size`` for that, but pyproject.toml allows older ones.
