@@ -47,8 +47,8 @@ These are new, or mean something else:
 | `MTDATA_TRADE_MIN_MARGIN_LEVEL_PCT` | It is compared with the margin level that an order leaves behind. Before, it was the level without the order, so the first one passed whatever its size. | Orders can be refused now that went out before. |
 | Limits for orders, and `MTDATA_ORDER_MAGIC` | A negative limit, a number that cannot be read, or a line without `=` blocks all new orders. Before, a negative limit did not count, and a wrong magic number became 234000. | Look at `warnings` of `trade_account_info`. They name the setting. |
 | `MT5_LOGIN`, `MT5_TIME_OFFSET_MINUTES` | With a wrong value in `.env`, programs stop. Before, they went on with the account that was open, or without the offset. | Correct the value. |
-| `MTDATA_ENV_FILE` | New: it names your settings file. Without it, an installed package now also finds a `.env` in the folder where you start it, or above, with its limits and its account. | Check in the log of the server which file it reads. |
-| `MCP_AUTH_TOKEN`, `WEBAPI_AUTH_TOKEN` | A server that other computers can reach starts only with at least 24 characters, and not with an example from the guides. | [Create a new token](ENV_VARS.md#mcp-server). |
+| `MTDATA_ENV_FILE` | New: it names your settings file. Without it, an installed package now also finds a `.env` in the folder where you start it, or above. From that one, it takes only the account, the clock, the limits for orders, and hosts, ports, and tokens. | Check in the log of the server which file it reads, and which lines do not count. |
+| `MCP_AUTH_TOKEN`, `WEBAPI_AUTH_TOKEN` | If other computers can reach a server, also through a proxy, it needs a token of at least 24 characters that is no example from the guides. Otherwise it does not start, or refuses what comes through the proxy. | [Create a new token](ENV_VARS.md#mcp-server). |
 | `MTDATA_OPTIONS_PROVIDER` | The default is `auto` instead of `yahoo`. With a key for Tradier, option chains now come from there. | Set `yahoo` to stay with Yahoo. |
 | `MTDATA_ENABLE_MARKET_DEPTH_FETCH`, `MTDATA_MCP_TOOLS` | MCP servers offer `market_depth_fetch` only if the first is `1`. The second is new, and [offers fewer tools](MCP.md#fewer-tools-more-room) if you want that. | Set the first one if you use the tool. |
 
@@ -82,7 +82,8 @@ Does a program trade for you? Then read all of this part. It only says what is d
 | A pending order that ends in less than a minute | `invalid_pending_expiration` |
 | `trade_modify` without a new value. Over MCP, that was a success. | `no_modification_fields` |
 | `trade_close` with `target=pending` and a `deviation` or `close_priority`, which are only for positions | `invalid_close_target_options` |
-| A live request over MCP that your client has cancelled, or that had to wait for MetaTrader for more than 30 seconds. Check the price, and call again if you still want it. | `cancelled_before_send` |
+| An order, or a change that raises the risk or moves a waiting order, if it had to wait for more than 30 seconds because MetaTrader or the server was busy. Check the price, and call again if you still want it. | `cancelled_before_send` |
+| Over MCP also a close that had to wait so long, and any live request that your client has cancelled | `cancelled_before_send` |
 | An option that stands in a command twice. Before, the last one counted, also with `--dry-run`. | `invalid_input` |
 
 ### Sent differently
@@ -183,9 +184,14 @@ Some values are gone, too:
 |------|-----------|-------|---------|
 | `ensemble`, `wavelet` | `method` | `regime_detect` | `hmm`, `garch` |
 | `sf_garch`, `sf_historicaverage`, and 17 other methods of StatsForecast | `method` | `forecast_generate` | The error says why, and what fits. |
+| `FhPlexForecaster`, `ChronosForecaster`, and all others of sktime that load models or run a text from their settings | `method` | `forecast_generate` | For Chronos and TimesFM, the methods of mtdata itself. The tool forecast_list_library_models lists what is left of sktime. |
 | `vmd`, `eemd`, `ceemdan`, `lms`, `rls`, `preaverage` | `denoise` | `data_fetch_candles`, and all others that take it | `butterworth`, `emd`, `kalman`, `ema` |
 | `umap`, `tsne`, `laplacian` | `dimred` | `forecast_generate`, and all others that take it | `pca` |
 | `win_rate`, `sharpe_ratio`, `avg_directional_accuracy`, and all others that do not measure errors | `metric` | `forecast_tune_optuna`, `forecast_tune_genetic` | `avg_rmse` |
+
+With `library=sktime`, an unknown name is an error now. Before, the forecaster with the most similar name
+ran. In `indicators`, the helper functions fibonacci, lag, max, min, sum, and cdl are unknown; rolling_max,
+rolling_min, and rolling_sum still work. The barrier tools take at most 1,000,000 for `n_sims`.
 
 Some settings inside `params` are gone as well; the error `unknown_parameter` lists those that a method
 takes. On the command line, `--precision` only knows `auto` and `full`, and `--print-config` is gone.
@@ -269,8 +275,10 @@ have the same as before. Those of the order tools are [above](#fields-of-the-ord
 
 **Routes of the Web API.** The headlines of `GET /api/session-strip` have a route of their own,
 `GET /api/news`. `GET /api/pivots` takes D1 without a `timeframe`, not H1. Names that a route does not
-know are refused, and so is a forecast with `async_mode=true` without your token. If you have not set
-one, the API answers only [requests that name this computer](WEB_API.md#authentication).
+know are refused, and so is a forecast with `async_mode=true` or `model_cache=reuse` without your token. If
+you have not set one, the API answers only [requests that name this computer](WEB_API.md#authentication),
+and nothing that another website links to or shows as an image. `/ready` says 503 while MetaTrader is closed,
+and no longer starts it. A request of more than 4 MB gets 413, and other websites cannot show `/app` in a frame.
 
 ## Once after the update
 
