@@ -341,7 +341,7 @@ def test_forecast_operation_catch_all_canonicalizes_reversed_date_range():
 
 
 @pytest.mark.parametrize(("error", "code"), [
-    ("horizons and percentiles must be comma-separated numbers.", "invalid_input"),
+    ("start and end must be supplied together.", "invalid_input"),
     ("Use either start or minutes_back, not both.", "invalid_input"),
     ("params.penalty must be a positive number.", "invalid_input"),
     ("as_of must be a valid date or ISO 8601 timestamp.", "invalid_datetime"),

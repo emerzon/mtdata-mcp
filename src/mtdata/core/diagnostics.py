@@ -856,7 +856,7 @@ def volatility_term_structure(
                 set(float(part.strip()) for part in str(percentiles).split(",") if part.strip())
             )
         except Exception:
-            return {"error": "horizons and percentiles must be comma-separated numbers."}
+            return {"error": "horizons must be whole numbers, such as 5,10,20, and percentiles numbers, such as 10,50,90."}
         if not horizon_values or any(value < 1 for value in horizon_values):
             return {"error": "horizons must contain positive integers."}
         if not percentile_values:

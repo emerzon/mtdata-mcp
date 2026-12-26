@@ -1051,6 +1051,8 @@ def _patch_relative_strength_schema(schema: Dict[str, Any]) -> None:
     symbols = params.get("symbols")
     if isinstance(symbols, dict):
         symbols["pattern"] = _NONBLANK_PATTERN
+    if "horizons" in params:
+        params["horizons"]["uniqueItems"] = True
     _append_schema_rules(
         schema,
         _at_most_one("symbols", "group"),

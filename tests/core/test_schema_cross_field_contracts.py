@@ -503,6 +503,12 @@ SCHEMA_CONTRACT_CASES = [
         {"symbols": "   "},
     ),
     (
+        "relative-strength-horizons-differ",
+        "market_relative_strength",
+        {"symbols": "EURUSD,GBPUSD", "horizons": [5, 10, 20]},
+        {"symbols": "EURUSD,GBPUSD", "horizons": [5, 5, 20]},
+    ),
+    (
         "relative-strength-universe",
         "market_relative_strength",
         {"universe": "all", "group": "Forex"},

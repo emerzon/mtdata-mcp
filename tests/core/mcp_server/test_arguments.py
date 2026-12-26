@@ -168,6 +168,9 @@ def test_true_is_no_number(terminal):
     ("data_fetch_candles", {"symbol": "XRPUSD", "denoise": {"method": "ema", "lenght": 3}}, "denoise.lenght is not a known name."),
     ("trade_risk_analyze", {"sizing": {"method": "best"}}, "sizing has a wrong 'method'; use 'fixed_fraction', 'kelly'."),
     ("trade_risk_analyze", {"sizing": {"method": "kelly", "win_rate": 0.5, "avg_win": 1.2}}, "avg_loss is required."),
+    ("portfolio_risk_decompose", {"horizon_bars": ""}, "horizon_bars has too few values; it takes at least 1."),
+    ("forecast_backtest_run", {"symbol": "XRPUSD", "anchors": ["2026-08-01"] * 201}, "too many values; it takes at most 200."),
+    ("volatility_term_structure", {"symbol": "XRPUSD", "horizons": [5.5, 10]}, "horizons must be whole numbers, such as 5,"),
 ])
 def test_a_wrong_value_is_explained_without_the_jargon_of_pydantic(terminal, name, arguments, problem):
     answer = text_of(call(name, **arguments))
